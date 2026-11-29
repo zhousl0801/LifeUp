@@ -799,7 +799,6 @@ function goBack(): void {
   display: flex;
   flex-direction: column;
   gap: 0;
-  margin-bottom: 10px;
   overflow: hidden;
   border-radius: 16px;
   background: var(--color-bg-surface);
@@ -846,6 +845,10 @@ function goBack(): void {
 }
 
 .monthly-fields > .form-hint {
-  padding: 6px 14px 10px;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.monthly-fields > .form-field {
+  border-bottom: 0;
 }
 </style>

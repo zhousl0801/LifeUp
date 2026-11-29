@@ -740,7 +740,7 @@ function goBack(): void {
               @input="formError = ''"
             />
           </label>
-          <label class="form-field">
+          <label class="form-field form-field--stacked">
             <span>实际扣款金额（元，含费用）</span>
             <input
               v-model="form.amount"
@@ -1257,7 +1257,6 @@ function goBack(): void {
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
-  padding: 6px 6px 2px;
   background: transparent;
 }
 

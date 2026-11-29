@@ -1333,7 +1333,7 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
 .entry-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--space-2);
   margin-top: 10px;
 }
 

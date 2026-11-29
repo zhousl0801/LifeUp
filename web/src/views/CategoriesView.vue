@@ -572,15 +572,17 @@ onBeforeUnmount(() => {
 }
 .category-ghost span { min-width: 0; }
 .category-error { color: var(--color-danger); font-size: var(--text-footnote); }
-.category-form { display: flex; flex-direction: column; gap: 0; }
+.category-form { display: flex; flex-direction: column; }
+.category-form > * + * { margin: var(--space-3) 0 0; }
+.category-form > label + label { margin-top: 0; }
 .category-form label {
-  display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 12px;
-  min-height: 46px; padding: 8px 14px; background: var(--color-bg-surface);
+  display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 14px;
+  min-height: 50px; padding: 11px var(--space-4); background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle); color: var(--color-text-primary); font-size: 0.875rem; font-weight: 500;
 }
 .category-form > label:first-of-type { border-top-left-radius: 16px; border-top-right-radius: 16px; }
-.category-form > label:last-of-type { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; border-bottom: 0; margin-bottom: 10px; }
-.category-form .enabled { display: flex; min-height: 46px; align-items: center; justify-content: space-between; flex-direction: row-reverse; }
+.category-form > label:last-of-type { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; border-bottom: 0; }
+.category-form .enabled { display: flex; align-items: center; justify-content: space-between; flex-direction: row-reverse; }
 .category-form .enabled input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--color-brand); }
 .category-form input:not([type='checkbox']), .category-form select {
   appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; min-height: 30px; padding: 2px 0;
@@ -593,7 +595,6 @@ onBeforeUnmount(() => {
   background-repeat: no-repeat; background-position: right center; background-size: 12px 12px;
 }
 .category-form input:focus-visible, .category-form select:focus-visible { outline: none; box-shadow: none; }
-.category-form > .move-actions { margin-bottom: 10px; }
 .category-icon-grid {
   display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
   max-height: min(55dvh, 420px); overflow-y: auto; overscroll-behavior-y: contain; padding: 2px;

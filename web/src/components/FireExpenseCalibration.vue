@@ -104,7 +104,6 @@ function money(value: number): string {
 
 <style scoped>
 .calibration {
-  margin-bottom: 10px;
   border-radius: 16px;
   background: var(--color-bg-surface);
 }
@@ -113,10 +112,10 @@ function money(value: number): string {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   width: 100%;
   min-height: var(--touch-target);
-  padding: 10px 14px;
+  padding: var(--space-3) var(--space-4);
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -150,7 +149,7 @@ function money(value: number): string {
 }
 
 .body {
-  padding: 10px 14px 4px;
+  padding: var(--space-3) var(--space-4) 10px;
   border-top: 1px solid var(--color-border-subtle);
 }
 
@@ -192,6 +191,7 @@ function money(value: number): string {
 
 .reset {
   min-height: var(--touch-target);
+  margin-top: 6px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -203,8 +203,9 @@ function money(value: number): string {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   min-height: var(--touch-target);
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--color-border-subtle);
   font-size: var(--text-footnote);
 }

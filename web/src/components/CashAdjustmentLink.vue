@@ -57,3 +57,16 @@ async function load(): Promise<void> {
     </template>
   </div>
 </template>
+
+<style scoped>
+.cash-adjustment-link {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cash-adjustment-link > .form-field {
+  border-bottom: 0;
+  border-radius: 16px;
+}
+</style>

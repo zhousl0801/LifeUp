@@ -311,9 +311,9 @@ function confirmDisableProfile(): void {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-  min-height: 46px;
-  padding: 8px 14px;
+  gap: 6px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
   min-width: 0;
@@ -333,7 +333,7 @@ function confirmDisableProfile(): void {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   color: var(--color-text-primary);
   font-size: 0.875rem;
   font-weight: 500;
@@ -378,7 +378,7 @@ function confirmDisableProfile(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 14px;
   cursor: pointer;
 }
 
@@ -396,11 +396,10 @@ function confirmDisableProfile(): void {
   min-width: 0;
 }
 
-.salary-form > .salary-pair:last-of-type > .salary-field:last-child {
+.salary-form > .salary-pair:has(+ .salary-preview) > .salary-field:last-child {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
   border-bottom: 0;
-  margin-bottom: 10px;
 }
 
 .salary-pair > * {
@@ -422,7 +421,7 @@ function confirmDisableProfile(): void {
 .salary-preview {
   display: grid;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-top: var(--space-3);
   padding: 12px 14px;
   border-radius: 14px;
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
@@ -444,10 +443,17 @@ function confirmDisableProfile(): void {
 .salary-save {
   width: 100%;
   min-height: 52px;
+  margin-top: var(--space-4);
+}
+
+.salary-form > .form-error {
+  margin-top: var(--space-3);
 }
 
 .salary-disable {
-  justify-self: center;
+  align-self: center;
+  min-height: var(--touch-target);
+  margin-top: 10px;
   padding: 8px;
   border: 0;
   background: none;

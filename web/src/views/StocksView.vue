@@ -992,7 +992,7 @@ function goBack(): void {
       <form class="form-stack" @submit.prevent="submit">
         <template v-if="!selectedStock">
           <div class="search-block">
-            <label class="form-field">
+            <label class="form-field form-field--stacked">
               <span>股票代码 / 名称</span>
               <div class="search-row">
                 <input
@@ -1208,9 +1208,9 @@ function goBack(): void {
 
 .quote-line {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 10px 12px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px var(--space-4);
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
@@ -1597,7 +1597,6 @@ function goBack(): void {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 10px;
 }
 
 .search-block > .form-field {
@@ -1612,9 +1611,6 @@ function goBack(): void {
 
 .search-row input {
   flex: 1;
-  min-width: 0;
-  text-align: left;
-  text-align-last: left;
 }
 
 .search-button {
@@ -1740,7 +1736,6 @@ function goBack(): void {
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
-  padding: 0;
   background: transparent;
 }
 

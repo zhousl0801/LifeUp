@@ -586,11 +586,14 @@ summary:focus-visible {
 .form-stack {
   display: flex;
   flex-direction: column;
-  gap: 0;
 }
 
-.form-stack > :not(.form-field):not(.form-row) + :not(.form-field):not(.form-row) {
-  margin-top: 10px;
+.form-stack > * + :not(.form-actions) {
+  margin-top: var(--space-3);
+}
+
+.form-stack > :is(.form-field, .form-row) + :is(.form-field, .form-row) {
+  margin-top: 0;
 }
 
 .form-row {
@@ -617,10 +620,10 @@ summary:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  column-gap: 12px;
-  row-gap: 4px;
-  min-height: 46px;
-  padding: 8px 14px;
+  column-gap: 14px;
+  row-gap: 6px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
@@ -637,7 +640,6 @@ summary:focus-visible {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
   border-bottom-color: transparent;
-  margin-bottom: 10px;
 }
 
 .form-field > span:first-child {
@@ -742,12 +744,20 @@ summary:focus-visible {
   background: color-mix(in srgb, var(--color-brand) 4%, var(--color-bg-surface));
 }
 
+.form-field--stacked {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--space-2);
+}
+
+.form-field--stacked :is(input, select) {
+  text-align: left;
+  text-align-last: left;
+}
+
 .form-field > small,
 .form-field > .form-note,
 .form-field > .fund-selected,
-.form-field > .fund-search-results,
-.form-field > .group-create-row,
-.form-field > .search-row {
+.form-field > .fund-search-results {
   grid-column: 1 / -1;
 }
 
@@ -766,7 +776,7 @@ summary:focus-visible {
 
 .form-note {
   margin: 0;
-  padding: 6px 6px 2px;
+  padding: 2px 6px;
   border-radius: 0;
   background: transparent;
   color: var(--color-text-secondary);
@@ -787,8 +797,11 @@ summary:focus-visible {
 
 .form-actions {
   display: flex;
-  gap: 10px;
-  margin-top: 10px;
+  gap: var(--space-3);
+}
+
+.form-stack > * + .form-actions {
+  margin-top: var(--space-4);
 }
 
 .form-actions > * {

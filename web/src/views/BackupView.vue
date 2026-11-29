@@ -505,13 +505,13 @@ function technicalSummaryItems(summary: BackupSummary): { label: string; value: 
   gap: 10px;
 }
 
-.backup-card > .form-row {
-  margin-top: 10px;
+.date-filter-details > .form-row {
+  margin-top: var(--space-3);
   border: 1px solid var(--color-border-subtle);
-  border-radius: 14px;
+  border-radius: var(--radius-control);
 }
 
-.backup-card > .form-row > .form-field {
+.date-filter-details > .form-row > .form-field {
   background: var(--color-bg-subtle);
 }
 

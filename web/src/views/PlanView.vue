@@ -1280,7 +1280,7 @@ function goBack(): void {
           <small v-if="!fundChoices.length">还没有基金持仓，可在下面搜索基金直接建立定投。</small>
         </label>
 
-        <label v-if="form.type === 'fundSip'" class="form-field">
+        <label v-if="form.type === 'fundSip'" class="form-field form-field--stacked">
           <span>搜索基金（未持有也可直接定投）</span>
           <div v-if="selectedFundTarget" class="fund-selected">
             <div>
@@ -2150,7 +2150,6 @@ function goBack(): void {
   display: flex;
   flex-direction: column;
   max-height: 240px;
-  margin-top: 6px;
   overflow-y: auto;
   border: 0;
   border-radius: var(--radius-card);
@@ -2261,8 +2260,10 @@ function goBack(): void {
   font-weight: 500;
 }
 
-.trading-rule-details .form-field {
-  margin-top: 10px;
+.trading-rule-details > .form-field {
+  margin-top: var(--space-2);
+  border-bottom: 0;
+  border-radius: var(--space-3);
 }
 
 .trading-rule-details[open] > .form-field {

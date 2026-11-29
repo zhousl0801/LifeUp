@@ -695,7 +695,7 @@ async function endDrag(event: PointerEvent): Promise<void> {
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-4);
   touch-action: pan-x;
 }
 
@@ -754,7 +754,7 @@ async function endDrag(event: PointerEvent): Promise<void> {
 .sheet-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 @media (min-width: 600px) {

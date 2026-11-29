@@ -474,7 +474,6 @@ async function submitReconcile(): Promise<void> {
 .reconcile-fields {
   display: flex;
   flex-direction: column;
-  gap: 0;
 }
 
 .cash-page {
@@ -815,8 +814,8 @@ async function submitReconcile(): Promise<void> {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 10px;
-  padding: 8px 14px;
+  margin-bottom: var(--space-3);
+  padding: 10px var(--space-4);
   border-radius: 12px;
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
   color: var(--color-text-secondary);
@@ -853,7 +852,7 @@ async function submitReconcile(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 14px;
+  padding: 10px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
 }
@@ -883,9 +882,9 @@ async function submitReconcile(): Promise<void> {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  min-height: 46px;
-  padding: 8px 14px;
+  gap: 14px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
@@ -932,9 +931,8 @@ async function submitReconcile(): Promise<void> {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  min-height: 46px;
-  margin-bottom: 10px;
-  padding: 8px 14px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
   background: var(--color-bg-surface);
@@ -951,7 +949,7 @@ async function submitReconcile(): Promise<void> {
 }
 
 .sheet-note {
-  margin: 0 0 10px;
+  margin: var(--space-3) 0 0;
   padding: 2px 6px;
   background: transparent;
   color: var(--color-text-secondary);
@@ -960,7 +958,7 @@ async function submitReconcile(): Promise<void> {
 }
 
 .form-error {
-  margin: 0;
+  margin: var(--space-3) 0 0;
   padding: 10px 12px;
   border-radius: var(--radius-tag);
   background: var(--color-error-bg);
@@ -971,6 +969,10 @@ async function submitReconcile(): Promise<void> {
 
 .primary-button {
   width: 100%;
+}
+
+.reconcile-fields > .primary-button {
+  margin-top: var(--space-4);
 }
 
 @media (prefers-reduced-motion: reduce) {

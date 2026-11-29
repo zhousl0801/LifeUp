@@ -1794,7 +1794,7 @@ function goBack(): void {
 
       <form v-else class="form-stack" @submit.prevent="submit">
         <template v-if="sheet === 'opening'">
-          <label class="form-field">
+          <label class="form-field form-field--stacked">
             <span>基金名称 / 代码</span>
 
             <div v-if="selectedFund" class="fund-selected">
@@ -1860,7 +1860,7 @@ function goBack(): void {
             <small>这笔持仓在这一天成立；补录历史持仓时请选择实际日期。</small>
           </label>
 
-          <div class="form-field">
+          <div class="form-field form-field--stacked">
             <span>建账前已实现收益（元）</span>
             <div class="signed-input-row">
               <div class="sign-toggle" role="group" aria-label="收益正负">
@@ -2753,7 +2753,6 @@ function goBack(): void {
   display: flex;
   flex-direction: column;
   max-height: 240px;
-  margin-top: 6px;
   overflow-y: auto;
   border: 0;
   border-radius: var(--radius-control);

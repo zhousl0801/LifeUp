@@ -414,7 +414,7 @@ function clearTargetGoal(): void {
         >取消当前目标</button>
       </div>
 
-      <div v-if="hasSalaryProfile" class="field full follow-banner">
+      <div v-if="hasSalaryProfile" class="follow-banner">
         <div>
           <b>{{ followProfile ? '跟随工资档案' : '手动覆盖' }}</b>
           <small>{{ followProfile ? '月收入、公积金和年终奖来自工资档案。' : '当前使用手填值，工资档案变化不会覆盖。' }}</small>
@@ -425,7 +425,7 @@ function clearTargetGoal(): void {
           @click.prevent="followProfile ? switchToManual() : switchToFollow()"
         >{{ followProfile ? '改为手动' : '改用工资档案' }}</button>
       </div>
-      <div v-else-if="settings.useSalaryProfile" class="field full follow-banner warning">
+      <div v-else-if="settings.useSalaryProfile" class="follow-banner warning">
         <div>
           <b>工资档案已停用</b>
           <small>请改为手动，或到「我的 → 个人信息」重新建立工资档案。</small>
@@ -621,7 +621,7 @@ function clearTargetGoal(): void {
         </div>
       </div>
 
-      <p v-if="bonusAmount > 0" class="bonus-hint field full">
+      <p v-if="bonusAmount > 0" class="bonus-hint">
         年终奖 {{ money(bonusAmount) }} 于每年 {{ bonusMonth }} 月计入达成时间，不计入月净积累。
       </p>
 
@@ -667,15 +667,21 @@ function clearTargetGoal(): void {
 .form {
   display: flex;
   flex-direction: column;
-  gap: 0;
   font-variant-numeric: tabular-nums;
+}
+
+.form > * + :not(.actions) {
+  margin-top: var(--space-3);
+}
+
+.form > .field + .field {
+  margin-top: 0;
 }
 
 .goal-mode {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  margin-bottom: 10px;
   padding: 4px;
   border-radius: var(--radius-pill);
   background: var(--color-bg-subtle);
@@ -700,10 +706,10 @@ function clearTargetGoal(): void {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  min-height: 46px;
-  padding: 8px 14px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
   transition: background-color var(--motion-feedback) var(--ease-move);
@@ -722,7 +728,6 @@ function clearTargetGoal(): void {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
   border-bottom: 0;
-  margin-bottom: 10px;
 }
 
 .field.full {
@@ -733,7 +738,7 @@ function clearTargetGoal(): void {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
 .field-control > span:not(.input-unit) {
@@ -808,8 +813,7 @@ function clearTargetGoal(): void {
 .hint,
 .field-error {
   display: block;
-  margin-top: 2px;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 400;
   line-height: 1.4;
 }
@@ -869,7 +873,6 @@ function clearTargetGoal(): void {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
   padding: 10px 14px;
   border-radius: 14px;
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
@@ -886,7 +889,7 @@ function clearTargetGoal(): void {
 .derived.is-fire {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .derived.is-fire > div {
@@ -916,16 +919,15 @@ function clearTargetGoal(): void {
 }
 
 .form-error {
-  margin: 0 0 10px;
   color: var(--color-error);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 
 .actions {
   display: grid;
   grid-template-columns: 1fr 1.4fr;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: var(--space-4);
 }
 
 .ghost,
@@ -952,7 +954,6 @@ function clearTargetGoal(): void {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 10px;
   padding: 10px 14px;
   border-radius: 14px;
   background: color-mix(in srgb, var(--color-brand) 8%, var(--color-bg-surface));
@@ -1007,10 +1008,8 @@ function clearTargetGoal(): void {
 }
 
 .bonus-hint {
-  margin: 0 0 10px;
+  margin: 0;
   padding: 2px 6px;
-  background: transparent;
-  border: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   line-height: 1.55;

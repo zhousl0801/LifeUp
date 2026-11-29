@@ -186,17 +186,17 @@ function clearErrors(): void {
 .setup-form {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: var(--space-3);
 }
 
 .field {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  column-gap: 12px;
-  row-gap: 4px;
-  min-height: 48px;
-  padding: 10px 14px;
+  column-gap: 14px;
+  row-gap: 6px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
@@ -212,11 +212,6 @@ function clearErrors(): void {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
   border-bottom: 0;
-  margin-bottom: 14px;
-}
-
-.past-dates {
-  margin-bottom: 14px;
 }
 
 .past-dates > summary {

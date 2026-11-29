@@ -155,7 +155,7 @@ const groupAssetFunds = computed(() =>
       <p v-else class="summary-note">还没有分组，先在下方新增一个。</p>
 
       <form class="form-stack" @submit.prevent="emit('submitGroup')">
-        <label class="form-field">
+        <label class="form-field form-field--stacked">
           <span>新增分组</span>
           <div class="group-create-row">
             <input
@@ -181,14 +181,11 @@ const groupAssetFunds = computed(() =>
 <style scoped>
 .group-create-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .group-create-row input {
   flex: 1;
-  min-width: 0;
-  text-align: left;
-  text-align-last: left;
 }
 
 .group-create-row button {
@@ -485,7 +482,7 @@ const groupAssetFunds = computed(() =>
 }
 
 .summary-note {
-  margin: 14px 0 0;
+  margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   line-height: 1.7;
