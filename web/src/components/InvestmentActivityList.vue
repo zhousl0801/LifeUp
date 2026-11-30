@@ -18,6 +18,7 @@ export interface InvestmentActivityRow {
 defineProps<{
   rows: InvestmentActivityRow[]
   stagger?: boolean
+  amountsMasked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -49,7 +50,7 @@ const emit = defineEmits<{
         <small v-if="row.time" class="activity-time">{{ row.time }}</small>
       </span>
       <span class="activity-side">
-        <b :class="row.amountTone">{{ row.amount }}</b>
+        <b :class="amountsMasked ? '' : row.amountTone">{{ amountsMasked ? '••••' : row.amount }}</b>
         <small
           v-if="row.status"
           :class="

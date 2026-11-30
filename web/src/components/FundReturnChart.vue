@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { useEChart } from '../composables/useEChart'
 import { formatSignedMoney } from '../utils/format'
 import { chartFontSize, chartTheme } from '../utils/chartTheme'
@@ -11,9 +12,12 @@ const props = defineProps<{
   range: string
 }>()
 
+const { amountsMasked } = useAmountPrivacy()
 const container = ref<HTMLElement | null>(null)
 
 const chartLabel = computed(() => {
+  if (amountsMasked.value) return '投资收益走势图，收益已隐藏'
+
   const latest = [...props.points].reverse().find((point) => point.cumulativeProfit !== null)
 
   return latest
@@ -22,6 +26,10 @@ const chartLabel = computed(() => {
 })
 
 function buildOption(): EChartsOption {
+  if (amountsMasked.value) {
+    return { animation: false, tooltip: { show: false }, xAxis: { show: false }, yAxis: { show: false }, series: [] }
+  }
+
   const theme = chartTheme()
 
   return {
@@ -118,15 +126,27 @@ function axisInterval(): number {
 }
 
 useEChart(container, buildOption, {
-  watchSources: () => [props.points, props.points.length, props.range]
+  watchSources: () => [props.points, props.points.length, props.range, amountsMasked.value],
+  flush: 'post',
+  resizeOnUpdate: true
 })
 </script>
 
 <template>
-  <div ref="container" :data-range="range" class="fund-return-chart" role="img" :aria-label="chartLabel" />
+  <p v-if="amountsMasked" class="chart-placeholder">收益走势已隐藏</p>
+  <div v-show="!amountsMasked" ref="container" :data-range="range" class="fund-return-chart" role="img" :aria-label="chartLabel" />
 </template>
 
 <style scoped>
+.chart-placeholder {
+  display: grid;
+  min-height: 120px;
+  margin: 0;
+  place-items: center;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+}
+
 .fund-return-chart {
   width: 100%;
   height: 220px;
@@ -134,7 +154,16 @@ useEChart(container, buildOption, {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fund-return-chart {
+  .chart-placeholder {
+  display: grid;
+  min-height: 120px;
+  margin: 0;
+  place-items: center;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+}
+
+.fund-return-chart {
     animation-duration: var(--motion-reduced-fade);
   }
 }

@@ -2,7 +2,7 @@
 import Decimal from 'decimal.js'
 import { computed } from 'vue'
 import type { FundGroup, FundSummary } from '../../types/fund'
-import { formatMoney, sumAmounts } from '../../utils/format'
+import { formatMoney, MaskedMoney, sumAmounts } from '../../utils/format'
 import AppIcon from '../AppIcon.vue'
 import BottomSheet from '../BottomSheet.vue'
 import LoadingButton from '../LoadingButton.vue'
@@ -11,6 +11,7 @@ const props = defineProps<{
   open: boolean
   groups: FundGroup[]
   allFunds: FundSummary[]
+  amountsMasked: boolean
   detailId: string | null
   editingGroupId: string | null
   editingGroupName: string
@@ -50,6 +51,9 @@ const groupAssetFunds = computed(() =>
   [...props.allFunds].sort((left, right) =>
     new Decimal(right.assetValue).comparedTo(left.assetValue)
       || left.name.localeCompare(right.name, 'zh-Hans-CN')))
+function displayMoney(value: number): string {
+  return props.amountsMasked ? MaskedMoney : `¥${formatMoney(value)}`
+}
 </script>
 
 <template>
@@ -98,7 +102,7 @@ const groupAssetFunds = computed(() =>
       <div class="group-summary">
         <div>
           <span>已选资产（元）</span>
-          <b>¥{{ formatMoney(managedGroupValue) }}</b>
+          <b>{{ displayMoney(managedGroupValue) }}</b>
         </div>
         <div>
           <span>已选资产数</span>
@@ -121,7 +125,7 @@ const groupAssetFunds = computed(() =>
         >
           <span class="group-asset-copy">
             <strong>{{ fund.name }}</strong>
-            <small>当前持仓 ¥{{ formatMoney(fund.assetValue) }} · {{ fund.classes.length }} 个类别</small>
+            <small>当前持仓 {{ displayMoney(fund.assetValue) }} · {{ fund.classes.length }} 个类别</small>
             <small v-if="fund.groupId && fund.groupId !== managedGroup.id" class="group-asset-hint">
               该产品已放置「{{ fund.groupName }}」中
             </small>
@@ -147,7 +151,7 @@ const groupAssetFunds = computed(() =>
         >
           <span>
             <strong>{{ group.name }}</strong>
-            <small>{{ group.fundCount }} 只基金 · ¥{{ formatMoney(group.confirmedValue) }}</small>
+            <small>{{ group.fundCount }} 只基金 · {{ displayMoney(group.confirmedValue) }}</small>
           </span>
           <AppIcon name="chevron" />
         </button>

@@ -2,13 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { fetchFundReturnDay, fetchFundReturns } from '../api/funds'
 import { getApiErrorMessage } from '../api/client'
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import BottomSheet from './BottomSheet.vue'
 import MoneyAmount from './MoneyAmount.vue'
 import FundReturnChart from './FundReturnChart.vue'
 import LoadingState from './LoadingState.vue'
 import LoadingButton from './LoadingButton.vue'
-import { amountTone, formatBusinessDate, formatMoney, formatSignedMoney, todayInBusinessTimeZone } from '../utils/format'
+import { amountTone, formatBusinessDate, formatSignedMoney, todayInBusinessTimeZone } from '../utils/format'
 import type { TrendRange } from '../types/trend'
 import type { FundReturn, FundReturnDay, FundReturnPoint } from '../types/fundReturn'
 
@@ -23,6 +24,7 @@ const rangeOptions: { key: TrendRange; label: string }[] = [
   { key: 'year', label: '今年' },
   { key: 'all', label: '全部' }
 ]
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const today = todayInBusinessTimeZone()
 const range = ref<TrendRange>('month')
 const rangeTrackRef = useTemplateRef<HTMLElement>('rangeTrack')
@@ -138,7 +140,7 @@ function shiftMonth(offset: number): void {
 }
 
 function dayClass(point: FundReturnPoint | null): string {
-  if (!point || point.dailyProfit === null) {
+  if (amountsMasked.value || !point || point.dailyProfit === null) {
     return 'quiet'
   }
 
@@ -150,7 +152,7 @@ function dayText(point: FundReturnPoint | null): string {
     return '—'
   }
 
-  return formatCalendarProfit(point.dailyProfit)
+  return amountsMasked.value ? '••••' : formatCalendarProfit(point.dailyProfit)
 }
 
 function formatCalendarProfit(value: number): string {
@@ -255,7 +257,7 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
       <div class="return-summary">
         <div>
           <span>区间盈亏</span>
-          <b :class="amountTone(data.intervalProfit)">
+          <b :class="amountsMasked ? '' : amountTone(data.intervalProfit)">
             <MoneyAmount v-if="data.intervalProfit !== null" :value="data.intervalProfit" signed />
             <template v-else>—</template>
           </b>
@@ -263,7 +265,7 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
         </div>
         <div>
           <span>持有收益</span>
-          <b :class="amountTone(data.holdingProfit)">
+          <b :class="amountsMasked ? '' : amountTone(data.holdingProfit)">
             <MoneyAmount v-if="data.holdingProfit !== null" :value="data.holdingProfit" signed />
             <template v-else>—</template>
           </b>
@@ -271,7 +273,9 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
         </div>
         <div>
           <span>区间收益率</span>
-          <b :class="amountTone(data.intervalRate)">{{ data.intervalRate === null ? '—' : `${formatSignedMoney(data.intervalRate)}%` }}</b>
+          <b :class="amountsMasked ? '' : amountTone(data.intervalRate)">
+            {{ data.intervalRate === null ? '—' : amountsMasked ? '••••' : `${formatSignedMoney(data.intervalRate)}%` }}
+          </b>
           <small>以区间起始资产为分母，非年化</small>
         </div>
       </div>
@@ -304,7 +308,7 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
               <span>{{ cell.day }}</span>
               <small
                 v-if="cell.inRange"
-                :title="cell.point?.dailyProfit != null ? formatSignedMoney(cell.point.dailyProfit) : undefined"
+                :title="!amountsMasked && cell.point?.dailyProfit != null ? formatSignedMoney(cell.point.dailyProfit) : undefined"
               >{{ dayText(cell.point) }}</small>
             </template>
           </button>
@@ -314,7 +318,7 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
 
       <div v-if="data.points.length" class="chart-card">
         <FundReturnChart :points="data.points" :range="data.range" />
-        <p class="chart-color-note">红涨绿跌；柱形在零线上下表示当日盈亏，折线为累计收益。</p>
+        <p v-if="!amountsMasked" class="chart-color-note">红涨绿跌；柱形在零线上下表示当日盈亏，折线为累计收益。</p>
       </div>
 
       <ul v-if="data.notes.length" class="return-notes">
@@ -336,8 +340,8 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
         <div class="day-summary">
           <div>
             <span>当日合计</span>
-            <b :class="amountTone(day.totalProfit)">
-              {{ day.totalProfit === null ? '—' : formatSignedMoney(day.totalProfit) }}
+            <b :class="amountsMasked ? '' : amountTone(day.totalProfit)">
+              {{ day.totalProfit === null ? '—' : amountsMasked ? '••••' : formatSignedMoney(day.totalProfit) }}
             </b>
           </div>
           <p>{{ statusLabel(day.status) }} · {{ day.coveredPositions }}/{{ day.totalPositions }} 个持仓可计算</p>
@@ -350,11 +354,11 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
               <small>{{ rowTitle(row.shareClass, row.platform) || '未标类别' }}</small>
             </div>
             <div class="day-position-value">
-              <b :class="amountTone(row.dailyProfit)">
-                {{ row.dailyProfit === null ? '—' : formatSignedMoney(row.dailyProfit) }}
+              <b :class="amountsMasked ? '' : amountTone(row.dailyProfit)">
+                {{ row.dailyProfit === null ? '—' : amountsMasked ? '••••' : formatSignedMoney(row.dailyProfit) }}
               </b>
               <small>
-                估值 {{ row.value === null ? '—' : `¥${formatMoney(row.value)}` }}
+                估值 {{ maskMoney(row.value) }}
                 · 净值 {{ row.netValue === null ? '—' : row.netValue }}
               </small>
               <small>{{ statusLabel(row.status) }}<template v-if="row.note"> · {{ row.note }}</template></small>

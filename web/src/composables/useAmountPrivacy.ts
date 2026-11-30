@@ -13,7 +13,7 @@ export function useAmountPrivacy(fallbackMasked = false) {
 
   function maskMoney(value: number | null | undefined, prefix = '¥'): string {
     if (value == null) return '—'
-    return amountsMasked.value ? `${prefix}${MaskedMoney}` : `${prefix}${formatMoney(value)}`
+    return amountsMasked.value ? MaskedMoney : `${prefix}${formatMoney(value)}`
   }
 
   function maskSignedMoney(value: number | null | undefined): string {
