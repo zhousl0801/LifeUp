@@ -4,9 +4,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import EntryView from './EntryView.vue'
 import type { EntryCategory } from '../types/category'
+import type { LedgerEntry } from '../types/entry'
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
+  fetchEntry: vi.fn(),
+  query: {} as { id?: string },
   push: vi.fn(),
   replace: vi.fn(),
   categories: vi.fn(),
@@ -16,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: vi.fn(),
-  useRoute: () => ({ query: {} }),
+  useRoute: () => ({ query: mocks.query }),
   useRouter: () => ({ push: mocks.push, replace: mocks.replace, options: { history: { state: {} } } })
 }))
 vi.mock('../api/categories', () => ({
@@ -26,11 +29,12 @@ vi.mock('../api/categories', () => ({
   reorderCategories: mocks.reorder
 }))
 vi.mock('../api/entries', () => ({
-  createEntry: mocks.create, fetchEntry: vi.fn(), reverseEntry: vi.fn(), updateEntry: vi.fn()
+  createEntry: mocks.create, fetchEntry: mocks.fetchEntry, reverseEntry: vi.fn(), updateEntry: vi.fn()
 }))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  delete mocks.query.id
   mocks.categories.mockResolvedValue([])
 })
 
@@ -60,6 +64,33 @@ test('shows distinct color artwork for group, leaf and custom categories', async
   expect(new Set(icons.map(icon => icon.attributes('src'))).size).toBe(4)
   expect(icons.every(icon => icon.attributes('alt') === '')).toBe(true)
   view.unmount()
+})
+
+test('starts reading the existing entry while categories load and selects its saved group', async () => {
+  mocks.query.id = 'entry-1'
+  let respondWithCategories!: (categories: EntryCategory[]) => void
+  mocks.categories.mockReturnValueOnce(new Promise<EntryCategory[]>(resolve => { respondWithCategories = resolve }))
+  mocks.fetchEntry.mockResolvedValueOnce({
+    id: 'entry-1', kind: 'expense', category: '交通', amount: 10, businessDate: '2026-11-29',
+    note: null, source: 'manual', status: 'active', createdAt: '', updatedAt: '', reversedAt: null, reversalReason: null
+  } satisfies LedgerEntry)
+
+  const view = mount(EntryView)
+  try {
+    await flushPromises()
+    expect(mocks.fetchEntry).toHaveBeenCalledWith('entry-1')
+    respondWithCategories([
+      { id: 'g1', kind: 'expense', name: '固定', sortOrder: 0, isActive: true, isGroup: true, systemKey: null },
+      { id: 'g2', kind: 'expense', name: '必要', sortOrder: 1, isActive: true, isGroup: true, systemKey: null },
+      { id: 'c1', kind: 'expense', name: '订阅', sortOrder: 0, isActive: true, parentId: 'g1', systemKey: null },
+      { id: 'c2', kind: 'expense', name: '交通', sortOrder: 0, isActive: true, parentId: 'g2', systemKey: null }
+    ])
+    await flushPromises()
+    expect(view.get('.category-groups [aria-pressed="true"]').text()).toBe('必要')
+    expect(view.get('.category-tile.active').text()).toBe('交通')
+  } finally {
+    view.unmount()
+  }
 })
 
 test('Enter on a focused control does not submit an entered amount', async () => {

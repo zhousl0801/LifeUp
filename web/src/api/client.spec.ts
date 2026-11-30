@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeWriteCount, apiRequest, clearReadCache, readOnlyRequest } from './client'
+import { fetchCategories } from './categories'
 
 beforeEach(() => {
   localStorage.clear()
@@ -48,6 +49,35 @@ test('concurrent default reads share a fetch but receive independent objects', a
   expect(b.amount).toBe(100)
   expect(fetch).toHaveBeenCalledTimes(1)
 })
+
+test('a regular entry save reuses categories even after the short-lived read cache expires', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+  const fetchMock = vi.spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => Response.json([]))
+
+  await fetchCategories()
+  now.mockReturnValue(30_000)
+  await apiRequest('/api/ledger/entries', { method: 'POST', body: '{}' })
+  await fetchCategories()
+
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+test.each(['/api/ledger/categories/order', '/api/ledger/backup/restore'])(
+  'a successful write to %s refreshes cached categories',
+  async (path) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json([{ name: '旧分类' }]))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json([{ name: '新分类' }]))
+
+    await fetchCategories()
+    await apiRequest(path, { method: 'POST', body: '{}' })
+
+    expect(await fetchCategories()).toEqual([{ name: '新分类' }])
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  }
+)
 
 test('cache invalidation prevents an older read from caching stale data', async () => {
   let resolve!: (response: Response) => void

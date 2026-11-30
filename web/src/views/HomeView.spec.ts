@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../api/funds', () => ({ fetchFundOverview: mocks.funds }))
+vi.mock('../api/categories', () => ({ fetchCategories: vi.fn().mockResolvedValue([]) }))
 
 vi.mock('../api/ledger', () => ({
   fetchLedger: mocks.ledger,

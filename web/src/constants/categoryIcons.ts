@@ -2,7 +2,7 @@
 const assets = import.meta.glob<string>('../assets/category-icons/*.svg', {
   eager: true,
   import: 'default',
-  query: '?url'
+  query: '?url&no-inline'
 })
 
 const categoryIcons: Record<string, string> = {

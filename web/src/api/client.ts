@@ -19,6 +19,9 @@ interface ProblemDetails {
 const baseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
 
 const readCacheTtlMs = 15_000
+const categoryCacheTtlMs = 120_000
+const categoryCacheKey = `${baseUrl}/api/ledger/categories`
+const entryMutationPath = /^\/api\/ledger\/entries(?:\/[\da-f-]+(?:\/reverse)?)?$/i
 const readCacheLimit = 50
 const requestTimeoutMs = 15_000
 const readCache = new Map<string, { at: number; data: unknown }>()
@@ -30,6 +33,13 @@ export function clearReadCache(): void {
   cacheGeneration++
   inFlightReads.clear()
   readCache.clear()
+}
+
+function invalidateAfterWrite(path: string): void {
+  // Ordinary entry mutations validate categories without changing their definitions.
+  const categories = entryMutationPath.test(path) ? readCache.get(categoryCacheKey) : undefined
+  clearReadCache()
+  if (categories) readCache.set(categoryCacheKey, categories)
 }
 
 export interface ApiRequestInit extends RequestInit {
@@ -47,7 +57,8 @@ function readCached<T>(key: string): T | undefined {
     return undefined
   }
 
-  if (Date.now() - entry.at > readCacheTtlMs) {
+  const ttl = key === categoryCacheKey ? categoryCacheTtlMs : readCacheTtlMs
+  if (Date.now() - entry.at > ttl) {
     readCache.delete(key)
     return undefined
   }
@@ -153,7 +164,7 @@ async function performRequest<T>(path: string, init?: ApiRequestInit, skipCacheR
     }
 
     if (!cacheable && !init?.skipCacheInvalidation) {
-      clearReadCache()
+      invalidateAfterWrite(path)
     }
 
     if (response.status === 204) {

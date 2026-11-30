@@ -43,7 +43,16 @@ export default defineConfig({
         ]
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//]
+        navigateFallbackDenylist: [/^\/api\//],
+        runtimeCaching: [{
+          urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.destination === 'image'
+            && /\/assets\/emoji_u[\da-f]+-[\w-]+\.svg$/.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'category-icons',
+            expiration: { maxEntries: 100, maxAgeSeconds: 30 * 24 * 60 * 60 }
+          }
+        }]
       }
     })
   ],

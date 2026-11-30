@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef } f
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { createEntry, fetchEntry, reverseEntry, updateEntry } from '../api/entries'
 import { createCategory, deleteCategory, fetchCategories, reorderCategories } from '../api/categories'
-import { ApiError, clearReadCache, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import AmountKeypad from '../components/AmountKeypad.vue'
@@ -177,12 +177,12 @@ let dragStartX = 0
 let dragStartY = 0
 let dragCategoryId = ''
 
-onMounted(async () => {
+onMounted(() => {
   document.addEventListener('keydown', handleKeydown)
-  await loadCategories()
+  const categoriesReady = loadCategories()
 
   if (entryId.value) {
-    await loadEntry()
+    void loadEntry(entryId.value, categoriesReady)
   }
 })
 
@@ -213,16 +213,13 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleKeydown)
 })
 
-async function loadEntry(): Promise<void> {
-  if (!entryId.value) {
-    return
-  }
-
+async function loadEntry(id: string, categoriesReady: Promise<void>): Promise<void> {
   isLoading.value = true
   loadError.value = ''
 
   try {
-    applyEntry(await fetchEntry(entryId.value))
+    const [entry] = await Promise.all([fetchEntry(id), categoriesReady])
+    applyEntry(entry)
   } catch (error) {
     loadError.value = error instanceof ApiError && error.status === 404
       ? '记录不存在。'
@@ -652,7 +649,6 @@ async function submit(mode: 'exit' | 'again' = 'exit'): Promise<void> {
       : await createEntry(input)
 
     if (mode === 'again') {
-      clearReadCache()
       form.category = ''
       form.expression = ''
       form.note = ''
@@ -692,7 +688,6 @@ async function confirmReverse(): Promise<void> {
 }
 
 async function finishSave(result: EntryMutationResult, action: 'create' | 'update' | 'reverse'): Promise<void> {
-  clearReadCache()
   allowLeave = true
   if (returnRoute.value.name === 'cash') {
     await router.replace(returnRoute.value)

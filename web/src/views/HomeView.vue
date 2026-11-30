@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { fetchCategories } from '../api/categories'
 import { fetchAssetTrend, fetchDayChange, fetchMonthChange } from '../api/ledger'
 import { refreshQuotes } from '../api/quotes'
 import { getApiErrorMessage } from '../api/client'
@@ -220,6 +221,9 @@ async function loadLedger(): Promise<void> {
   }
 
   if (status === 'ready') {
+    void fetchCategories().catch(() => {
+      // The entry page can retry independently if warming the cache fails.
+    })
     await detailPromise
   }
 }
