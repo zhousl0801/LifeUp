@@ -112,7 +112,7 @@ test('editable mode offers add and not-held actions for missing assets', async (
   view.unmount()
 })
 
-test('hideFundCount removes the fund count but keeps pending amounts', () => {
+test('the asset list shows both the fund count and pending amount in the fund summary', () => {
   const fundOverview: LedgerOverview = {
     ...overview,
     fund: {
@@ -123,21 +123,14 @@ test('hideFundCount removes the fund count but keeps pending amounts', () => {
     }
   }
 
-  const withCount = mount(AssetDistribution, {
+  const view = mount(AssetDistribution, {
     props: { overview: fundOverview, comparable: false },
     global: { stubs }
   })
-  expect(withCount.text()).toContain('持有 24 只基金 · 待确认 1,800.00')
-  withCount.unmount()
 
-  const withoutCount = mount(AssetDistribution, {
-    props: { overview: fundOverview, comparable: false, hideFundCount: true },
-    global: { stubs }
-  })
-  const fundRow = withoutCount.findAll('.asset-row')[1]!
-  expect(fundRow.text()).toContain('待确认 1,800.00')
-  expect(fundRow.text()).not.toContain('持有 24 只基金')
-  withoutCount.unmount()
+  expect(view.get('.asset-row a[href="/funds"] .asset-main small').text())
+    .toBe('持有 24 只基金 · 待确认 1,800.00')
+  view.unmount()
 })
 
 
