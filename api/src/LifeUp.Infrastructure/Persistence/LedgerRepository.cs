@@ -1,3 +1,4 @@
+using System.Data;
 using LifeUp.Application.History;
 using LifeUp.Application.Ledgers;
 using LifeUp.Domain.Assets;
@@ -203,6 +204,51 @@ public sealed class LedgerRepository : ILedgerRepository
             .AsNoTracking()
             .Include(ledger => ledger.CashAccount)
             .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
+        DateOnly from,
+        DateOnly through,
+        CancellationToken cancellationToken)
+    {
+        if (!_dbContext.Database.IsRelational())
+        {
+            return await ReadCashSnapshotAsync(from, through, cancellationToken);
+        }
+
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync(async token =>
+        {
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync(
+                IsolationLevel.RepeatableRead, token);
+            if (_dbContext.Database.IsNpgsql())
+            {
+                await _dbContext.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", token);
+            }
+
+            var snapshot = await ReadCashSnapshotAsync(from, through, token);
+            await transaction.CommitAsync(token);
+            return snapshot;
+        }, cancellationToken);
+    }
+
+    private async Task<CashReadSnapshot?> ReadCashSnapshotAsync(
+        DateOnly from,
+        DateOnly through,
+        CancellationToken cancellationToken)
+    {
+        var ledger = await GetAsync(cancellationToken);
+        if (ledger is null)
+        {
+            return null;
+        }
+
+        var account = ledger.CashAccount ?? throw new InvalidOperationException("账本缺少现金账户。");
+        var entries = await GetEntriesAsync(ledger.Id, from, through, cancellationToken);
+        var adjustments = await GetCashAdjustmentsAsync(ledger.Id, from, through, cancellationToken);
+        var transactions = await GetAssetCashTransactionsAsync(ledger.Id, from, through, cancellationToken);
+
+        return CashReadSnapshot.Create(ledger, account, entries, adjustments, transactions);
     }
 
     public Task<Ledger?> GetForUpdateAsync(CancellationToken cancellationToken)

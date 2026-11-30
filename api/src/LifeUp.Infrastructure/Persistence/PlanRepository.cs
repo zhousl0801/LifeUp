@@ -27,6 +27,21 @@ public sealed class PlanRepository : IPlanRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<FundSipPlanOccurrences>> GetFundSipPlansWithOccurrencesAsync(
+        Guid ledgerId,
+        CancellationToken cancellationToken)
+    {
+        return await _dbContext.AutoPlans
+            .AsNoTracking()
+            .AsSingleQuery()
+            .Where(plan => plan.LedgerId == ledgerId && plan.Type == AutoPlanType.FundSip)
+            .Select(plan => new FundSipPlanOccurrences(
+                plan,
+                _dbContext.PlanOccurrences.Where(occurrence =>
+                    occurrence.LedgerId == ledgerId && occurrence.PlanId == plan.Id).ToList()))
+            .ToListAsync(cancellationToken);
+    }
+
     public Task<AutoPlan?> GetPlanForUpdateAsync(Guid ledgerId, Guid planId, CancellationToken cancellationToken)
     {
         return _dbContext.AutoPlans

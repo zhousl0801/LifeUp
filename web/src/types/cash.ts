@@ -12,6 +12,20 @@ export interface CashActivity {
   businessDate: string
   source: EntrySource | null
   assetType: LinkedAssetType | null
+  previousBalance?: number | null
+  newBalance?: number | null
+}
+
+export interface CashPlannedOutflow {
+  activePlanCount: number
+  next7DaysAmount: number
+  next7DaysCount: number
+  monthRemainingAmount: number
+  monthRemainingCount: number
+  manualActionAmount?: number
+  manualActionCount?: number
+  overduePendingAmount?: number
+  overduePendingCount?: number
 }
 
 export interface CashOverview {
@@ -20,12 +34,22 @@ export interface CashOverview {
   asOfDate: string
   from: string
   to: string
-  openingBalance: number
+  openingBalance?: number | null
   inflow: number
   outflow: number
   adjustmentTotal: number
-  netChange: number
+  netChange?: number | null
   activities: CashActivity[]
+  ledgerStartDate?: string
+  cashCoverageStartDate?: string | null
+  hasOpeningCoverage?: boolean
+  dailyInflow?: number
+  dailyOutflow?: number
+  dailyNet?: number
+  assetTransferInflow?: number
+  assetTransferOutflow?: number
+  assetTransferNet?: number
+  upcomingSip?: CashPlannedOutflow | null
 }
 
 export interface CashAdjustment {

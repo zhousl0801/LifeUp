@@ -1,9 +1,11 @@
-using LifeUp.Application.Mutations;
 using LifeUp.Application.History;
 using LifeUp.Application.Ledgers;
+using LifeUp.Application.Mutations;
+using LifeUp.Application.Plans;
 using LifeUp.Domain.Assets;
 using LifeUp.Domain.Cash;
 using LifeUp.Domain.Ledgers;
+using LifeUp.Domain.Plans;
 
 namespace LifeUp.Application.Cash;
 
@@ -11,66 +13,94 @@ public sealed class CashService
 {
     private readonly ILedgerRepository _ledgerRepository;
     private readonly BusinessDateProvider _businessDateProvider;
+    private readonly IPlanRepository? _planRepository;
 
-    public CashService(ILedgerRepository ledgerRepository, BusinessDateProvider businessDateProvider)
+    public CashService(
+        ILedgerRepository ledgerRepository,
+        BusinessDateProvider businessDateProvider,
+        IPlanRepository? planRepository = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
+        _planRepository = planRepository;
     }
 
-    public async Task<CashOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
+    public Task<CashOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        return GetOverviewAsync(null, cancellationToken);
+    }
 
-        if (ledger is null)
+    public async Task<CashOverviewDto?> GetOverviewAsync(DateOnly? monthAnchor, CancellationToken cancellationToken)
+    {
+        var today = _businessDateProvider.Today;
+        var (from, to) = EntryPeriodRange.For(EntryPeriod.Month, monthAnchor ?? today);
+        var snapshot = await _ledgerRepository.GetCashReadSnapshotAsync(from, today, cancellationToken);
+        if (snapshot is null)
         {
             return null;
         }
 
-        if (ledger.CashAccount is null)
-        {
-            throw new InvalidOperationException("账本缺少现金账户。");
-        }
+        var coverageStart = snapshot.OpeningDate is { } openingDate && openingDate > snapshot.LedgerStartDate
+            ? openingDate
+            : snapshot.LedgerStartDate;
+        var hasOpeningCoverage = snapshot.HasConfirmedOpening && coverageStart <= to && coverageStart <= today;
 
-        var (from, to) = EntryPeriodRange.For(EntryPeriod.Month, _businessDateProvider.Today);
-        var entries = await _ledgerRepository.GetEntriesAsync(ledger.Id, from, to, cancellationToken);
-        var adjustments = await _ledgerRepository.GetCashAdjustmentsAsync(ledger.Id, from, to, cancellationToken);
-        var assetTransactions = await _ledgerRepository.GetAssetCashTransactionsAsync(
-            ledger.Id,
-            from,
-            to,
-            cancellationToken);
+        var entries = snapshot.Entries.Where(entry => entry.BusinessDate <= to).ToList();
+        var adjustments = snapshot.Adjustments.Where(adjustment => adjustment.BusinessDate <= to).ToList();
+        var assetTransactions = snapshot.AssetTransactions.Where(transaction => transaction.BusinessDate <= to).ToList();
 
         var entryEffect = entries.Sum(entry => entry.CashEffect);
         var adjustmentTotal = adjustments.Sum(adjustment => adjustment.Difference);
         var assetCashEffect = assetTransactions.Sum(transaction => transaction.CashEffect);
-        var openingBalance = ledger.CashAccount.Balance - entryEffect - adjustmentTotal - assetCashEffect;
-        var inflow = entries
+        var periodNetChange = entryEffect + adjustmentTotal + assetCashEffect;
+        var subsequentEffect = snapshot.Entries.Where(entry => entry.BusinessDate > to).Sum(entry => entry.CashEffect)
+            + snapshot.Adjustments.Where(adjustment => adjustment.BusinessDate > to).Sum(adjustment => adjustment.Difference)
+            + snapshot.AssetTransactions.Where(transaction => transaction.BusinessDate > to).Sum(transaction => transaction.CashEffect);
+        var openingBalance = snapshot.Balance - subsequentEffect - periodNetChange;
+
+        var dailyInflow = entries
             .Where(entry => entry.CashEffect > 0)
-            .Sum(entry => entry.CashEffect)
-            + assetTransactions
-                .Where(transaction => transaction.CashEffect > 0)
-                .Sum(transaction => transaction.CashEffect);
-        var outflow = entries
+            .Sum(entry => entry.CashEffect);
+        var dailyOutflow = entries
             .Where(entry => entry.CashEffect < 0)
-            .Sum(entry => -entry.CashEffect)
-            + assetTransactions
-                .Where(transaction => transaction.CashEffect < 0)
-                .Sum(transaction => -transaction.CashEffect);
+            .Sum(entry => -entry.CashEffect);
+        var dailyNet = dailyInflow - dailyOutflow;
+
+        var assetTransferInflow = assetTransactions
+            .Where(transaction => transaction.CashEffect > 0)
+            .Sum(transaction => transaction.CashEffect);
+        var assetTransferOutflow = assetTransactions
+            .Where(transaction => transaction.CashEffect < 0)
+            .Sum(transaction => -transaction.CashEffect);
+        var assetTransferNet = assetTransferInflow - assetTransferOutflow;
+
+        var inflow = dailyInflow + assetTransferInflow;
+        var outflow = dailyOutflow + assetTransferOutflow;
         var activities = BuildActivities(entries, adjustments, assetTransactions);
+        var upcomingSip = await BuildUpcomingSipAsync(snapshot.LedgerId, today, cancellationToken);
 
         return new CashOverviewDto(
-            ledger.CashAccount.Balance,
-            ledger.CashAccount.AsOfDate,
+            snapshot.Balance,
+            snapshot.AsOfDate,
             from,
             to,
             openingBalance,
             inflow,
             outflow,
             adjustmentTotal,
-            ledger.CashAccount.Balance - openingBalance,
+            periodNetChange,
             activities,
-            ledger.CashAccount.Version);
+            snapshot.Version,
+            snapshot.LedgerStartDate,
+            dailyInflow,
+            dailyOutflow,
+            dailyNet,
+            assetTransferInflow,
+            assetTransferOutflow,
+            assetTransferNet,
+            upcomingSip,
+            coverageStart,
+            hasOpeningCoverage);
     }
 
     public Task<CashReconcileResult> ReconcileAsync(ReconcileCashRequest request, CancellationToken cancellationToken)
@@ -224,7 +254,9 @@ public sealed class CashService
                     adjustment.Difference,
                     adjustment.BusinessDate,
                     null,
-                    null)));
+                    null,
+                    adjustment.PreviousBalance,
+                    adjustment.NewBalance)));
         }
 
         foreach (var transaction in assetTransactions)
@@ -275,6 +307,83 @@ public sealed class CashService
             .ToArray();
 
         return parts.Length == 0 ? null : string.Join(" · ", parts);
+    }
+
+    private async Task<CashPlannedOutflowDto?> BuildUpcomingSipAsync(
+        Guid ledgerId,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        if (_planRepository is null)
+        {
+            return null;
+        }
+
+        var sipPlans = await _planRepository.GetFundSipPlansWithOccurrencesAsync(ledgerId, cancellationToken);
+        var next7End = today.AddDays(6);
+        var (_, monthEnd) = EntryPeriodRange.For(EntryPeriod.Month, today);
+        var horizonEnd = next7End > monthEnd ? next7End : monthEnd;
+        var activePlanCount = 0;
+        var automatic = new List<(DateOnly DueDate, decimal Amount)>();
+        var manualAmount = 0m;
+        var manualCount = 0;
+
+        foreach (var (plan, occurrences) in sipPlans)
+        {
+            foreach (var occurrence in occurrences)
+            {
+                if (occurrence.Status is not (PlanOccurrenceStatus.Pending
+                    or PlanOccurrenceStatus.Waiting or PlanOccurrenceStatus.Failed))
+                {
+                    continue;
+                }
+
+                if (plan.IsActive && (occurrence.Status == PlanOccurrenceStatus.Pending || occurrence.CanAutoRetry(today)))
+                {
+                    automatic.Add((occurrence.DueDate, occurrence.Amount));
+                }
+                else
+                {
+                    manualAmount += occurrence.Amount;
+                    manualCount++;
+                }
+            }
+
+            if (!plan.IsActive)
+            {
+                continue;
+            }
+
+            activePlanCount++;
+            var existingKeys = occurrences.Select(occurrence => occurrence.PeriodKey).ToHashSet(StringComparer.Ordinal);
+            foreach (var period in PlanSchedule.GetDuePeriods(plan, plan.GenerateFrom, horizonEnd))
+            {
+                if (!existingKeys.Contains(period.PeriodKey))
+                {
+                    automatic.Add((period.DueDate, plan.Amount));
+                }
+            }
+        }
+
+        if (activePlanCount == 0 && manualCount == 0)
+        {
+            return null;
+        }
+
+        var next7 = automatic.Where(item => item.DueDate <= next7End).ToList();
+        var monthRemaining = automatic.Where(item => item.DueDate <= monthEnd).ToList();
+        var overdue = automatic.Where(item => item.DueDate < today).ToList();
+
+        return new CashPlannedOutflowDto(
+            activePlanCount,
+            next7.Sum(item => item.Amount),
+            next7.Count,
+            monthRemaining.Sum(item => item.Amount),
+            monthRemaining.Count,
+            manualAmount,
+            manualCount,
+            overdue.Sum(item => item.Amount),
+            overdue.Count);
     }
 
     private static CashAdjustmentDto Map(CashAdjustment adjustment)

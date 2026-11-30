@@ -6,6 +6,10 @@ public interface IPlanRepository
 {
     Task<IReadOnlyList<AutoPlan>> GetPlansAsync(Guid ledgerId, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<FundSipPlanOccurrences>> GetFundSipPlansWithOccurrencesAsync(
+        Guid ledgerId,
+        CancellationToken cancellationToken);
+
     Task<AutoPlan?> GetPlanForUpdateAsync(Guid ledgerId, Guid planId, CancellationToken cancellationToken);
 
     Task AddPlanAsync(AutoPlan plan, CancellationToken cancellationToken);

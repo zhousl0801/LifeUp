@@ -164,6 +164,25 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         return Task.FromResult(Ledger);
     }
 
+    public async Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
+        DateOnly from,
+        DateOnly through,
+        CancellationToken cancellationToken)
+    {
+        var ledger = Ledger;
+        if (ledger is null)
+        {
+            return null;
+        }
+
+        var account = ledger.CashAccount ?? throw new InvalidOperationException("账本缺少现金账户。");
+        var entries = await GetEntriesAsync(ledger.Id, from, through, cancellationToken);
+        var adjustments = await GetCashAdjustmentsAsync(ledger.Id, from, through, cancellationToken);
+        var transactions = await GetAssetCashTransactionsAsync(ledger.Id, from, through, cancellationToken);
+
+        return CashReadSnapshot.Create(ledger, account, entries, adjustments, transactions);
+    }
+
     public Task<Ledger?> GetForUpdateAsync(CancellationToken cancellationToken)
     {
         return Task.FromResult(Ledger);

@@ -11,4 +11,6 @@ public sealed record CashActivityDto(
     decimal Amount,
     DateOnly BusinessDate,
     LedgerEntrySource? Source,
-    AssetType? AssetType);
+    AssetType? AssetType,
+    decimal? PreviousBalance = null,
+    decimal? NewBalance = null);

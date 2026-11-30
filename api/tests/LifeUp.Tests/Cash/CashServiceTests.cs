@@ -1,7 +1,10 @@
 using LifeUp.Application.Cash;
 using LifeUp.Application.Ledgers;
+using LifeUp.Application.Plans;
+using LifeUp.Domain.Assets;
 using LifeUp.Domain.Cash;
 using LifeUp.Domain.Ledgers;
+using LifeUp.Domain.Plans;
 using LifeUp.Tests.Ledgers;
 
 namespace LifeUp.Tests.Cash;
@@ -127,6 +130,8 @@ public sealed class CashServiceTests
         Assert.Equal(CashActivityType.Adjustment, activity.Type);
         Assert.Equal("余额调整", activity.Title);
         Assert.Equal(-50m, activity.Amount);
+        Assert.Equal(1000m, activity.PreviousBalance);
+        Assert.Equal(950m, activity.NewBalance);
         Assert.NotNull(ledgerOverview);
         Assert.Equal(950m, ledgerOverview.TotalAssets);
         Assert.False(ledgerOverview.Month.HasRecords);
@@ -260,6 +265,208 @@ public sealed class CashServiceTests
         Assert.Empty(overview.Activities);
     }
 
+    [Fact]
+    public async Task GetOverviewAsync_SeparatesDailyFlowFromAssetTransfers()
+    {
+        var context = await CreateContextAsync(openingBalance: 5000m);
+        var ledger = await context.Repository.GetAsync(CancellationToken.None);
+
+        await context.Entries.CreateAsync(
+            EntryRequest(LedgerEntryKind.Income, "工资", 2000m),
+            CancellationToken.None);
+        await context.Entries.CreateAsync(
+            EntryRequest(LedgerEntryKind.Expense, "餐饮", 300m),
+            CancellationToken.None);
+
+        var goldBuy = AssetTransaction.CreateGoldBuy(
+            ledger!.Id,
+            2m,
+            1000m,
+            500m,
+            BusinessToday,
+            null,
+            Guid.NewGuid(),
+            Now);
+        var providentWithdraw = AssetTransaction.CreateProvidentWithdrawal(
+            ledger.Id,
+            400m,
+            BusinessToday,
+            "租房提取",
+            Guid.NewGuid(),
+            Now);
+
+        await context.Repository.AddAssetTransactionAsync(goldBuy, CancellationToken.None);
+        await context.Repository.AddAssetTransactionAsync(providentWithdraw, CancellationToken.None);
+        ledger.CashAccount!.ApplyCashEffect(-600m, BusinessToday, Now);
+
+        var overview = await context.Cash.GetOverviewAsync(CancellationToken.None);
+
+        Assert.NotNull(overview);
+        Assert.Equal(6100m, overview.Balance);
+        Assert.Equal(2000m, overview.DailyInflow);
+        Assert.Equal(300m, overview.DailyOutflow);
+        Assert.Equal(1700m, overview.DailyNet);
+        Assert.Equal(400m, overview.AssetTransferInflow);
+        Assert.Equal(1000m, overview.AssetTransferOutflow);
+        Assert.Equal(-600m, overview.AssetTransferNet);
+        Assert.Equal(2400m, overview.Inflow);
+        Assert.Equal(1300m, overview.Outflow);
+        Assert.Equal(1100m, overview.NetChange);
+        Assert.Equal(5000m, overview.OpeningBalance);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_ForHistoricalMonth_ComputesExactPeriodOpeningAndNetChange()
+    {
+        var context = await CreateContextAsync(
+            openingBalance: 1000m,
+            startDate: new DateOnly(2026, 9, 1));
+
+        await context.Entries.CreateAsync(
+            EntryRequest(LedgerEntryKind.Expense, "餐饮", 120m, businessDate: new DateOnly(2026, 9, 15)),
+            CancellationToken.None);
+        await context.Entries.CreateAsync(
+            EntryRequest(LedgerEntryKind.Income, "工资", 500m, businessDate: new DateOnly(2026, 10, 5)),
+            CancellationToken.None);
+
+        var september = await context.Cash.GetOverviewAsync(new DateOnly(2026, 9, 1), CancellationToken.None);
+
+        Assert.NotNull(september);
+        Assert.Equal(1380m, september.Balance);
+        Assert.Equal(new DateOnly(2026, 9, 1), september.LedgerStartDate);
+        Assert.Equal(new DateOnly(2026, 9, 1), september.From);
+        Assert.Equal(new DateOnly(2026, 9, 30), september.To);
+        Assert.Equal(1000m, september.OpeningBalance);
+        Assert.Equal(-120m, september.NetChange);
+        Assert.Equal(-120m, september.DailyNet);
+        Assert.Single(september.Activities);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_UsesCashOpeningCoverageAndIgnoresFutureFacts()
+    {
+        var context = await CreateContextAsync(startDate: new DateOnly(2026, 8, 1));
+        var ledger = await context.Repository.GetAsync(CancellationToken.None);
+        Assert.NotNull(ledger);
+        var cashOpening = new DateOnly(2026, 9, 18);
+        ledger.CashAccount.SetOpening(1000m, cashOpening);
+
+        var futureDate = BusinessToday.AddDays(1);
+        var futureEntry = LedgerEntry.Create(
+            ledger.Id, LedgerEntryKind.Income, "工资", 250m, futureDate, futureDate,
+            null, LedgerEntrySource.Manual, Guid.NewGuid(), Now);
+        await context.Repository.AddEntryAsync(futureEntry, CancellationToken.None);
+
+        var august = await context.Cash.GetOverviewAsync(new DateOnly(2026, 8, 1), CancellationToken.None);
+        var september = await context.Cash.GetOverviewAsync(cashOpening, CancellationToken.None);
+        var october = await context.Cash.GetOverviewAsync(CancellationToken.None);
+
+        Assert.NotNull(august);
+        Assert.Equal(new DateOnly(2026, 8, 1), august.LedgerStartDate);
+        Assert.Equal(cashOpening, august.CashCoverageStartDate);
+        Assert.False(august.HasOpeningCoverage);
+        Assert.NotNull(september);
+        Assert.True(september.HasOpeningCoverage);
+        Assert.Equal(1000m, september.OpeningBalance);
+        Assert.NotNull(october);
+        Assert.Empty(october.Activities);
+        Assert.Equal(0m, october.NetChange);
+    }
+
+    [Fact]
+    public async Task GetOverviewAsync_WithActiveSipPlans_CalculatesUpcomingOutflowWithoutDoubleCounting()
+    {
+        var repository = new FakeLedgerRepository();
+        var planRepository = new FakePlanRepository();
+        var businessDateProvider = new BusinessDateProvider(new FixedTimeProvider(Now));
+        var ledgerService = new LedgerService(repository, businessDateProvider);
+
+        await ledgerService.InitializeAsync(
+            new InitializeLedgerRequest(new DateOnly(2026, 10, 1), 1000m),
+            CancellationToken.None);
+
+        var ledger = (await repository.GetAsync(CancellationToken.None))!;
+        var monthlySip = AutoPlan.Create(
+            ledger.Id,
+            AutoPlanType.FundSip,
+            "月定投",
+            600m,
+            AutoPlanCycle.Monthly,
+            25,
+            null,
+            new TimeOnly(9, 0),
+            new DateOnly(2026, 10, 1),
+            Guid.NewGuid(),
+            Now);
+        var weeklySip = AutoPlan.Create(
+            ledger.Id,
+            AutoPlanType.FundSip,
+            "周定投",
+            200m,
+            AutoPlanCycle.Weekly,
+            null,
+            3,
+            new TimeOnly(9, 0),
+            new DateOnly(2026, 10, 1),
+            Guid.NewGuid(),
+            Now);
+        var salaryPlan = AutoPlan.Create(
+            ledger.Id,
+            AutoPlanType.SalaryIncome,
+            "工资",
+            8000m,
+            AutoPlanCycle.Monthly,
+            25,
+            null,
+            new TimeOnly(9, 0),
+            new DateOnly(2026, 10, 1),
+            null,
+            Now);
+
+        await planRepository.AddPlanAsync(monthlySip, CancellationToken.None);
+        await planRepository.AddPlanAsync(weeklySip, CancellationToken.None);
+        await planRepository.AddPlanAsync(salaryPlan, CancellationToken.None);
+
+        var pausedSip = AutoPlan.Create(
+            ledger.Id, AutoPlanType.FundSip, "暂停定投", 70m, AutoPlanCycle.Monthly, 21, null,
+            new TimeOnly(9, 0), new DateOnly(2026, 10, 1), Guid.NewGuid(), Now);
+        pausedSip.Pause(Now);
+        await planRepository.AddPlanAsync(pausedSip, CancellationToken.None);
+        var waiting = PlanOccurrence.Create(pausedSip, "2026-10", BusinessToday, new TimeOnly(9, 0), Now);
+        waiting.Wait("暂停前未执行", Now);
+        await planRepository.AddOccurrenceAsync(waiting, CancellationToken.None);
+
+        var oldFailure = PlanOccurrence.Create(
+            weeklySip, "W2026-10-07", new DateOnly(2026, 10, 7), new TimeOnly(9, 0), Now);
+        oldFailure.Fail("已过自动重试日", Now);
+        await planRepository.AddOccurrenceAsync(oldFailure, CancellationToken.None);
+
+        // 10/14 停机漏建，10/21 已有可重试期次，10/28 已跳过。
+        var retryable = PlanOccurrence.Create(weeklySip, "W2026-10-21", BusinessToday, new TimeOnly(9, 0), Now);
+        retryable.Fail("暂时失败", Now);
+        await planRepository.AddOccurrenceAsync(retryable, CancellationToken.None);
+        var skipped = PlanOccurrence.Create(
+            weeklySip, "W2026-10-28", new DateOnly(2026, 10, 28), new TimeOnly(9, 0), Now);
+        skipped.Skip(Now);
+        await planRepository.AddOccurrenceAsync(skipped, CancellationToken.None);
+
+        var service = new CashService(repository, businessDateProvider, planRepository);
+        var overview = await service.GetOverviewAsync(CancellationToken.None);
+
+        Assert.NotNull(overview);
+        Assert.NotNull(overview.UpcomingSip);
+        Assert.Equal(2, overview.UpcomingSip.ActivePlanCount);
+        Assert.Equal(1000m, overview.UpcomingSip.Next7DaysAmount);
+        Assert.Equal(3, overview.UpcomingSip.Next7DaysCount);
+        Assert.Equal(1000m, overview.UpcomingSip.MonthRemainingAmount);
+        Assert.Equal(3, overview.UpcomingSip.MonthRemainingCount);
+        Assert.Equal(200m, overview.UpcomingSip.OverduePendingAmount);
+        Assert.Equal(1, overview.UpcomingSip.OverduePendingCount);
+        Assert.Equal(270m, overview.UpcomingSip.ManualActionAmount);
+        Assert.Equal(2, overview.UpcomingSip.ManualActionCount);
+        Assert.Equal(1, planRepository.FundSipReadCount);
+    }
+
     private static async Task<TestContext> CreateContextAsync(
         decimal openingBalance = 1000m,
         DateOnly? startDate = null)
@@ -305,4 +512,130 @@ public sealed class CashServiceTests
         LedgerService Ledger,
         LedgerEntryService Entries,
         CashService Cash);
+
+    private sealed class FakePlanRepository : IPlanRepository
+    {
+        private readonly List<AutoPlan> _plans = [];
+        private readonly List<PlanOccurrence> _occurrences = [];
+
+        public int FundSipReadCount { get; private set; }
+
+        public Task<IReadOnlyList<FundSipPlanOccurrences>> GetFundSipPlansWithOccurrencesAsync(
+            Guid ledgerId,
+            CancellationToken cancellationToken)
+        {
+            FundSipReadCount++;
+            var occurrences = _occurrences.Where(item => item.LedgerId == ledgerId).ToLookup(item => item.PlanId);
+            IReadOnlyList<FundSipPlanOccurrences> result = _plans
+                .Where(plan => plan.LedgerId == ledgerId && plan.Type == AutoPlanType.FundSip)
+                .Select(plan => new FundSipPlanOccurrences(plan, occurrences[plan.Id].ToList()))
+                .ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<IReadOnlyList<AutoPlan>> GetPlansAsync(Guid ledgerId, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<AutoPlan> result = _plans.Where(plan => plan.LedgerId == ledgerId).ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<AutoPlan?> GetPlanForUpdateAsync(Guid ledgerId, Guid planId, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(_plans.FirstOrDefault(plan => plan.LedgerId == ledgerId && plan.Id == planId));
+        }
+
+        public Task AddPlanAsync(AutoPlan plan, CancellationToken cancellationToken)
+        {
+            _plans.Add(plan);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<PlanOccurrence>> GetOccurrencesByPlanAsync(Guid planId, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<PlanOccurrence> result = _occurrences.Where(item => item.PlanId == planId).ToList();
+            return Task.FromResult(result);
+        }
+
+        public void RemovePlan(AutoPlan plan) => _plans.Remove(plan);
+
+        public void RemoveOccurrences(IEnumerable<PlanOccurrence> occurrences)
+        {
+            foreach (var occurrence in occurrences)
+            {
+                _occurrences.Remove(occurrence);
+            }
+        }
+
+        public Task<IReadOnlyList<PlanOccurrence>> GetOccurrencesAsync(
+            Guid ledgerId,
+            DateOnly? from,
+            DateOnly? to,
+            int take,
+            CancellationToken cancellationToken)
+        {
+            IReadOnlyList<PlanOccurrence> result = _occurrences.Where(item => item.LedgerId == ledgerId).Take(take).ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<(IReadOnlyList<PlanOccurrence> Items, int Total)> GetOccurrencePageAsync(
+            Guid ledgerId,
+            int skip,
+            int take,
+            CancellationToken cancellationToken)
+        {
+            var matched = _occurrences.Where(item => item.LedgerId == ledgerId).ToList();
+            IReadOnlyList<PlanOccurrence> page = matched.Skip(skip).Take(take).ToList();
+            return Task.FromResult((page, matched.Count));
+        }
+
+        public Task<IReadOnlyList<PlanOccurrence>> GetPendingOccurrencesAsync(
+            Guid ledgerId,
+            DateOnly? dueThrough,
+            CancellationToken cancellationToken)
+        {
+            IReadOnlyList<PlanOccurrence> result = _occurrences
+                .Where(item => item.LedgerId == ledgerId && item.Status == PlanOccurrenceStatus.Pending)
+                .ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<IReadOnlyDictionary<Guid, HashSet<string>>> GetOccurrenceKeysAsync(
+            Guid ledgerId,
+            IReadOnlyCollection<Guid> planIds,
+            CancellationToken cancellationToken)
+        {
+            IReadOnlyDictionary<Guid, HashSet<string>> result = _occurrences
+                .Where(item => item.LedgerId == ledgerId && planIds.Contains(item.PlanId))
+                .GroupBy(item => item.PlanId)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.PeriodKey).ToHashSet());
+            return Task.FromResult(result);
+        }
+
+        public Task<IReadOnlyList<PlanOccurrence>> GetActionableOccurrencesAsync(Guid ledgerId, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<PlanOccurrence> result = _occurrences
+                .Where(item => item.LedgerId == ledgerId
+                    && item.Status is PlanOccurrenceStatus.Pending or PlanOccurrenceStatus.Waiting or PlanOccurrenceStatus.Failed)
+                .ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<PlanOccurrence?> GetOccurrenceForUpdateAsync(Guid ledgerId, Guid occurrenceId, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(_occurrences.FirstOrDefault(item => item.LedgerId == ledgerId && item.Id == occurrenceId));
+        }
+
+        public Task<PlanOccurrence?> FindOccurrenceAsync(Guid planId, string periodKey, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(_occurrences.FirstOrDefault(item => item.PlanId == planId && item.PeriodKey == periodKey));
+        }
+
+        public Task AddOccurrenceAsync(PlanOccurrence occurrence, CancellationToken cancellationToken)
+        {
+            _occurrences.Add(occurrence);
+            return Task.CompletedTask;
+        }
+
+        public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 }

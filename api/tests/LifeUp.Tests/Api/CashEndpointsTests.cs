@@ -229,6 +229,75 @@ public sealed class CashEndpointsTests
     }
 
     [Fact]
+    public async Task GetCash_WithMonthQuery_ReturnsRequestedMonthAndRejectsInvalidFormat()
+    {
+        using var factory = new LifeUpApiFactory();
+        using var client = factory.CreateClient();
+        var today = BusinessToday();
+        var previousMonth = new DateOnly(today.Year, today.Month, 1).AddMonths(-1);
+
+        var initResponse = await client.PostAsJsonAsync("/api/ledger/initialize", new
+        {
+            startDate = previousMonth.ToString("yyyy-MM-dd"),
+            cashBalance = 1000m
+        });
+        Assert.Equal(HttpStatusCode.Created, initResponse.StatusCode);
+
+        await client.PostAsJsonAsync("/api/ledger/entries", new
+        {
+            kind = "expense",
+            category = "餐饮",
+            amount = 80m,
+            businessDate = previousMonth.AddDays(3).ToString("yyyy-MM-dd"),
+            note = "上月支出",
+            requestId = Guid.NewGuid()
+        });
+        await client.PostAsJsonAsync("/api/ledger/entries", new
+        {
+            kind = "income",
+            category = "工资",
+            amount = 300m,
+            businessDate = today.ToString("yyyy-MM-dd"),
+            note = "本月收入",
+            requestId = Guid.NewGuid()
+        });
+
+        var monthKey = $"{previousMonth.Year:D4}-{previousMonth.Month:D2}";
+        var response = await client.GetAsync($"/api/ledger/cash?month={monthKey}");
+        var overview = await response.Content.ReadFromJsonAsync<CashOverviewDto>(JsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotNull(overview);
+        Assert.Equal(1220m, overview.Balance);
+        Assert.Equal(previousMonth, overview.From);
+        Assert.Equal(1000m, overview.OpeningBalance);
+        Assert.Equal(-80m, overview.NetChange);
+        Assert.Equal(-80m, overview.DailyNet);
+        Assert.Equal(previousMonth, overview.LedgerStartDate);
+        Assert.Single(overview.Activities);
+
+        var invalidResponse = await client.GetAsync("/api/ledger/cash?month=2026-13");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetCash_ForFutureBusinessMonth_ReturnsValidationProblem()
+    {
+        using var factory = new LifeUpApiFactory();
+        using var client = factory.CreateClient();
+        await InitializeLedgerAsync(client, 1000m);
+        var today = BusinessToday();
+        var nextMonth = new DateOnly(today.Year, today.Month, 1).AddMonths(1);
+
+        var response = await client.GetAsync($"/api/ledger/cash?month={nextMonth:yyyy-MM}");
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetailsDto>();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.NotNull(problem);
+        Assert.Contains("月份不能晚于当前业务月。", problem.Errors.SelectMany(error => error.Value));
+    }
+
+    [Fact]
     public async Task Reconcile_WithoutLedger_ReturnsNotFound()
     {
         using var factory = new LifeUpApiFactory();
