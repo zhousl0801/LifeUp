@@ -183,9 +183,9 @@ test('detail shows total profit and total rate instead of holding profit', async
 
 test('buying an existing position sends market code and computed amount fields', async () => {
   mocks.buy.mockResolvedValue({
-    position: { ...position, shares: 110, cost: 2001, value: 1155 },
-    cashBalance: 7999,
-    activity: { ...overview.activities[0], id: 'a2', shares: 10, amount: 1001, cashEffect: -1001 }
+    position: { ...position, shares: 200, cost: 2000, value: 2100 },
+    cashBalance: 8000,
+    activity: { ...overview.activities[0], id: 'a2', shares: 100, amount: 1000, cashEffect: -1000 }
   })
   const view = mount(StocksView, { attachTo: document.body })
   await flushPromises()
@@ -198,13 +198,13 @@ test('buying an existing position sends market code and computed amount fields',
   await flushPromises()
 
   const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.sheet form input'))
-  inputs[0]!.value = '10'
+  inputs[0]!.value = '100'
   inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }))
   inputs[1]!.value = '10'
   inputs[1]!.dispatchEvent(new Event('input', { bubbles: true }))
   await flushPromises()
 
-  expect(document.querySelector('.sheet')!.textContent).toContain('成交金额 ¥100.00')
+  expect(document.querySelector('.sheet')!.textContent).toContain('成交金额 ¥1,000.00')
   expect(document.querySelector('.sheet')!.textContent).not.toContain('费用')
   document.querySelector('.sheet form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await flushPromises()
@@ -213,11 +213,11 @@ test('buying an existing position sends market code and computed amount fields',
   expect(mocks.buy.mock.calls[0]![0]).toMatchObject({
     market: 'shanghai',
     code: '600519',
-    shares: 10,
+    shares: 100,
     price: 10
   })
   expect(mocks.buy.mock.calls[0]![0]).not.toHaveProperty('fee')
-  expect(messages.value.at(-1)?.text).toBe('已买入 10 股')
+  expect(messages.value.at(-1)?.text).toBe('已买入 100 股')
   view.unmount()
 })
 
@@ -277,7 +277,7 @@ test('selling caps the quantity at the current holding', async () => {
   await flushPromises()
 
   const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.sheet form input'))
-  inputs[0]!.value = '101'
+  inputs[0]!.value = '200'
   inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }))
   inputs[1]!.value = '10.5'
   inputs[1]!.dispatchEvent(new Event('input', { bubbles: true }))
@@ -433,7 +433,7 @@ test('asks before discarding an edited stock trade and keeps fields when continu
   buy.click()
   await flushPromises()
   const shares = document.querySelector<HTMLInputElement>('.sheet form input')!
-  shares.value = '10'
+  shares.value = '100'
   shares.dispatchEvent(new Event('input', { bubbles: true }))
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   await flushPromises()
@@ -444,7 +444,7 @@ test('asks before discarding an edited stock trade and keeps fields when continu
   action('继续编辑')!.click()
   await flushPromises()
   expect(shares.isConnected).toBe(true)
-  expect(shares.value).toBe('10')
+  expect(shares.value).toBe('100')
 
   const attemptLeave = mocks.beforeRouteLeave.mock.lastCall![0]()
   await flushPromises()

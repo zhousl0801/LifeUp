@@ -2,6 +2,7 @@ import Decimal from 'decimal.js'
 import type { InvestmentActivityRow } from '../components/InvestmentActivityList.vue'
 import type { StockActivity } from '../types/stock'
 import {
+  MaskedMoney,
   formatBusinessDate,
   formatBusinessTime,
   formatMoney,
@@ -64,7 +65,21 @@ function activityCostPerShare(activity: StockActivity): number | null {
     .toNumber()
 }
 
-function activityMeta(activity: StockActivity): string {
+function activityMeta(activity: StockActivity, amountsMasked: boolean): string {
+  if (amountsMasked) {
+    const maskedValue = '••••'
+    switch (activity.type) {
+      case 'buy':
+      case 'opening':
+      case 'correction':
+        return `${maskedValue} 股 · 成本 ${maskedValue}`
+      case 'sell':
+        return `${maskedValue} 股 · 成交价 ${maskedValue}`
+      default:
+        return ''
+    }
+  }
+
   const quantity = activity.shares === null ? '' : `${formatShares(activity.shares)} 股`
 
   if (activity.type === 'buy' || activity.type === 'sell') {
@@ -105,16 +120,19 @@ function activityAmountTone(activity: StockActivity): string {
   return activity.type === 'sell' ? 'income' : ''
 }
 
-export function toStockActivityRow(activity: StockActivity): InvestmentActivityRow {
+export function toStockActivityRow(
+  activity: StockActivity,
+  { amountsMasked = false }: { amountsMasked?: boolean } = {}
+): InvestmentActivityRow {
   return {
     key: activity.id,
     label: activityLabel(activity),
     labelTone: activity.type === 'buy' ? 'buy' : 'neutral',
     title: `股票 | ${activity.positionName}`,
-    meta: activityMeta(activity),
+    meta: activityMeta(activity, amountsMasked),
     time: activityTime(activity),
-    amount: activityAmount(activity),
-    amountTone: activityAmountTone(activity),
+    amount: amountsMasked ? MaskedMoney : activityAmount(activity),
+    amountTone: amountsMasked ? '' : activityAmountTone(activity),
     status: activityStatus(activity),
     statusTone: 'done'
   }

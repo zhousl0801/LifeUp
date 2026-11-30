@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { navigateBack } from '../utils/navigation'
 import Decimal from 'decimal.js'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError, getApiErrorMessage } from '../api/client'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
@@ -26,34 +26,49 @@ import {
   calculatePercent,
   divideUnitPrice,
   formatBusinessDate,
-  formatMoney,
-  formatPercent,
-  formatSignedMoney,
   formatUnitPrice,
-  parseNonNegativeQuantity,
   parsePrice,
-  parseQuantity,
   parseUnitPrice,
   subtractAmounts,
-  sumAmounts,
   todayInBusinessTimeZone
 } from '../utils/format'
 import { createRequestId } from '../utils/request'
 import { formatShares, toStockActivityRow } from '../utils/stockActivities'
+import {
+  StockLotSize,
+  groupStockPositions,
+  latestStockQuoteDate,
+  parseStockShares,
+  positionTotalProfit,
+  positionTotalRate,
+  sortStockPositions,
+  stockMarketLabels as marketLabels,
+  stockMarketShortLabels,
+  stockSellQuantity,
+  stockSharesError,
+  stockTradeGross,
+  summarizeStockQuotes,
+  validStockQuoteDate,
+  type StockGrouping,
+  type StockSort
+} from '../utils/stockPresentation'
 import type {
   StockMarket,
+  StockMutationResult,
   StockOverview,
   StockPosition,
   StockSearchResult
 } from '../types/stock'
 
+const maskedValue = '••••'
+
 type SheetKind = 'buy' | 'sell' | 'holding' | 'detail'
 
 const router = useRouter()
 const today = todayInBusinessTimeZone()
-const { amountsMasked, maskMoney, maskSignedMoney } = useAmountPrivacy()
+const { amountsMasked, maskMoney, maskSignedMoney, maskPercent } = useAmountPrivacy()
 const overview = ref<StockOverview | null>(null)
-const referenceQuote = ref<{ price: number; date: string } | null>(null)
+const referenceQuote = ref<{ price: number; date: string; publiclyQuoted: boolean } | null>(null)
 let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined
 const isLoading = ref(false)
 const isRefreshing = ref(false)
@@ -66,12 +81,31 @@ const searchResults = ref<StockSearchResult[]>([])
 const searching = ref(false)
 const searched = ref(false)
 const formError = ref('')
+const backendSaveError = ref('')
+const visibleFormError = computed(() => {
+  if (formError.value) return formError.value
+  if (!backendSaveError.value) return ''
+  return amountsMasked.value ? '保存失败，请核对填写内容后重试。' : backendSaveError.value
+})
 const isSaving = ref(false)
 const quoteLoading = ref(false)
 const quoteError = ref('')
 const ledgerStartDate = ref<string | null>(null)
-const requestId = ref(createRequestId())
-const expectedVersion = ref(0)
+const editSession = ref(0)
+const tradeDirty = ref(false)
+const tradePrivateFields = reactive({ shares: false, price: false })
+const holdingSnapshot = ref<StockPosition | null>(null)
+const holdingSources = reactive({ shares: 'autoPrefilled', cost: 'autoPrefilled' })
+const saveGate = ref<'review' | 'reload' | 'request-conflict' | null>(null)
+type SaveAttempt = { kind: 'buy' | 'sell' | 'holding'; execute: () => Promise<StockMutationResult> }
+const pendingAttempt = ref<SaveAttempt | null>(null)
+const fieldsLocked = computed(() => isSaving.value || pendingAttempt.value !== null || saveGate.value === 'request-conflict')
+const heroBuyButton = useTemplateRef<HTMLButtonElement>('hero-buy')
+const sellSelector = useTemplateRef<HTMLSelectElement>('sell-selector')
+const chooseSellPosition = ref(false)
+const pendingTargetId = ref<string | null>(null)
+let heroSellSession = false
+let overviewSequence = 0
 const form = reactive({
   shares: '',
   price: '',
@@ -82,88 +116,78 @@ const form = reactive({
 })
 
 const { discardOpen, requestClose, resolveDiscard, updateDefault } = useUnsavedSheet(
-  () => requestId.value,
+  () => String(editSession.value),
   () => sheet.value !== null && sheet.value !== 'detail',
-  () => isSaving.value,
+  () => isSaving.value || pendingTargetId.value !== null,
   () => ({
     ...form,
+    pendingTrade: pendingAttempt.value !== null,
+    position: selectedPosition.value?.id,
     search: searchQuery.value,
     stock: selectedStock.value ? `${selectedStock.value.market}:${selectedStock.value.code}` : ''
   }),
   closeSheet
 )
 
-const marketLabels: Record<StockMarket, string> = {
-  shanghai: '沪市',
-  shenzhen: '深市',
-  beijing: '北交所'
-}
-const marketOrder: StockMarket[] = ['shanghai', 'shenzhen', 'beijing']
-
-type SortKey = 'value' | 'profit' | 'name'
-
-const sortOptions: { value: SortKey; label: string }[] = [
+const sortOptions = [
   { value: 'value', label: '市值' },
-  { value: 'profit', label: '盈亏' },
-  { value: 'name', label: '名称' }
-]
-const sortKey = ref<SortKey>('value')
+  { value: 'today', label: '今日盈亏' },
+  { value: 'profit', label: '总收益' },
+  { value: 'rate', label: '总收益率' }
+] as const
+const groupingOptions = [
+  { value: 'market', label: '按市场' },
+  { value: 'type', label: '按类型' },
+  { value: 'all', label: '全部' }
+] as const
+const viewOptions = [
+  { value: 'today', label: '今日盈亏' },
+  { value: 'total', label: '总收益' }
+] as const
+const activityOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'buy', label: '买入' },
+  { value: 'sell', label: '卖出' },
+  { value: 'holding', label: '建仓与核对' }
+] as const
+const sortKey = ref<Exclude<StockSort, 'code'>>('value')
+const grouping = ref<StockGrouping>('market')
+const positionView = ref<'today' | 'total'>('today')
+const activityFilter = ref<(typeof activityOptions)[number]['value']>('all')
 
-// 清仓后的 0 股持仓保留用于历史，但不应该再占用“持有 N 只”和行情刷新。
 const activePositions = computed(() => (overview.value?.positions ?? [])
   .filter((position) => position.shares > 0))
 const closedPositions = computed(() => (overview.value?.positions ?? [])
   .filter((position) => position.shares <= 0))
-
-const sortedPositions = computed(() => {
-  const positions = [...activePositions.value]
-
-  switch (sortKey.value) {
-    case 'profit':
-      return positions.sort((first, second) =>
-        (second.todayProfit ?? Number.NEGATIVE_INFINITY) - (first.todayProfit ?? Number.NEGATIVE_INFINITY))
-    case 'name':
-      return positions.sort((first, second) => first.name.localeCompare(second.name, 'zh-Hans-CN'))
-    default:
-      return positions.sort((first, second) => second.value - first.value)
-  }
-})
-
-const groupedPositions = computed(() => marketOrder
-  .map((market) => {
-    const positions = sortedPositions.value.filter((position) => position.market === market)
-    return {
-      market,
-      label: marketLabels[market],
-      positions,
-      value: sumAmounts(positions.map((position) => position.value)),
-      todayProfit: sumAmounts(positions
-        .filter((position) => position.todayProfit !== null)
-        .map((position) => position.todayProfit))
-    }
-  })
-  .filter((group) => group.positions.length > 0))
+const latestQuoteDate = computed(() => latestStockQuoteDate(activePositions.value))
+const quoteSummary = computed(() => summarizeStockQuotes(activePositions.value, latestQuoteDate.value))
+const heroDailyProfit = computed(() => activePositions.value.length
+  ? quoteSummary.value.todayProfit
+  : overview.value?.todayProfit ?? null)
+const currentGrouping = computed(() => activePositions.value.length > 1 ? grouping.value : 'market')
+const sortedPositions = computed(() => sortStockPositions(
+  activePositions.value,
+  amountsMasked.value ? 'code' : sortKey.value,
+  latestQuoteDate.value
+))
+const groupedPositions = computed(() => groupStockPositions(
+  sortedPositions.value,
+  currentGrouping.value,
+  latestQuoteDate.value
+))
+const visibleClosedPositions = computed(() => amountsMasked.value
+  ? sortStockPositions(closedPositions.value, 'code', null)
+  : closedPositions.value)
 
 const detailActivities = computed(() => selectedPosition.value
   ? (overview.value?.activities ?? []).filter((activity) => activity.positionId === selectedPosition.value?.id)
   : [])
 
-const todayProfitLabel = computed(() => {
-  const date = overview.value?.todayProfitDate
-
-  return date && date !== today
-    ? `最近交易日盈亏 · ${formatBusinessDate(date)}`
-    : '今日盈亏'
-})
-
 const totalTodayPercent = computed(() => {
   const data = overview.value
-
-  if (!data || data.todayProfit === null) {
-    return null
-  }
-
-  return calculatePercent(data.todayProfit, subtractAmounts(data.totalValue, data.todayProfit))
+  const dailyProfit = heroDailyProfit.value
+  if (!data || dailyProfit === null) return null
+  return calculatePercent(dailyProfit, subtractAmounts(data.totalValue, dailyProfit))
 })
 
 // 总收益按持有收益加已实现收益展示，总收益率用剩余持仓成本作分母。
@@ -183,42 +207,61 @@ const totalRate = computed<number | null>(() => {
   return calculatePercent(addAmounts(data.holdingProfit, data.realizedProfit), data.totalCost)
 })
 
-const shareMax = computed(() => selectedPosition.value?.shares ?? 0)
+const sellPosition = computed(() => activePositions.value.find((position) => position.id === selectedPosition.value?.id))
+const sellTargetUnavailable = computed(() => sheet.value === 'sell' && selectedPosition.value !== null && !sellPosition.value)
+const shareMax = computed(() => sellPosition.value?.shares ?? 0)
+const sellQuantities = computed(() => [
+  { label: '1/4', value: stockSellQuantity(shareMax.value, 0.25) },
+  { label: '1/2', value: stockSellQuantity(shareMax.value, 0.5) },
+  { label: '全部', value: stockSellQuantity(shareMax.value, 1) }
+])
+function tradeField(field: 'shares' | 'price') {
+  return computed({
+    get: () => amountsMasked.value && tradePrivateFields[field] ? '' : form[field],
+    set: (value: string) => {
+      tradePrivateFields[field] = false
+      form[field] = value
+      editTrade()
+    }
+  })
+}
 
-// 买卖共用：成交金额即现金变动金额，不再单独录入费用。
-const tradeGross = computed(() => {
-  const shares = parseQuantity(form.shares)
-  const price = parsePrice(form.price)
-
-  if (shares === null || price === null) {
-    return null
+const tradeSharesInput = tradeField('shares')
+const tradePriceInput = tradeField('price')
+const tradeShares = computed(() => parseStockShares(tradeSharesInput.value))
+const tradeSharesError = computed(() => stockSharesError(tradeSharesInput.value))
+const tradePrice = computed(() => parsePrice(tradePriceInput.value))
+const tradeGross = computed(() => tradeShares.value === null || tradePrice.value === null
+  ? null
+  : stockTradeGross(tradeShares.value, tradePrice.value))
+const tradeValidation = computed(() => {
+  if (sellTargetUnavailable.value) return '该持仓已清仓或不存在，请重新选择卖出标的。'
+  if (sheet.value === 'sell' && tradeShares.value !== null && tradeShares.value > shareMax.value) {
+    return amountsMasked.value ? '卖出数量超过当前可卖持仓' : '卖出数量不能超过当前持有数量。'
   }
-
-  return new Decimal(shares).times(price).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+  if (tradeGross.value?.isZero()) return '成交金额四舍五入后为 0，请调整数量或成交价。'
+  return ''
 })
 
-// 券商习惯：买入前先看还能买多少，按输入价粗略估算。
-const buyMaxShares = computed(() => {
+// 可买数量按成交价估算，只计整手。
+const buyMaxLots = computed(() => {
   const data = overview.value
-  const price = parsePrice(form.price)
+  const price = tradePrice.value
 
   if (!data || price === null || price <= 0) {
     return null
   }
 
-  const shares = new Decimal(data.cashBalance).div(price).toDecimalPlaces(0, Decimal.ROUND_DOWN)
-
-  return shares.isNegative() ? 0 : shares.toNumber()
+  const lotCost = new Decimal(price).times(StockLotSize)
+  return Math.max(0, new Decimal(data.cashBalance).div(lotCost).floor().toNumber())
 })
 
-// 不足一手时不显示满手数，避免「满手约 0 手」这类无用提示。
-const buyMaxLots = computed(() =>
-  buyMaxShares.value === null ? 0 : Math.floor(buyMaxShares.value / 100))
+const buyMaxShares = computed(() => buyMaxLots.value === null ? null : buyMaxLots.value * StockLotSize)
 
 const sellEstimatedProfit = computed(() => {
-  const position = selectedPosition.value
+  const position = sellPosition.value
   const gross = tradeGross.value
-  const shares = parseQuantity(form.shares)
+  const shares = tradeShares.value
 
   if (!position || !gross || shares === null || position.shares <= 0 || shares > position.shares) {
     return null
@@ -227,7 +270,7 @@ const sellEstimatedProfit = computed(() => {
   const reducedCost = new Decimal(position.cost)
     .times(shares)
     .div(position.shares)
-    .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+    .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
 
   return gross.minus(reducedCost).toNumber()
 })
@@ -262,46 +305,52 @@ const sheetSubtitle = computed(() => {
   }
 })
 
-const holdingCostTotal = computed<number | null>(() => {
-  const shares = parseNonNegativeQuantity(form.shares)
-  const costPrice = parseUnitPrice(form.cost)
+function holdingField(field: 'shares' | 'cost') {
+  return computed({
+    get: () => amountsMasked.value && holdingSources[field] === 'autoPrefilled' ? '' : form[field],
+    set: (value: string) => {
+      holdingSources[field] = 'userEdited'
+      form[field] = value
+      clearFormError()
+    }
+  })
+}
 
-  if (shares === null || costPrice === null || shares <= 0) {
-    return null
+const holdingSharesInput = holdingField('shares')
+const holdingCostInput = holdingField('cost')
+const holdingShares = computed(() => parseStockShares(holdingSharesInput.value, true))
+const holdingSharesError = computed(() => stockSharesError(holdingSharesInput.value, true))
+const holdingCostTotal = computed(() => {
+  const shares = holdingShares.value
+  const costPrice = parseUnitPrice(holdingCostInput.value)
+  if (shares === null || costPrice === null) return null
+  if (shares === 0) return 0
+
+  const original = holdingSnapshot.value
+  if (original && shares === original.shares && costPrice === Number(divideUnitPrice(original.cost, original.shares))) {
+    return original.cost
   }
-
-  return new Decimal(shares).times(costPrice).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
+  return stockTradeGross(shares, costPrice).toNumber()
 })
-const parseShareInput = computed<number>(() => parseNonNegativeQuantity(form.shares) ?? 0)
-
 const canSubmit = computed(() => {
-  if (isSaving.value) {
-    return false
-  }
+  if (isSaving.value || saveGate.value || pendingTargetId.value || sellTargetUnavailable.value) return false
+  if (pendingAttempt.value) return true
 
   switch (sheet.value) {
     case 'buy':
-      return selectedStock.value !== null
-        && parseQuantity(form.shares) !== null
-        && parsePrice(form.price) !== null
-    case 'sell': {
-      const shares = parseQuantity(form.shares)
-      return selectedPosition.value !== null
-        && shares !== null
-        && shares <= shareMax.value
-        && parsePrice(form.price) !== null
-    }
+    case 'sell':
+      return selectedStock.value !== null && form.businessDate !== '' && tradeGross.value !== null && !tradeValidation.value
     case 'holding':
-      return selectedStock.value !== null
-        && parseNonNegativeQuantity(form.shares) !== null
-        && parseUnitPrice(form.cost) !== null
-        && parsePrice(form.price) !== null
-        && form.businessDate.length > 0
-        && form.priceDate.length > 0
-        && !quoteLoading.value
+      return selectedStock.value !== null && holdingCostTotal.value !== null
+        && parsePrice(form.price) !== null && !!form.businessDate && !!form.priceDate && !quoteLoading.value
     default:
       return false
   }
+})
+
+const visibleReferenceQuote = computed(() => {
+  const quote = referenceQuote.value
+  return quote && (!amountsMasked.value || quote.publiclyQuoted) ? quote : null
 })
 
 let unmounted = false
@@ -349,29 +398,29 @@ async function loadLedgerStartDate(): Promise<void> {
   }
 }
 
-async function loadOverview(): Promise<void> {
+async function loadOverview(): Promise<StockOverview | null> {
+  const sequence = ++overviewSequence
   isLoading.value = true
   errorMessage.value = ''
 
   try {
-    overview.value = await fetchStockOverview()
-    if (selectedPosition.value) {
-      const updated = overview.value.positions.find((position) => position.id === selectedPosition.value?.id)
-      if (updated) {
-        selectedPosition.value = updated
-      }
-    }
+    const data = await fetchStockOverview()
+    if (unmounted || sequence !== overviewSequence) return null
+    overview.value = data
+    const updated = data.positions.find((position) => position.id === selectedPosition.value?.id)
+    if (updated) selectedPosition.value = updated
+    return data
   } catch (error) {
-    overview.value = null
-
+    if (unmounted || sequence !== overviewSequence) return null
     if (error instanceof ApiError && error.status === 404) {
       await router.replace({ name: 'setup' })
-      return
+      return null
     }
 
     errorMessage.value = getApiErrorMessage(error, '股票数据加载失败，请重试。')
+    return null
   } finally {
-    isLoading.value = false
+    if (sequence === overviewSequence) isLoading.value = false
   }
 }
 
@@ -404,8 +453,7 @@ async function refreshQuotes(): Promise<void> {
 
   try {
     const result = await refreshStockQuotes()
-    await loadOverview()
-    if (!overview.value) return
+    if (!await loadOverview()) return
 
     if (result.failed > 0) {
       toast.info(`刷新完成：成功 ${result.succeeded}，失败 ${result.failed}`)
@@ -424,43 +472,100 @@ async function refreshQuotes(): Promise<void> {
 }
 
 function openSheet(kind: SheetKind, position: StockPosition | null = null): void {
+  heroSellSession = false
+  chooseSellPosition.value = false
+  resetEditor(kind, position)
+}
+
+function openHeroSell(): void {
+  const positions = activePositions.value
+  if (!positions.length) return
+
+  heroSellSession = true
+  chooseSellPosition.value = positions.length > 1
+  resetEditor('sell', positions.length === 1 ? positions[0]! : null)
+}
+
+function applyHoldingSnapshot(position: StockPosition): void {
+  holdingSnapshot.value = position
+  if (holdingSources.shares === 'autoPrefilled') form.shares = String(position.shares)
+  if (holdingSources.cost === 'autoPrefilled') form.cost = position.shares > 0
+    ? divideUnitPrice(position.cost, position.shares)
+    : '0'
+}
+
+function resetEditor(kind: SheetKind, position: StockPosition | null): void {
+  editSession.value++
+  searchSequence++
+  searching.value = false
   selectedPosition.value = position
   selectedStock.value = position
-    ? {
-        market: position.market,
-        code: position.code,
-        name: position.name,
-        currency: position.currency,
-        price: position.price,
-        priceDate: position.priceDate
-      }
+    ? { market: position.market, code: position.code, name: position.name, currency: position.currency,
+        price: position.price, priceDate: position.priceDate }
     : null
   sheet.value = kind
-  formError.value = ''
-  requestId.value = createRequestId()
-  expectedVersion.value = position?.version ?? 0
+  clearFormError()
+  pendingAttempt.value = null
+  pendingTargetId.value = null
+  saveGate.value = null
+  tradeDirty.value = false
+  tradePrivateFields.shares = false
+  tradePrivateFields.price = false
+  holdingSnapshot.value = null
+  holdingSources.shares = 'autoPrefilled'
+  holdingSources.cost = 'autoPrefilled'
   searchQuery.value = ''
   searchResults.value = []
   searched.value = false
-  form.shares = ''
-  form.price = kind === 'holding' && position ? String(position.price) : ''
-  form.cost = ''
-  form.businessDate = today
-  form.priceDate = position?.priceDate ?? today
-  form.note = ''
-  referenceQuote.value = position ? { price: position.price, date: position.priceDate } : null
+  Object.assign(form, {
+    shares: '',
+    price: kind === 'holding' && position ? String(position.price) : '',
+    cost: '',
+    businessDate: today,
+    priceDate: position?.priceDate ?? today,
+    note: ''
+  })
+  referenceQuote.value = position
+    ? { price: position.price, date: position.priceDate, publiclyQuoted: position.hasEffectiveQuote }
+    : null
   quoteError.value = ''
   quoteLoading.value = false
 
-  if (kind === 'holding' && position) {
-    form.shares = String(position.shares)
-    // 成本按元/股编辑；用总额除以股数还原单价，避免四舍五入后再乘回去产生总额漂移。
-    form.cost = divideUnitPrice(position.cost, position.shares)
-  }
+  if (kind === 'holding' && position) applyHoldingSnapshot(position)
+  if ((kind === 'sell' || kind === 'holding') && position) void loadQuote(position.market, position.code)
+}
 
-  if (kind === 'holding' && position) {
-    void loadQuote(position.market, position.code)
+function clearFormError(): void {
+  formError.value = ''
+  backendSaveError.value = ''
+}
+
+function editTrade(): void {
+  clearFormError()
+  tradeDirty.value = true
+}
+
+function selectSellTarget(event: Event): void {
+  const field = event.target as HTMLSelectElement
+  const id = field.value
+  field.value = selectedPosition.value?.id ?? ''
+  if (fieldsLocked.value || id === selectedPosition.value?.id) return
+
+  const target = activePositions.value.find((position) => position.id === id)
+  if (!target) return
+  if (tradeDirty.value) {
+    pendingTargetId.value = id
+    return
   }
+  resetEditor('sell', target)
+}
+
+async function resolveSellTarget(discard: boolean): Promise<void> {
+  const target = activePositions.value.find((position) => position.id === pendingTargetId.value)
+  pendingTargetId.value = null
+  if (discard && target && !fieldsLocked.value) resetEditor('sell', target)
+  await nextTick()
+  sellSelector.value?.focus()
 }
 
 let latestQuoteRequest: symbol | undefined
@@ -468,21 +573,21 @@ let latestQuoteRequest: symbol | undefined
 async function loadQuote(market: StockMarket, code: string): Promise<void> {
   const quoteRequest = Symbol()
   latestQuoteRequest = quoteRequest
-  const formSession = requestId.value
+  const formSession = editSession.value
   const stock = selectedStock.value
   const previousPrice = form.price
   quoteLoading.value = true
   quoteError.value = ''
 
   const isCurrent = () => latestQuoteRequest === quoteRequest
-    && requestId.value === formSession && selectedStock.value === stock && sheet.value !== null
+    && editSession.value === formSession && selectedStock.value === stock && sheet.value !== null && !unmounted
 
   try {
     const quote = await fetchStockQuote(market, code)
-    if (!isCurrent()) return
+    if (!isCurrent() || sellTargetUnavailable.value) return
 
-    referenceQuote.value = { price: quote.price, date: quote.priceDate }
-    if (sheet.value === 'holding' && form.price === previousPrice) {
+    referenceQuote.value = { price: quote.price, date: quote.priceDate, publiclyQuoted: true }
+    if (sheet.value === 'holding' && form.price === previousPrice && !fieldsLocked.value) {
       form.price = String(quote.price)
       form.priceDate = quote.priceDate
       updateDefault('price', form.price)
@@ -491,7 +596,7 @@ async function loadQuote(market: StockMarket, code: string): Promise<void> {
   } catch (error) {
     if (isCurrent()) quoteError.value = getApiErrorMessage(error, '行情获取失败，请稍后重试。')
   } finally {
-    if (latestQuoteRequest === quoteRequest) quoteLoading.value = false
+    if (isCurrent()) quoteLoading.value = false
   }
 }
 
@@ -508,15 +613,26 @@ function openDetail(position: StockPosition): void {
   openSheet('detail', position)
 }
 
+async function focusAfterSell(): Promise<void> {
+  await nextTick()
+  if (!sheet.value && activePositions.value.length === 0) heroBuyButton.value?.focus({ preventScroll: true })
+}
+
 function closeSheet(): void {
-  if (!isSaving.value) {
-    searchSequence++
-    searching.value = false
-    sheet.value = null
-    selectedPosition.value = null
-    selectedStock.value = null
-    searchResults.value = []
-  }
+  if (isSaving.value) return
+  const restoreHeroFocus = heroSellSession
+  hideSheet()
+  if (restoreHeroFocus) void focusAfterSell()
+}
+
+function hideSheet(): void {
+  searchSequence++
+  searching.value = false
+  sheet.value = null
+  selectedPosition.value = null
+  selectedStock.value = null
+  searchResults.value = []
+  pendingAttempt.value = null
 }
 
 async function runSearch(): Promise<void> {
@@ -531,7 +647,7 @@ async function runSearch(): Promise<void> {
   searching.value = true
   searched.value = true
   searchResults.value = []
-  formError.value = ''
+  clearFormError()
 
   try {
     const results = await searchStocks(query)
@@ -553,7 +669,7 @@ function selectStock(result: StockSearchResult): void {
   selectedStock.value = result
   searchResults.value = []
   searchQuery.value = ''
-  formError.value = ''
+  clearFormError()
   void loadQuote(result.market, result.code)
 }
 
@@ -564,160 +680,165 @@ function clearSelectedStock(): void {
 
   selectedStock.value = null
   referenceQuote.value = null
+  quoteLoading.value = false
   form.price = ''
-  formError.value = ''
+  clearFormError()
 }
 
 function applyReferencePrice(): void {
-  if (!referenceQuote.value) return
-  form.price = String(referenceQuote.value.price)
-  formError.value = ''
+  if (!visibleReferenceQuote.value || fieldsLocked.value) return
+  form.price = String(visibleReferenceQuote.value.price)
+  tradePrivateFields.price = !visibleReferenceQuote.value.publiclyQuoted
+  editTrade()
 }
 
-async function submit(): Promise<void> {
-  if (!sheet.value) {
+function applySellQuantity(value: string | null): void {
+  if (value === null || amountsMasked.value || fieldsLocked.value) return
+  form.shares = value
+  tradePrivateFields.shares = true
+  editTrade()
+}
+
+function createSaveAttempt(): SaveAttempt | null {
+  const stock = selectedStock.value
+  const kind = sheet.value
+  if (!stock) return null
+
+  const base = { requestId: createRequestId(), note: form.note.trim() }
+  const security = { market: stock.market, code: stock.code, name: stock.name }
+  const price = kind === 'holding' ? parsePrice(form.price) : tradePrice.value
+  if (price === null) return null
+
+  if (kind === 'holding') {
+    const shares = holdingShares.value
+    const cost = holdingCostTotal.value
+    if (shares === null || cost === null) return null
+    const payload = {
+      ...base, ...security, shares, cost, price,
+      holdingDate: form.businessDate,
+      priceDate: form.priceDate,
+      expectedVersion: holdingSnapshot.value?.version ?? 0,
+      positionId: holdingSnapshot.value?.id
+    }
+    return { kind, execute: () => saveStockHolding(payload) }
+  }
+
+  const shares = tradeShares.value
+  if (shares === null) return null
+  const trade = { ...base, shares, price, businessDate: form.businessDate }
+  if (kind === 'buy') {
+    const payload = { ...trade, ...security }
+    return { kind, execute: () => buyStock(payload) }
+  }
+  if (kind === 'sell' && sellPosition.value) {
+    const payload = { ...trade, positionId: sellPosition.value.id }
+    return { kind, execute: () => sellStock(payload) }
+  }
+  return null
+}
+
+async function reloadHoldingSnapshot(): Promise<void> {
+  const stock = selectedStock.value
+  const data = await loadOverview()
+  const id = holdingSnapshot.value?.id
+  const position = id
+    ? data?.positions.find((item) => item.id === id)
+    : data?.positions.find((item) => item.market === stock?.market && item.code === stock.code)
+
+  if (!data || (id && !position)) {
+    saveGate.value = 'reload'
+    formError.value = '无法读取最新持仓，请重新加载后再核对。'
     return
   }
 
-  formError.value = ''
+  if (position) {
+    selectedPosition.value = position
+    applyHoldingSnapshot(position)
+    for (const field of ['shares', 'cost'] as const) {
+      if (holdingSources[field] === 'autoPrefilled') updateDefault(field, form[field])
+    }
+  }
+  saveGate.value = 'review'
+  formError.value = '持仓已变化，请检查已刷新的持仓与草稿后重新核对。'
+}
 
+async function retryHoldingReload(): Promise<void> {
+  if (isSaving.value) return
+  isSaving.value = true
   try {
-    if (sheet.value === 'buy') {
-      await submitBuy()
-    } else if (sheet.value === 'sell') {
-      await submitSell()
-    } else if (sheet.value === 'holding') {
-      await submitHolding()
-    }
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 409) {
-      const positionId = selectedPosition.value?.id
-      await loadOverview()
-      const refreshed = positionId
-        ? overview.value?.positions.find((position) => position.id === positionId) ?? null
-        : null
-
-      if (refreshed) {
-        selectedPosition.value = refreshed
-      }
-
-      expectedVersion.value = refreshed?.version ?? expectedVersion.value
-      requestId.value = createRequestId()
-    }
-
-    toast.error(getApiErrorMessage(error, '保存失败，请重试。'))
+    await reloadHoldingSnapshot()
   } finally {
     isSaving.value = false
   }
 }
 
-async function submitBuy(): Promise<void> {
-  const stock = selectedStock.value
-  const shares = parseQuantity(form.shares)
-  const price = parsePrice(form.price)
+function confirmHoldingSnapshot(): void {
+  saveGate.value = null
+  clearFormError()
+}
 
-  if (!stock || shares === null || price === null) {
-    formError.value = '请填写有效的股票、数量和成交价。'
-    return
-  }
+async function submit(): Promise<void> {
+  if (!canSubmit.value) return
 
+  const attempt = pendingAttempt.value ?? createSaveAttempt()
+  if (!attempt) return
+
+  clearFormError()
   isSaving.value = true
-  const result = await buyStock({
-    market: stock.market,
-    code: stock.code,
-    name: stock.name,
-    shares,
-    price,
-    businessDate: form.businessDate,
-    note: form.note.trim(),
-    requestId: requestId.value
-  })
-  toast.success(`已买入 ${formatShares(result.activity.shares)} 股`)
-  sheet.value = null
 
-  // 当天买入还没有行情记录时，今日盈亏会空着；成交成功后顺手拉一次行情。
   try {
-    await refreshStockQuote(result.position.id)
-  } catch {
-    // 行情失败不影响成交结果，持仓仍展示缓存估值。
+    const result = await attempt.execute()
+    const masked = amountsMasked.value
+    if (attempt.kind === 'buy') {
+      toast.success(masked ? '已记录买入' : `已买入 ${formatShares(result.activity.shares)} 股`)
+    } else if (attempt.kind === 'sell') {
+      toast.success(masked ? '已记录卖出' : `已卖出 ${formatShares(result.activity.shares)} 股`)
+    } else {
+      toast.success(masked ? '已更新持仓' : '持仓已保存')
+    }
+    const restoreHeroFocus = heroSellSession
+    hideSheet()
+
+    if (attempt.kind === 'buy') {
+      try {
+        await refreshStockQuote(result.position.id)
+      } catch {
+        // 行情失败不影响已完成的成交。
+      }
+    }
+    await loadOverview()
+    if (restoreHeroFocus) await focusAfterSell()
+  } catch (error) {
+    const message = getApiErrorMessage(error, '保存失败，请重试。')
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+      pendingAttempt.value = null
+      if (message.includes('该请求标识已用于其他内容')) {
+        saveGate.value = 'request-conflict'
+        formError.value = '该请求标识已用于其他内容，请核对原记录后重新操作。'
+      } else if (error.status === 409 && attempt.kind === 'holding') {
+        await reloadHoldingSnapshot()
+      } else {
+        backendSaveError.value = message
+        if (attempt.kind === 'sell' && (error.status === 409 || error.status === 404)) await loadOverview()
+      }
+    } else {
+      pendingAttempt.value = attempt
+      formError.value = '保存结果尚未确认，请重试原提交内容。'
+    }
+  } finally {
+    isSaving.value = false
   }
-
-  await loadOverview()
-}
-
-async function submitSell(): Promise<void> {
-  const position = selectedPosition.value
-  const shares = parseQuantity(form.shares)
-  const price = parsePrice(form.price)
-
-  if (!position || shares === null || price === null) {
-    formError.value = '请填写有效的卖出数量和成交价。'
-    return
-  }
-
-  if (shares > position.shares) {
-    formError.value = '卖出数量不能超过当前持有数量。'
-    return
-  }
-
-  isSaving.value = true
-  const result = await sellStock({
-    positionId: position.id,
-    shares,
-    price,
-    businessDate: form.businessDate,
-    note: form.note.trim(),
-    requestId: requestId.value
-  })
-  toast.success(`已卖出 ${formatShares(result.activity.shares)} 股`)
-  sheet.value = null
-  await loadOverview()
-}
-
-async function submitHolding(): Promise<void> {
-  const stock = selectedStock.value
-  const shares = parseNonNegativeQuantity(form.shares)
-  const costPrice = parseUnitPrice(form.cost)
-  const price = parsePrice(form.price)
-
-  if (!stock || shares === null || costPrice === null || costPrice < 0 || price === null) {
-    formError.value = '请填写有效的持股数量和成本均价。'
-    return
-  }
-
-  const cost = shares === 0
-    ? 0
-    : new Decimal(shares).times(costPrice).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
-
-  isSaving.value = true
-  await saveStockHolding({
-    market: stock.market,
-    code: stock.code,
-    name: stock.name,
-    shares,
-    cost,
-    price,
-    priceDate: form.priceDate,
-    holdingDate: form.businessDate,
-    note: form.note.trim(),
-    requestId: requestId.value,
-    expectedVersion: expectedVersion.value,
-    positionId: selectedPosition.value?.id
-  })
-  toast.success('持仓已保存')
-  sheet.value = null
-  await loadOverview()
 }
 
 function positionTodayText(position: StockPosition): string {
-  return position.todayProfit === null ? '—' : maskSignedMoney(position.todayProfit)
+  return amountsMasked.value ? maskedValue : maskSignedMoney(position.todayProfit)
 }
 
 // 券商习惯的当日涨跌幅，以昨收为基准；没有昨收就不造一个数字出来。
 function positionChangePercent(position: StockPosition): number | null {
   const previousClose = position.previousClose
 
-  if (previousClose === null || previousClose <= 0) {
+  if (!validStockQuoteDate(position.priceDate) || previousClose === null || previousClose <= 0) {
     return null
   }
 
@@ -725,15 +846,30 @@ function positionChangePercent(position: StockPosition): number | null {
 }
 
 function positionAverageCostText(position: StockPosition): string {
+  if (amountsMasked.value) return maskedValue
   return position.averageCost === null ? '—' : `¥${formatUnitPrice(position.averageCost)}`
 }
 
-function positionTotalProfit(position: StockPosition): number {
-  return addAmounts(position.holdingProfit, position.realizedProfit)
+function positionPriceText(position: StockPosition): string {
+  return amountsMasked.value && !position.hasEffectiveQuote ? maskedValue : formatUnitPrice(position.price)
 }
 
-function positionTotalRate(position: StockPosition): number | null {
-  return calculatePercent(positionTotalProfit(position), position.cost)
+function allocationText(position: StockPosition): string {
+  if (amountsMasked.value) return maskedValue
+  const allocation = calculatePercent(position.value, overview.value?.totalValue)
+  return allocation === null ? '—' : `${allocation.toFixed(2)}%`
+}
+
+function privateShares(shares: number): string {
+  return amountsMasked.value ? maskedValue : formatShares(shares)
+}
+
+function privateTone(value: number | null) {
+  return amountsMasked.value ? '' : amountTone(value)
+}
+
+function privateRate(value: number | null): string {
+  return amountsMasked.value ? maskedValue : maskPercent(value)
 }
 
 async function markNotHeld(): Promise<void> {
@@ -755,15 +891,22 @@ async function markNotHeld(): Promise<void> {
 }
 
 function positionTodayLabel(position: StockPosition): string {
-  const prefix = overview.value?.todayProfitDate && overview.value.todayProfitDate !== today
-    ? '最近'
-    : '今日'
-
-  return position.todayProfit === null ? `${prefix} —` : `${prefix} ${positionTodayText(position)}`
+  const date = position.priceDate
+  if (!validStockQuoteDate(date)) return `今日 ${amountsMasked.value ? maskedValue : '—'}`
+  const [, month, day] = date.split('-')
+  const prefix = date === today ? '今日' : `最近 ${Number(month)}月${Number(day)}日`
+  return `${prefix} ${positionTodayText(position)}`
 }
 
-const activityRows = computed(() => (overview.value?.activities ?? []).map(toStockActivityRow))
-const detailActivityRows = computed(() => detailActivities.value.map(toStockActivityRow))
+const activityRows = computed(() => (overview.value?.activities ?? [])
+  .filter((activity) => {
+    if (activityFilter.value === 'all') return true
+    if (activityFilter.value === 'holding') return activity.type === 'opening' || activity.type === 'correction'
+    return activity.type === activityFilter.value
+  })
+  .map((activity) => toStockActivityRow(activity, { amountsMasked: amountsMasked.value })))
+const detailActivityRows = computed(() => detailActivities.value
+  .map((activity) => toStockActivityRow(activity, { amountsMasked: amountsMasked.value })))
 
 function goBack(): void {
   navigateBack(router)
@@ -792,28 +935,32 @@ function goBack(): void {
       <section class="stock-hero investment-hero">
         <p class="hero-label">
           股票资产
-          <span class="hero-tag">沪深北 · 含 ETF / LOF</span>
+          <span class="hero-tag">沪深北 · 含场内基金</span>
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance"><span class="hero-currency">¥</span><MoneyAmount :value="overview.totalValue" prefix="" /></h2>
         <p class="hero-meta">
           持有 {{ activePositions.length }} 只
-          <template v-if="overview.todayProfitDate"> · 行情 {{ formatBusinessDate(overview.todayProfitDate) }}</template>
+          <template v-if="latestQuoteDate"> · 行情 {{ formatBusinessDate(latestQuoteDate) }}</template>
           <template v-if="overview.todayProfit !== null && !overview.todayProfitComplete"> · 今日盈亏为估算</template>
           <template v-if="closedPositions.length"> · 已清仓 {{ closedPositions.length }} 只</template>
         </p>
         <InvestmentHeroMetrics
-          :daily-profit="overview.todayProfit"
+          :daily-profit="heroDailyProfit"
           :daily-rate="totalTodayPercent"
           :total-profit="totalProfit"
           :total-rate="totalRate"
         />
+        <p v-if="quoteSummary.partialQuotes" class="hero-foot">
+          {{ latestQuoteDate ? '今日盈亏仅统计最新行情日，含部分行情' : '暂缺可汇总的今日盈亏行情' }}
+        </p>
         <p class="hero-foot">可用现金 {{ maskMoney(overview.cashBalance) }}</p>
       </section>
 
-      <div v-if="overview.positions.length > 0" class="stock-actions">
-        <button type="button" class="action-primary" @click="openSheet('buy')">买入</button>
-        <button type="button" class="action-secondary" @click="openSheet('holding')">录入 / 核对</button>
+      <div class="stock-actions">
+        <button ref="hero-buy" type="button" class="action-primary" @click="openSheet('buy')">买入</button>
+        <button v-if="activePositions.length" type="button" class="action-secondary" @click="openHeroSell">卖出</button>
+        <button type="button" class="action-secondary" @click="openSheet('holding')">录入持仓</button>
       </div>
 
       <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
@@ -821,7 +968,6 @@ function goBack(): void {
       <section v-if="overview.positions.length === 0" class="empty-stock">
         <p>还没有股票持仓。可以录入已有持仓，也可以直接搜索买入（A 股、ETF、LOF）。</p>
         <div class="empty-actions">
-          <button type="button" class="primary-button" @click="openSheet('buy')">买入第一只股票</button>
           <button type="button" class="secondary-button" @click="openSheet('holding')">录入已有持仓</button>
         </div>
         <LoadingButton class="text-button empty-link" :loading="isSaving" loading-label="处理中…" @click="markNotHeld">
@@ -832,27 +978,54 @@ function goBack(): void {
         部分持仓的日期或行情依据不足，当前估值为缓存值。
       </p>
 
-      <div v-if="activePositions.length > 1" class="sort-row" role="group" aria-label="持仓排序">
-        <span>排序</span>
-        <button
-          v-for="option in sortOptions"
-          :key="option.value"
-          type="button"
-          class="sort-chip"
-          :class="{ active: sortKey === option.value }"
-          :aria-pressed="sortKey === option.value"
-          @click="sortKey = option.value"
-        >
-          {{ option.label }}
-        </button>
+      <div v-if="activePositions.length" class="positions-toolbar">
+        <div v-if="activePositions.length > 1" class="sort-row" role="group" aria-label="持仓分组">
+          <button
+            v-for="option in groupingOptions"
+            :key="option.value"
+            type="button"
+            class="sort-chip"
+            :class="{ active: grouping === option.value }"
+            :aria-pressed="grouping === option.value"
+            @click="grouping = option.value"
+          >{{ option.label }}</button>
+        </div>
+        <div class="sort-row position-view" role="group" aria-label="持仓视角">
+          <button
+            v-for="option in viewOptions"
+            :key="option.value"
+            type="button"
+            class="sort-chip"
+            :class="{ active: positionView === option.value }"
+            :aria-pressed="positionView === option.value"
+            @click="positionView = option.value"
+          >{{ option.label }}</button>
+        </div>
+        <div v-if="activePositions.length > 1" class="sort-row position-sort" role="group" aria-label="持仓排序">
+          <span>排序</span>
+          <button
+            v-for="option in sortOptions"
+            :key="option.value"
+            type="button"
+            class="sort-chip"
+            :class="{ active: !amountsMasked && sortKey === option.value }"
+            :aria-pressed="!amountsMasked && sortKey === option.value"
+            :disabled="amountsMasked"
+            @click="sortKey = option.value"
+          >{{ option.label }}</button>
+        </div>
+        <p v-if="activePositions.length > 1 && amountsMasked" class="hint sort-hint">金额已隐藏，暂按代码排序</p>
       </div>
 
-      <section v-for="group in groupedPositions" :key="group.market" class="market-group">
-        <div class="section-head">
+      <section v-for="group in groupedPositions" :key="group.label" :class="currentGrouping === 'all' ? 'flat-positions' : 'market-group'">
+        <div v-if="currentGrouping !== 'all'" class="section-head">
           <h2>{{ group.label }}</h2>
           <span class="meta">
             {{ group.positions.length }} 只 · {{ maskMoney(group.value) }}
-            <em v-if="group.todayProfit !== 0" :class="amountsMasked ? '' : amountTone(group.todayProfit)">{{ maskSignedMoney(group.todayProfit) }}</em>
+            <template v-if="positionView === 'today'">
+              <em :class="privateTone(group.todayProfit)">{{ amountsMasked ? maskedValue : maskSignedMoney(group.todayProfit) }}</em>
+              <span v-if="group.partialQuotes"> · 含部分行情</span>
+            </template>
           </span>
         </div>
         <div class="position-list">
@@ -868,18 +1041,23 @@ function goBack(): void {
                 <strong>{{ position.name }}</strong>
               </span>
               <small class="position-code-line">
-                {{ position.code }} · {{ formatShares(position.shares) }} 股
+                {{ position.code }}<template v-if="currentGrouping === 'all'"> · {{ stockMarketShortLabels[position.market] }}</template> · {{ privateShares(position.shares) }} 股
               </small>
-              <small>现价 {{ formatUnitPrice(position.price) }} · 成本 {{ positionAverageCostText(position) }}</small>
+              <small>现价 {{ positionPriceText(position) }} · 成本 {{ positionAverageCostText(position) }}</small>
             </span>
             <span class="position-side">
               <b>{{ maskMoney(position.value) }}</b>
-              <small :class="amountsMasked ? '' : amountTone(position.todayProfit)">
-                {{ positionTodayLabel(position) }}
-                <em v-if="positionChangePercent(position) !== null && !amountsMasked" class="position-percent">
-                  {{ formatPercent(positionChangePercent(position)) }}
+              <small>仓位 {{ allocationText(position) }}</small>
+              <small v-if="positionView === 'today'">
+                <span :class="privateTone(position.todayProfit)">{{ positionTodayLabel(position) }}</span>
+                <em v-if="amountsMasked || positionChangePercent(position) !== null" class="position-percent" :class="privateTone(positionChangePercent(position))">
+                  {{ privateRate(positionChangePercent(position)) }}
                 </em>
               </small>
+              <template v-else>
+                <small :class="privateTone(positionTotalProfit(position))">总收益 {{ maskSignedMoney(positionTotalProfit(position)) }}</small>
+                <small :class="privateTone(positionTotalRate(position))">总收益率 {{ privateRate(positionTotalRate(position)) }}</small>
+              </template>
             </span>
           </button>
         </div>
@@ -889,7 +1067,7 @@ function goBack(): void {
         <summary>已清仓 {{ closedPositions.length }} 只</summary>
         <div class="position-list closed-list">
           <button
-            v-for="position in closedPositions"
+            v-for="position in visibleClosedPositions"
             :key="position.id"
             type="button"
             class="position-row"
@@ -903,20 +1081,31 @@ function goBack(): void {
               <small>已清仓 · 行情 {{ formatBusinessDate(position.priceDate) }}</small>
             </span>
             <span class="position-side">
-              <b :class="amountTone(position.realizedProfit)">{{ formatSignedMoney(position.realizedProfit) }}</b>
+              <b :class="privateTone(position.realizedProfit)">{{ maskSignedMoney(position.realizedProfit) }}</b>
               <small>已实现收益</small>
             </span>
           </button>
         </div>
       </details>
 
-      <template v-if="overview.activities.length">
+      <template v-if="overview.activities.length || activityFilter !== 'all'">
         <div class="section-head activities-head">
-          <h2>交易记录</h2>
-          <span class="meta">按业务日期</span>
+          <h2>最近股票记录</h2>
+          <div class="sort-row" role="group" aria-label="交易记录筛选">
+            <button
+              v-for="option in activityOptions"
+              :key="option.value"
+              type="button"
+              class="sort-chip"
+              :class="{ active: activityFilter === option.value }"
+              :aria-pressed="activityFilter === option.value"
+              @click="activityFilter = option.value"
+            >{{ option.label }}</button>
+          </div>
         </div>
 
-        <InvestmentActivityList :rows="activityRows" />
+        <InvestmentActivityList v-if="activityRows.length" :rows="activityRows" :amounts-masked="amountsMasked" />
+        <p v-else class="hint">近期记录中暂无此类交易</p>
       </template>
 
       <p v-else-if="overview.positions.length > 0" class="hint">还没有股票交易记录，买入或核对持仓后会出现在这里。</p>
@@ -932,28 +1121,29 @@ function goBack(): void {
         <div class="detail-metrics">
           <div>
             <span>市值</span>
-            <b>¥{{ formatMoney(selectedPosition.value) }}</b>
+            <b>{{ maskMoney(selectedPosition.value) }}</b>
           </div>
           <div>
             <span>总收益</span>
-            <b :class="amountTone(positionTotalProfit(selectedPosition))">{{ formatSignedMoney(positionTotalProfit(selectedPosition)) }}</b>
+            <b :class="privateTone(positionTotalProfit(selectedPosition))">{{ maskSignedMoney(positionTotalProfit(selectedPosition)) }}</b>
           </div>
           <div>
-            <span>{{ todayProfitLabel }}</span>
-            <b :class="amountTone(selectedPosition.todayProfit)">{{ positionTodayText(selectedPosition) }}</b>
+            <span>{{ selectedPosition.priceDate === today ? '今日盈亏' : '最近交易日盈亏' }}</span>
+            <b :class="privateTone(selectedPosition.todayProfit)">{{ positionTodayText(selectedPosition) }}</b>
           </div>
           <div>
             <span>总收益率</span>
-            <b :class="amountTone(positionTotalRate(selectedPosition))">
-              {{ positionTotalRate(selectedPosition) === null ? '—' : formatPercent(positionTotalRate(selectedPosition)) }}
+            <b :class="privateTone(positionTotalRate(selectedPosition))">
+              {{ privateRate(positionTotalRate(selectedPosition)) }}
             </b>
           </div>
         </div>
         <div class="detail-lines">
-          <div><span>持有数量</span><b>{{ formatShares(selectedPosition.shares) }} 股</b></div>
-          <div><span>持仓成本</span><b>¥{{ formatMoney(selectedPosition.cost) }}</b></div>
-          <div><span>平均成本</span><b>{{ selectedPosition.averageCost === null ? '—' : `¥${formatUnitPrice(selectedPosition.averageCost)}` }}</b></div>
-          <div><span>现价 / 昨收</span><b>{{ formatUnitPrice(selectedPosition.price) }} / {{ selectedPosition.previousClose === null ? '—' : formatUnitPrice(selectedPosition.previousClose) }}</b></div>
+          <div><span>持有数量</span><b>{{ privateShares(selectedPosition.shares) }} 股</b></div>
+          <div><span>持仓成本</span><b>{{ maskMoney(selectedPosition.cost) }}</b></div>
+          <div><span>平均成本</span><b>{{ positionAverageCostText(selectedPosition) }}</b></div>
+          <div><span>现价 / 昨收</span><b>{{ positionPriceText(selectedPosition) }} / {{ amountsMasked && !selectedPosition.hasEffectiveQuote ? maskedValue : selectedPosition.previousClose === null ? '—' : formatUnitPrice(selectedPosition.previousClose) }}</b></div>
+          <div><span>仓位占比</span><b>{{ allocationText(selectedPosition) }}</b></div>
           <div><span>行情日期</span><b>{{ formatBusinessDate(selectedPosition.priceDate) }}</b></div>
         </div>
         <div class="detail-actions">
@@ -966,7 +1156,7 @@ function goBack(): void {
           当日有建仓或持仓核对，或缺少昨收时，今日盈亏不计入；行情日期按最近交易日展示。
         </p>
         <div class="section-head"><h2>该股票记录</h2></div>
-        <InvestmentActivityList v-if="detailActivityRows.length" :rows="detailActivityRows" />
+        <InvestmentActivityList v-if="detailActivityRows.length" :rows="detailActivityRows" :amounts-masked="amountsMasked" />
         <p v-else class="hint">这只股票还没有交易记录。</p>
       </template>
     </BottomSheet>
@@ -981,160 +1171,208 @@ function goBack(): void {
       <div class="sheet-summary">
         <div class="summary-line">
           <span>可用现金</span>
-          <b>¥{{ formatMoney(overview?.cashBalance) }}</b>
+          <b>{{ maskMoney(overview?.cashBalance) }}</b>
         </div>
-        <div v-if="selectedPosition" class="summary-line">
+        <div v-if="selectedPosition && !sellTargetUnavailable" class="summary-line">
           <span>当前持有</span>
-          <b>{{ formatShares(selectedPosition.shares) }} 股</b>
+          <b>{{ privateShares(selectedPosition.shares) }} 股</b>
         </div>
       </div>
 
       <form class="form-stack" @submit.prevent="submit">
-        <template v-if="!selectedStock">
-          <div class="search-block">
-            <label class="form-field form-field--stacked">
-              <span>股票代码 / 名称</span>
-              <div class="search-row">
-                <input
-                  v-model="searchQuery"
-                  type="search"
-                  autocomplete="off"
-                  placeholder="例如 600519 或 贵州茅台"
-                  @keyup.enter="runSearch"
-                  @input="formError = ''"
-                />
-                <LoadingButton class="search-button" :loading="searching" loading-label="搜索中…" @click="runSearch">
-                  搜索
-                </LoadingButton>
+        <fieldset class="form-stack stock-fields" :disabled="fieldsLocked">
+          <label v-if="sheet === 'sell' && chooseSellPosition" class="form-field">
+            <span>卖出标的</span>
+            <select ref="sell-selector" :value="selectedPosition?.id ?? ''" @change="selectSellTarget">
+              <option value="" disabled>请选择持仓</option>
+              <option v-if="sellTargetUnavailable && selectedPosition" :value="selectedPosition.id" disabled>
+                {{ selectedPosition.name }} · 已不可卖出
+              </option>
+              <option v-for="position in activePositions" :key="position.id" :value="position.id">
+                {{ position.name }} · {{ position.code }}
+              </option>
+            </select>
+          </label>
+          <template v-if="!selectedStock && sheet !== 'sell'">
+            <div class="search-block">
+              <label class="form-field form-field--stacked">
+                <span>股票代码 / 名称</span>
+                <div class="search-row">
+                  <input
+                    v-model="searchQuery"
+                    type="search"
+                    autocomplete="off"
+                    placeholder="例如 600519 或 贵州茅台"
+                    @keyup.enter="runSearch"
+                    @input="clearFormError()"
+                  />
+                  <LoadingButton class="search-button" :loading="searching" loading-label="搜索中…" @click="runSearch">
+                    搜索
+                  </LoadingButton>
+                </div>
+              </label>
+              <p v-if="searching" class="form-note">正在搜索股票 / ETF…</p>
+              <div v-else-if="searchResults.length" class="search-results">
+                <button
+                  v-for="result in searchResults"
+                  :key="`${result.market}-${result.code}`"
+                  type="button"
+                  class="search-result"
+                  @click="selectStock(result)"
+                >
+                  <span>
+                    <b>{{ result.name }}</b>
+                    <small>{{ result.code }} · {{ marketLabels[result.market] }}</small>
+                  </span>
+                  <span class="search-chevron">›</span>
+                </button>
               </div>
-            </label>
-            <p v-if="searching" class="form-note">正在搜索股票 / ETF…</p>
-            <div v-else-if="searchResults.length" class="search-results">
-              <button
-                v-for="result in searchResults"
-                :key="`${result.market}-${result.code}`"
-                type="button"
-                class="search-result"
-                @click="selectStock(result)"
-              >
-                <span>
-                  <b>{{ result.name }}</b>
-                  <small>{{ result.code }} · {{ marketLabels[result.market] }}</small>
-                </span>
-                <span class="search-chevron">›</span>
-              </button>
+              <p v-else-if="searched && searchQuery" class="form-note">没有找到匹配的股票或场内基金。</p>
             </div>
-            <p v-else-if="searched && searchQuery" class="form-note">没有找到匹配的股票或场内基金。</p>
+          </template>
+
+          <div v-else-if="selectedStock && !(sheet === 'sell' && chooseSellPosition)" class="selected-stock">
+            <span>
+              <b>{{ selectedStock.name }}</b>
+              <small>{{ selectedStock.code }} · {{ marketLabels[selectedStock.market] }}</small>
+            </span>
+            <button v-if="!selectedPosition" type="button" class="text-button" @click="clearSelectedStock">更换</button>
           </div>
-        </template>
 
-        <div v-else class="selected-stock">
-          <span>
-            <b>{{ selectedStock.name }}</b>
-            <small>{{ selectedStock.code }} · {{ marketLabels[selectedStock.market] }}</small>
-          </span>
-          <button v-if="!selectedPosition" type="button" class="text-button" @click="clearSelectedStock">更换</button>
-        </div>
+          <template v-if="sheet === 'buy'">
+            <label class="form-field">
+              <span>买入数量（股）</span>
+              <input v-model="tradeSharesInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="100"
+                :aria-invalid="!!tradeSharesError"
+                :aria-describedby="tradeSharesError ? 'stock-trade-shares-error' : undefined"
+              />
+              <small v-if="tradeSharesError" id="stock-trade-shares-error" class="error-note" role="alert">{{ tradeSharesError }}</small>
+            </label>
+            <label class="form-field">
+              <span>成交价（元）</span>
+              <input v-model="tradePriceInput" type="text" inputmode="decimal" autocomplete="off" placeholder="请按券商成交单填写" />
+              <small v-if="quoteLoading">正在获取最新价…</small>
+              <small v-else-if="visibleReferenceQuote">
+                参考行情 ¥{{ formatUnitPrice(visibleReferenceQuote.price) }}（{{ formatBusinessDate(visibleReferenceQuote.date) }}）·
+                <button type="button" class="text-button inline-ref-btn" @click="applyReferencePrice">用参考价记账</button>
+              </small>
+              <small v-else-if="quoteError">{{ quoteError }}</small>
+            </label>
+            <label class="form-field">
+              <span>业务日期</span>
+              <input v-model="form.businessDate" type="date" @input="editTrade" />
+            </label>
+            <p v-if="buyMaxShares !== null && !amountsMasked" class="form-note">
+              按当前成交价，可用现金最多可买 <b>{{ formatShares(buyMaxShares) }}</b> 股<template v-if="buyMaxLots">，约 {{ buyMaxLots }} 手</template>。
+            </p>
+            <p v-if="tradeGross" class="form-note preview-line">
+              成交金额 <b>{{ maskMoney(tradeGross.toNumber()) }}</b>
+            </p>
+          </template>
 
-        <template v-if="sheet === 'buy'">
-          <label class="form-field">
-            <span>买入数量（股）</span>
-            <input v-model="form.shares" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="100" @input="formError = ''" />
+          <template v-else-if="sheet === 'sell' && selectedStock">
+            <label class="form-field">
+              <span>卖出数量（股）</span>
+              <input v-model="tradeSharesInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"
+                :placeholder="amountsMasked || sellTargetUnavailable ? '输入卖出股数' : `最多 ${formatShares(shareMax)} 股`"
+                :aria-invalid="!!tradeSharesError"
+                :aria-describedby="tradeSharesError ? 'stock-trade-shares-error' : undefined"
+              />
+              <small v-if="tradeSharesError" id="stock-trade-shares-error" class="error-note" role="alert">{{ tradeSharesError }}</small>
+            </label>
+            <div v-if="!amountsMasked && !sellTargetUnavailable" class="sort-row sell-quantities" role="group" aria-label="卖出快捷数量">
+              <button
+                v-for="option in sellQuantities"
+                :key="option.label"
+                type="button"
+                class="sort-chip"
+                :disabled="option.value === null"
+                @click="applySellQuantity(option.value)"
+              >{{ option.label }}</button>
+            </div>
+            <label class="form-field">
+              <span>成交价（元）</span>
+              <input v-model="tradePriceInput" type="text" inputmode="decimal" autocomplete="off" placeholder="请按券商成交单填写" />
+              <small v-if="quoteLoading">正在获取最新价…</small>
+              <small v-else-if="visibleReferenceQuote">
+                参考行情 ¥{{ formatUnitPrice(visibleReferenceQuote.price) }}（{{ formatBusinessDate(visibleReferenceQuote.date) }}）·
+                <button type="button" class="text-button inline-ref-btn" @click="applyReferencePrice">用参考价记账</button>
+              </small>
+            </label>
+            <label class="form-field">
+              <span>业务日期</span>
+              <input v-model="form.businessDate" type="date" @input="editTrade" />
+            </label>
+            <p v-if="form.businessDate && form.businessDate !== today" class="form-note">
+              快捷数量与收益预估按当前持仓快照计算。历史当日能否卖出以交易重放结果为准。
+            </p>
+            <p v-if="tradeGross" class="form-note preview-line">
+              成交金额 <b>{{ maskMoney(tradeGross.toNumber()) }}</b>
+            </p>
+            <p v-if="amountsMasked ? tradeGross !== null : sellEstimatedProfit !== null" class="form-note">
+              预计收益 <b :class="privateTone(sellEstimatedProfit)">{{ amountsMasked ? maskedValue : maskSignedMoney(sellEstimatedProfit) }}</b>（成交金额 − 按比例结转成本）
+            </p>
+          </template>
+
+          <template v-else-if="sheet === 'holding'">
+            <label class="form-field">
+              <span>持有数量（股）</span>
+              <input v-model="holdingSharesInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0"
+                :aria-invalid="!!holdingSharesError"
+                :aria-describedby="holdingSharesError ? 'stock-holding-shares-error' : undefined"
+              />
+              <small v-if="holdingSharesError" id="stock-holding-shares-error" class="error-note" role="alert">{{ holdingSharesError }}</small>
+            </label>
+            <label class="form-field">
+              <span>成本均价（元 / 股）</span>
+              <input v-model="holdingCostInput" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" />
+              <small v-if="holdingCostTotal !== null">持仓成本合计 {{ maskMoney(holdingCostTotal) }}</small>
+            </label>
+            <div class="quote-line">
+              <span>现价</span>
+              <b v-if="quoteLoading">正在获取…</b>
+              <b v-else-if="form.price && form.priceDate">
+                {{ amountsMasked && !visibleReferenceQuote ? maskedValue : `${formatUnitPrice(parseUnitPrice(form.price))} 元` }}
+                · {{ formatBusinessDate(form.priceDate) }}
+              </b>
+              <b v-else>未获取到行情</b>
+              <LoadingButton class="text-button" :loading="quoteLoading" loading-label="获取中…" @click="retryQuote">重新获取</LoadingButton>
+            </div>
+            <p v-if="quoteError" class="form-note error-note">{{ quoteError }}</p>
+            <label class="form-field">
+              <span>持仓日期</span>
+              <input
+                v-model="form.businessDate"
+                type="date"
+                :min="ledgerStartDate ?? undefined"
+                :max="today"
+                @input="clearFormError()"
+              />
+              <small v-if="ledgerStartDate">
+                起始持仓是当天快照，不能早于账本起始日 {{ formatBusinessDate(ledgerStartDate) }}，通常直接填今天。
+              </small>
+            </label>
+          </template>
+
+          <label v-if="sheet !== 'sell' || selectedStock" class="form-field">
+            <span>备注</span>
+            <input v-model="form.note" type="text" maxlength="200" placeholder="选填" @input="editTrade" />
           </label>
-          <label class="form-field">
-            <span>成交价（元）</span>
-            <input v-model="form.price" type="text" inputmode="decimal" autocomplete="off" placeholder="请按券商成交单填写" @input="formError = ''" />
-            <small v-if="quoteLoading">正在获取最新价…</small>
-            <small v-else-if="referenceQuote">
-              参考行情 ¥{{ formatUnitPrice(referenceQuote.price) }}（{{ formatBusinessDate(referenceQuote.date) }}）·
-              <button type="button" class="text-button inline-ref-btn" @click="applyReferencePrice">用参考价记账</button>
-            </small>
-            <small v-else-if="quoteError">{{ quoteError }}</small>
-          </label>
-          <label class="form-field">
-            <span>业务日期</span>
-            <input v-model="form.businessDate" type="date" @input="formError = ''" />
-          </label>
-          <p v-if="buyMaxShares !== null" class="form-note">
-            按当前成交价，可用现金最多可买 <b>{{ formatShares(buyMaxShares) }}</b> 股<template v-if="buyMaxLots > 0">，约 {{ buyMaxLots }} 手</template>。
+
+          <p v-if="sheet !== 'sell' || selectedStock" class="form-note">
+            {{ sheet === 'buy' ? '按成交金额扣除现金，并计入持仓成本。' : sheet === 'sell' ? '按成交金额增加现金，并按比例结转成本。' : '录入或核对持仓不改变现金；数量为 0 时成本也应为 0。' }}
           </p>
-          <p v-if="tradeGross" class="form-note preview-line">
-            成交金额 <b>¥{{ formatMoney(tradeGross) }}</b>
-          </p>
-        </template>
+        </fieldset>
 
-        <template v-else-if="sheet === 'sell'">
-          <label class="form-field">
-            <span>卖出数量（股）</span>
-            <input v-model="form.shares" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" :placeholder="`最多 ${formatShares(shareMax)} 股`" @input="formError = ''" />
-          </label>
-          <label class="form-field">
-            <span>成交价（元）</span>
-            <input v-model="form.price" type="text" inputmode="decimal" autocomplete="off" placeholder="请按券商成交单填写" @input="formError = ''" />
-            <small v-if="referenceQuote">
-              参考行情 ¥{{ formatUnitPrice(referenceQuote.price) }}（{{ formatBusinessDate(referenceQuote.date) }}）·
-              <button type="button" class="text-button inline-ref-btn" @click="applyReferencePrice">用参考价记账</button>
-            </small>
-          </label>
-          <label class="form-field">
-            <span>业务日期</span>
-            <input v-model="form.businessDate" type="date" @input="formError = ''" />
-          </label>
-          <p v-if="tradeGross" class="form-note preview-line">
-            成交金额 <b>¥{{ formatMoney(tradeGross) }}</b>
-          </p>
-          <p v-if="sellEstimatedProfit !== null" class="form-note">
-            预计收益 <b :class="amountTone(sellEstimatedProfit)">{{ formatSignedMoney(sellEstimatedProfit) }}</b>（成交金额 − 按比例结转成本）
-          </p>
-        </template>
-
-        <template v-else-if="sheet === 'holding'">
-          <label class="form-field">
-            <span>持有数量（股）</span>
-            <input v-model="form.shares" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" @input="formError = ''" />
-          </label>
-          <label class="form-field">
-            <span>成本均价（元 / 股）</span>
-            <input v-model="form.cost" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" @input="formError = ''" />
-            <small v-if="holdingCostTotal !== null">按 {{ formatShares(parseShareInput) }} 股计算，持仓成本合计 ¥{{ formatMoney(holdingCostTotal) }}</small>
-          </label>
-          <div class="quote-line">
-            <span>现价</span>
-            <b v-if="quoteLoading">正在获取…</b>
-            <b v-else-if="form.price && form.priceDate">{{ formatUnitPrice(parseUnitPrice(form.price)) }} 元 · {{ formatBusinessDate(form.priceDate) }}</b>
-            <b v-else>未获取到行情</b>
-            <LoadingButton class="text-button" :loading="quoteLoading" loading-label="获取中…" @click="retryQuote">重新获取</LoadingButton>
-          </div>
-          <p v-if="quoteError" class="form-note error-note">{{ quoteError }}</p>
-          <label class="form-field">
-            <span>持仓日期</span>
-            <input
-              v-model="form.businessDate"
-              type="date"
-              :min="ledgerStartDate ?? undefined"
-              :max="today"
-              @input="formError = ''"
-            />
-            <small v-if="ledgerStartDate">
-              起始持仓是当天快照，不能早于账本起始日 {{ formatBusinessDate(ledgerStartDate) }}，通常直接填今天。
-            </small>
-          </label>
-        </template>
-
-        <label class="form-field">
-          <span>备注</span>
-          <input v-model="form.note" type="text" maxlength="200" placeholder="选填" />
-        </label>
-
-        <p class="form-note">
-          {{ sheet === 'buy' ? '按成交金额扣除现金，并计入持仓成本。' : sheet === 'sell' ? '按成交金额增加现金，并按比例结转成本。' : '录入或核对持仓不改变现金；数量为 0 时成本也应为 0。' }}
-        </p>
-        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <p v-if="tradeValidation && (sheet === 'sell' || sheet === 'buy')" class="form-error" role="alert">{{ tradeValidation }}</p>
+        <p v-if="visibleFormError" class="form-error" role="alert">{{ visibleFormError }}</p>
+        <button v-if="saveGate === 'review'" type="button" class="secondary-button" :disabled="isSaving" @click="confirmHoldingSnapshot">已重新核对</button>
+        <LoadingButton v-if="saveGate === 'reload'" class="secondary-button" :loading="isSaving" loading-label="加载中…" @click="retryHoldingReload">重新加载</LoadingButton>
 
         <div class="form-actions">
           <button type="button" class="secondary-button" :disabled="isSaving" @click="requestClose">取消</button>
           <LoadingButton class="primary-button" type="submit" :loading="isSaving" :disabled="!canSubmit" loading-label="保存中…">
-            保存
+            {{ pendingAttempt ? '重试保存' : '保存' }}
           </LoadingButton>
         </div>
       </form>
@@ -1149,6 +1387,16 @@ function goBack(): void {
       danger
       @confirm="resolveDiscard(true)"
       @cancel="resolveDiscard(false)"
+    />
+    <ConfirmSheet
+      :open="pendingTargetId !== null"
+      title="切换卖出标的？"
+      message="切换标的会清空当前填写的数量、成交价、日期和备注。"
+      confirm-label="放弃并切换"
+      cancel-label="继续编辑"
+      danger
+      @confirm="resolveSellTarget(true)"
+      @cancel="resolveSellTarget(false)"
     />
     <AppNav />
   </main>
@@ -1184,7 +1432,8 @@ function goBack(): void {
 
 .stock-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 14px;
 }
@@ -1229,7 +1478,8 @@ function goBack(): void {
   color: var(--color-error);
 }
 
-.market-group {
+.market-group,
+.flat-positions {
   margin-top: 2px;
 }
 
@@ -1254,6 +1504,7 @@ function goBack(): void {
 }
 
 .activities-head {
+  flex-wrap: wrap;
   margin-top: 26px;
 }
 
@@ -1362,11 +1613,43 @@ function goBack(): void {
   opacity: 0.85;
 }
 
+.positions-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.position-view {
+  margin-inline-start: auto;
+}
+
+.position-sort,
+.sort-hint {
+  flex-basis: 100%;
+}
+
+.sort-hint {
+  margin: 0;
+}
+
+.stock-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.stock-fields select {
+  width: 100%;
+}
+
 .sort-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 16px;
 }
 
 .sort-row > span {
@@ -1397,7 +1680,11 @@ function goBack(): void {
   }
 }
 
-.sort-chip:active {
+.sort-chip:disabled {
+  opacity: 0.55;
+}
+
+.sort-chip:active:not(:disabled) {
   transform: scale(0.97);
   transition-duration: var(--motion-press-in);
 }
@@ -1760,19 +2047,23 @@ function goBack(): void {
 }
 
 @media (max-width: 360px) {
-  .stock-actions,
   .detail-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .stock-actions button:last-child {
-    grid-column: 1 / -1;
+  .position-row {
+    gap: 8px;
+    padding-inline: 12px;
   }
 
+  .position-side small {
+    white-space: normal;
+    text-align: end;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sort-chip:active {
+  .sort-chip:active:not(:disabled) {
     transform: none;
   }
 
