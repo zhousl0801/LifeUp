@@ -222,8 +222,11 @@ function goBack(): void {
           </div>
         </div>
         <div class="hero-foot">
-          <button type="button" class="text-button" @click="openSheet('record')">{{ planSummary }}</button>
-          <button v-if="planStatus === 'error'" type="button" class="text-button" @click="loadPlan(true)">重试</button>
+          <button type="button" class="hero-link" @click="openSheet('record')">
+            <span>{{ planSummary }}</span>
+            <span v-if="planStatus !== 'error'" class="hero-chevron" aria-hidden="true">›</span>
+          </button>
+          <button v-if="planStatus === 'error'" type="button" class="hero-link hero-retry" @click="loadPlan(true)">重试</button>
         </div>
       </section>
 
@@ -498,7 +501,13 @@ function goBack(): void {
   letter-spacing: -0.4px;
 }
 
-.hero-foot,
+.hero-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .month-controls,
 .activity-filters {
   display: flex;
@@ -507,16 +516,37 @@ function goBack(): void {
   gap: var(--space-2);
 }
 
-.text-button {
-  padding: 4px 0;
+.hero-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: inherit;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
   text-align: start;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
 }
 
-.hero-foot .text-button + .text-button {
-  margin-inline-start: var(--space-2);
+.hero-chevron {
+  font-size: 1rem;
+  line-height: 1;
+  opacity: 0.65;
+}
+
+.hero-retry {
+  flex: 0 0 auto;
+  color: var(--color-hero-text);
+  font-weight: 500;
 }
 
 .provident-summary {

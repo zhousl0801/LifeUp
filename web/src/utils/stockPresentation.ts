@@ -8,15 +8,6 @@ export const stockMarketLabels: Record<StockMarket, string> = {
   beijing: '北交所'
 }
 
-export const stockMarketShortLabels: Record<StockMarket, string> = {
-  shanghai: '沪',
-  shenzhen: '深',
-  beijing: '北'
-}
-
-export type StockSort = 'value' | 'today' | 'profit' | 'rate' | 'code'
-export type StockGrouping = 'market' | 'type' | 'all'
-
 export const StockLotSize = 100
 // 持仓字段与 StockPosition.MaximumShares 对齐。
 const MaximumStockShares = 1_000_000_000
@@ -89,51 +80,13 @@ export function summarizeStockQuotes(positions: StockPosition[], date: string | 
   }
 }
 
-export function sortStockPositions(positions: StockPosition[], sort: StockSort, date: string | null) {
+export function sortStockPositions(positions: StockPosition[], order: 'value' | 'code') {
   const compareCode = (first: StockPosition, second: StockPosition) =>
     first.code.localeCompare(second.code)
     || first.market.localeCompare(second.market)
     || first.id.localeCompare(second.id)
 
-  if (sort === 'code') return [...positions].sort(compareCode)
+  if (order === 'code') return [...positions].sort(compareCode)
 
-  const sortValue = {
-    value: (position: StockPosition) => position.value,
-    today: (position: StockPosition) => alignedTodayProfit(position, date),
-    profit: positionTotalProfit,
-    rate: positionTotalRate
-  }[sort]
-
-  return [...positions].sort((first, second) => {
-    const firstValue = sortValue(first)
-    const secondValue = sortValue(second)
-    if (firstValue === null) return secondValue === null ? compareCode(first, second) : 1
-    if (secondValue === null) return -1
-    return secondValue - firstValue || compareCode(first, second)
-  })
-}
-
-function isExchangeFund(position: StockPosition): boolean {
-  if (position.market === 'shanghai') return /^5\d{5}$/.test(position.code)
-  return position.market === 'shenzhen' && /^(15|16|18)\d{4}$/.test(position.code)
-}
-
-export function groupStockPositions(positions: StockPosition[], grouping: StockGrouping, date: string | null) {
-  const group = (label: string, items: StockPosition[]) => ({
-    label,
-    positions: items,
-    value: sumAmounts(items.map((position) => position.value)),
-    ...summarizeStockQuotes(items, date)
-  })
-
-  if (grouping === 'all') return [group('全部持仓', positions)]
-  if (grouping === 'type') {
-    return [
-      group('场内基金', positions.filter(isExchangeFund)),
-      group('A 股', positions.filter((position) => !isExchangeFund(position)))
-    ].filter((item) => item.positions.length)
-  }
-  return (['shanghai', 'shenzhen', 'beijing'] as const)
-    .map((market) => group(stockMarketLabels[market], positions.filter((position) => position.market === market)))
-    .filter((item) => item.positions.length)
+  return [...positions].sort((first, second) => second.value - first.value || compareCode(first, second))
 }

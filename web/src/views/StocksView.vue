@@ -36,21 +36,17 @@ import { createRequestId } from '../utils/request'
 import { formatShares, toStockActivityRow } from '../utils/stockActivities'
 import {
   StockLotSize,
-  groupStockPositions,
   latestStockQuoteDate,
   parseStockShares,
   positionTotalProfit,
   positionTotalRate,
   sortStockPositions,
   stockMarketLabels as marketLabels,
-  stockMarketShortLabels,
   stockSellQuantity,
   stockSharesError,
   stockTradeGross,
   summarizeStockQuotes,
-  validStockQuoteDate,
-  type StockGrouping,
-  type StockSort
+  validStockQuoteDate
 } from '../utils/stockPresentation'
 import type {
   StockMarket,
@@ -129,17 +125,6 @@ const { discardOpen, requestClose, resolveDiscard, updateDefault } = useUnsavedS
   closeSheet
 )
 
-const sortOptions = [
-  { value: 'value', label: '市值' },
-  { value: 'today', label: '今日盈亏' },
-  { value: 'profit', label: '总收益' },
-  { value: 'rate', label: '总收益率' }
-] as const
-const groupingOptions = [
-  { value: 'market', label: '按市场' },
-  { value: 'type', label: '按类型' },
-  { value: 'all', label: '全部' }
-] as const
 const viewOptions = [
   { value: 'today', label: '今日盈亏' },
   { value: 'total', label: '总收益' }
@@ -150,8 +135,6 @@ const activityOptions = [
   { value: 'sell', label: '卖出' },
   { value: 'holding', label: '建仓与核对' }
 ] as const
-const sortKey = ref<Exclude<StockSort, 'code'>>('value')
-const grouping = ref<StockGrouping>('market')
 const positionView = ref<'today' | 'total'>('today')
 const activityFilter = ref<(typeof activityOptions)[number]['value']>('all')
 
@@ -164,19 +147,12 @@ const quoteSummary = computed(() => summarizeStockQuotes(activePositions.value, 
 const heroDailyProfit = computed(() => activePositions.value.length
   ? quoteSummary.value.todayProfit
   : overview.value?.todayProfit ?? null)
-const currentGrouping = computed(() => activePositions.value.length > 1 ? grouping.value : 'market')
-const sortedPositions = computed(() => sortStockPositions(
+const visibleActivePositions = computed(() => sortStockPositions(
   activePositions.value,
-  amountsMasked.value ? 'code' : sortKey.value,
-  latestQuoteDate.value
-))
-const groupedPositions = computed(() => groupStockPositions(
-  sortedPositions.value,
-  currentGrouping.value,
-  latestQuoteDate.value
+  amountsMasked.value ? 'code' : 'value'
 ))
 const visibleClosedPositions = computed(() => amountsMasked.value
-  ? sortStockPositions(closedPositions.value, 'code', null)
+  ? sortStockPositions(closedPositions.value, 'code')
   : closedPositions.value)
 
 const detailActivities = computed(() => selectedPosition.value
@@ -978,59 +954,24 @@ function goBack(): void {
         部分持仓的日期或行情依据不足，当前估值为缓存值。
       </p>
 
-      <div v-if="activePositions.length" class="positions-toolbar">
-        <div v-if="activePositions.length > 1" class="sort-row" role="group" aria-label="持仓分组">
-          <button
-            v-for="option in groupingOptions"
-            :key="option.value"
-            type="button"
-            class="sort-chip"
-            :class="{ active: grouping === option.value }"
-            :aria-pressed="grouping === option.value"
-            @click="grouping = option.value"
-          >{{ option.label }}</button>
-        </div>
-        <div class="sort-row position-view" role="group" aria-label="持仓视角">
-          <button
-            v-for="option in viewOptions"
-            :key="option.value"
-            type="button"
-            class="sort-chip"
-            :class="{ active: positionView === option.value }"
-            :aria-pressed="positionView === option.value"
-            @click="positionView = option.value"
-          >{{ option.label }}</button>
-        </div>
-        <div v-if="activePositions.length > 1" class="sort-row position-sort" role="group" aria-label="持仓排序">
-          <span>排序</span>
-          <button
-            v-for="option in sortOptions"
-            :key="option.value"
-            type="button"
-            class="sort-chip"
-            :class="{ active: !amountsMasked && sortKey === option.value }"
-            :aria-pressed="!amountsMasked && sortKey === option.value"
-            :disabled="amountsMasked"
-            @click="sortKey = option.value"
-          >{{ option.label }}</button>
-        </div>
-        <p v-if="activePositions.length > 1 && amountsMasked" class="hint sort-hint">金额已隐藏，暂按代码排序</p>
-      </div>
-
-      <section v-for="group in groupedPositions" :key="group.label" :class="currentGrouping === 'all' ? 'flat-positions' : 'market-group'">
-        <div v-if="currentGrouping !== 'all'" class="section-head">
-          <h2>{{ group.label }}</h2>
-          <span class="meta">
-            {{ group.positions.length }} 只 · {{ maskMoney(group.value) }}
-            <template v-if="positionView === 'today'">
-              <em :class="privateTone(group.todayProfit)">{{ amountsMasked ? maskedValue : maskSignedMoney(group.todayProfit) }}</em>
-              <span v-if="group.partialQuotes"> · 含部分行情</span>
-            </template>
-          </span>
+      <section v-if="activePositions.length" class="market-group flat-positions">
+        <div class="section-head">
+          <h2>持仓</h2>
+          <div class="sort-row position-view" role="group" aria-label="持仓视角">
+            <button
+              v-for="option in viewOptions"
+              :key="option.value"
+              type="button"
+              class="sort-chip"
+              :class="{ active: positionView === option.value }"
+              :aria-pressed="positionView === option.value"
+              @click="positionView = option.value"
+            >{{ option.label }}</button>
+          </div>
         </div>
         <div class="position-list">
           <button
-            v-for="position in group.positions"
+            v-for="position in visibleActivePositions"
             :key="position.id"
             type="button"
             class="position-row"
@@ -1041,7 +982,7 @@ function goBack(): void {
                 <strong>{{ position.name }}</strong>
               </span>
               <small class="position-code-line">
-                {{ position.code }}<template v-if="currentGrouping === 'all'"> · {{ stockMarketShortLabels[position.market] }}</template> · {{ privateShares(position.shares) }} 股
+                {{ position.code }} · {{ marketLabels[position.market] }} · {{ privateShares(position.shares) }} 股
               </small>
               <small>现价 {{ positionPriceText(position) }} · 成本 {{ positionAverageCostText(position) }}</small>
             </span>
@@ -1478,7 +1419,6 @@ function goBack(): void {
   color: var(--color-error);
 }
 
-.market-group,
 .flat-positions {
   margin-top: 2px;
 }
@@ -1498,9 +1438,8 @@ function goBack(): void {
   letter-spacing: -0.3px;
 }
 
-.meta {
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
+.flat-positions .section-head {
+  align-items: center;
 }
 
 .activities-head {
@@ -1613,27 +1552,6 @@ function goBack(): void {
   opacity: 0.85;
 }
 
-.positions-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.position-view {
-  margin-inline-start: auto;
-}
-
-.position-sort,
-.sort-hint {
-  flex-basis: 100%;
-}
-
-.sort-hint {
-  margin: 0;
-}
-
 .stock-fields {
   min-width: 0;
   margin: 0;
@@ -1652,10 +1570,8 @@ function goBack(): void {
   gap: 6px;
 }
 
-.sort-row > span {
-  margin-right: 2px;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
+.position-view {
+  flex-wrap: nowrap;
 }
 
 .sort-chip {
@@ -1749,12 +1665,6 @@ function goBack(): void {
 
 .closed-list .position-side b {
   font-size: 0.8125rem;
-}
-
-.section-head .meta em {
-  margin-left: 6px;
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
 }
 
 .empty-stock {

@@ -414,36 +414,44 @@ function rowCodes() {
   return view.findAll('.position-code-line').map((row) => row.text().slice(0, 6))
 }
 
-test('groups stocks and exchange-traded funds, shows allocation and switches profit views', async () => {
-  await openPage([position, fund, szFund])
-  expect(view.findAll('.market-group h2').map((heading) => heading.text())).toEqual(['沪市', '深市'])
-  expect(view.find('.position-list').text()).toContain('39.60%')
-  await option('持仓分组', '按类型')
-  expect(view.findAll('.market-group h2').map((heading) => heading.text())).toEqual(['场内基金', 'A 股'])
-  expect(view.get('.market-group').findAll('.position-row')).toHaveLength(2)
-  await option('持仓分组', '全部')
-  expect(view.findAll('.market-group')).toHaveLength(0)
-  expect(view.get('.position-code-line').text()).toMatch(/· [沪深北]/)
+test('shows all active holdings in one list with market names and a profit view switch in the heading', async () => {
+  const bjStock: StockPosition = { ...position, id: 'bj', market: 'beijing', code: '920001', name: '瑞华技术', value: 3000 }
+  await openPage([position, fund, bjStock, szFund])
+  expect(view.findAll('.market-group')).toHaveLength(1)
+  const holdings = view.get('section.market-group.flat-positions')
+  expect(holdings.get('.section-head h2').text()).toBe('持仓')
+  expect(holdings.findAll('.position-code-line').map((row) => row.text())).toEqual([
+    '920001 · 北交所 · 100 股',
+    '180001 · 深市 · 100 股',
+    '508001 · 沪市 · 100 股',
+    '600519 · 沪市 · 100 股'
+  ])
+  expect(holdings.get('.position-list').text()).toContain('13.04%')
+  expect(view.find('[aria-label="持仓分组"]').exists()).toBe(false)
+  expect(view.find('[aria-label="持仓排序"]').exists()).toBe(false)
+  const controls = holdings.get('.section-head [aria-label="持仓视角"]')
+  expect(holdings.findAll('button:not(.position-row)').map((button) => button.text())).toEqual(['今日盈亏', '总收益'])
+  expect(controls.get('[aria-pressed="true"]').text()).toBe('今日盈亏')
+  expect(holdings.get('.position-row').text()).not.toContain('总收益率')
   await option('持仓视角', '总收益')
-  expect(view.get('.position-row').text()).toContain('总收益率')
+  expect(controls.get('[aria-pressed="true"]').text()).toBe('总收益')
+  expect(holdings.get('.position-row').text()).toContain('总收益率')
+  expect(rowCodes()).toEqual([bjStock.code, szFund.code, fund.code, position.code])
 })
 
-test('daily sorting and subtotals align to the newest usable quote date and keep numeric zero', async () => {
+test('Hero uses the newest usable quote date and rows show older, zero, and missing daily profits', async () => {
   await openPage([
     { ...position, todayProfit: -12 },
     { ...fund, todayProfit: 1000, priceDate: oldDate },
     { ...szFund, todayProfit: 0 },
     { ...position, id: 'missing', code: '600999', todayProfit: null }
   ])
-  expect(view.get('.stock-hero').text()).toContain('仅统计最新行情日')
-  expect(view.get('.market-group .meta').text()).toContain('部分行情')
-  expect(view.get('.market-group .meta').text()).toContain('12.00')
-  expect(view.get('.market-group .meta').text()).not.toContain('1,000')
-  await option('持仓分组', '全部')
-  await option('持仓排序', '今日盈亏')
-  expect(rowCodes().slice(0, 2)).toEqual([szFund.code, position.code])
-  expect(view.findAll('.position-row')[2]?.text()).toContain('最近 1月9日')
-  expect(view.findAll('.position-row')[3]?.text()).toContain('—')
+  expect(view.get('.stock-hero').text()).toContain('今日盈亏仅统计最新行情日，含部分行情')
+  expect(view.get('.hero-today b').text()).toBe('−12.00')
+  const row = (code: string) => view.findAll('.position-row').find((item) => item.text().includes(code))!
+  expect(row(fund.code).text()).toContain('最近 1月9日 +1,000.00')
+  expect(row(szFund.code).text()).toContain('今日 0.00')
+  expect(row('600999').text()).toContain('今日 —')
 })
 
 test('activities filter by raw type, preserve source order and show an empty result', async () => {
@@ -467,23 +475,22 @@ test('activities filter by raw type, preserve source order and show an empty res
   expect(types()).toEqual(['核对', '买入', '建仓'])
 })
 
-test('privacy masks private prices, zero subtotals, trade meta, and preserves the sort choice', async () => {
-  await openPage([{ ...position, price: 99.4321, hasEffectiveQuote: false, todayProfit: 0 }, {
+test('privacy masks private prices, zero profits and trade meta, and orders holdings by code', async () => {
+  await openPage([{ ...position, value: 3000, price: 99.4321, hasEffectiveQuote: false, todayProfit: 0 }, {
     ...fund, cost: 0, holdingProfit: 999, todayProfit: 0
   }])
-  await option('持仓排序', '总收益率')
   expect(rowCodes()).toEqual([position.code, fund.code])
-  expect(view.get('.market-group em').text()).toBe('0.00')
+  expect(view.get('.hero-today b').text()).toBe('0.00')
   await view.findAll('.position-row')[0]!.trigger('click')
   await flushPromises()
   expect(sheetText()).toContain('100 股')
   preferences.amountsMasked = true
   await flushPromises()
   expect(rowCodes()).toEqual([fund.code, position.code])
-  expect(view.text()).toContain('金额已隐藏，暂按代码排序')
-  expect(view.findAll('[aria-label="持仓排序"] button').every((button) => button.element.hasAttribute('disabled'))).toBe(true)
-  expect(view.get('.market-group em').text()).toBe('••••')
-  expect(view.get('.market-group em').classes()).toEqual([])
+  expect(view.text()).not.toContain('金额已隐藏，暂按代码排序')
+  expect(view.find('[aria-label="持仓排序"]').exists()).toBe(false)
+  expect(view.get('.hero-today b').text()).toBe('¥••••')
+  expect(view.get('.hero-today b').classes()).toEqual([])
   expect(view.text()).toContain('现价 ••••')
   expect(view.text()).not.toContain('99.4321')
   expect(sheetText()).not.toContain('99.4321')
@@ -599,15 +606,8 @@ test('masked buy accepts a board lot via native submission and uses a generic re
   expect(messages.value.at(-1)?.text).toBe('已记录买入')
 })
 
-test('total profit sorts zero before a loss and the activity filter shows sales', async () => {
-  await openPage([
-    { ...position, holdingProfit: -5, realizedProfit: 0 },
-    { ...fund, holdingProfit: 0, realizedProfit: 0 },
-    { ...szFund, holdingProfit: -50, realizedProfit: 51 }
-  ])
-  await option('持仓分组', '全部')
-  await option('持仓排序', '总收益')
-  expect(rowCodes()).toEqual([szFund.code, fund.code, position.code])
+test('the activity filter shows sales', async () => {
+  await openPage()
   setOverview([position], [{ ...activity, type: 'sell' }, { ...activity, id: 'b' }])
   element<HTMLButtonElement>('[aria-label="同步行情"]').click()
   await flushPromises()
