@@ -55,7 +55,7 @@ function schedule(item: MessageItem): void {
   timers.set(item.id, setTimeout(() => dismiss(item.id), item.duration))
 }
 
-function emitSonner(item: MessageItem): void {
+function emitSonner(item: MessageItem, text: string | (() => string)): void {
   const options = {
     id: item.id,
     duration: item.duration <= 0 ? Number.POSITIVE_INFINITY : item.duration,
@@ -64,23 +64,25 @@ function emitSonner(item: MessageItem): void {
   }
 
   if (item.tone === 'success') {
-    sonnerToast.success(item.text, options)
+    sonnerToast.success(text, options)
   } else if (item.tone === 'error') {
-    sonnerToast.error(item.text, options)
+    sonnerToast.error(text, options)
   } else {
-    sonnerToast.info(item.text, options)
+    sonnerToast.info(text, options)
   }
 }
 
-function push(tone: MessageTone, text: string, options: MessageOptions = {}): number {
-  const content = text.trim()
+function push(tone: MessageTone, text: string | (() => string), options: MessageOptions = {}): number {
+  const content = typeof text === 'function' ? text : text.trim()
 
   if (!content) {
     return 0
   }
 
   const duration = options.duration ?? defaultDuration[tone]
-  const existing = items.value.find((item) => item.tone === tone && item.text === content)
+  const existing = typeof content === 'string'
+    ? items.value.find((item) => item.tone === tone && item.text === content)
+    : undefined
 
   if (existing) {
     const timer = timers.get(existing.id)
@@ -91,7 +93,7 @@ function push(tone: MessageTone, text: string, options: MessageOptions = {}): nu
     }
 
     existing.duration = duration
-    emitSonner(existing)
+    emitSonner(existing, content)
     schedule(existing)
     return existing.id
   }
@@ -103,12 +105,12 @@ function push(tone: MessageTone, text: string, options: MessageOptions = {}): nu
   const item: MessageItem = {
     id: ++sequence,
     tone,
-    text: content,
+    get text() { return typeof content === 'function' ? content() : content },
     duration
   }
 
   items.value.push(item)
-  emitSonner(item)
+  emitSonner(item, content)
   schedule(item)
   return item.id
 }
@@ -124,8 +126,8 @@ function clear(): void {
 }
 
 export const toast = {
-  success: (text: string, options?: MessageOptions) => push('success', text, options),
-  error: (text: string, options?: MessageOptions) => push('error', text, options),
+  success: (text: string | (() => string), options?: MessageOptions) => push('success', text, options),
+  error: (text: string | (() => string), options?: MessageOptions) => push('error', text, options),
   info: (text: string, options?: MessageOptions) => push('info', text, options),
   dismiss,
   clear

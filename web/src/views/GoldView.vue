@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { navigateBack } from '../utils/navigation'
-import Decimal from 'decimal.js'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { arriveGoldSell, buyGold, fetchGoldOverview, refreshGoldQuote, saveGoldHolding, sellGold } from '../api/gold'
+import { fetchGoldOverview, refreshGoldQuote } from '../api/gold'
 import { ApiError, getApiErrorMessage } from '../api/client'
 import { fetchDayChange, fetchLedger, updateAssetCoverage } from '../api/ledger'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import { useGoldTrade } from '../composables/useGoldTrade'
 import { toast } from '../composables/useMessage'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import AppNav from '../components/AppNav.vue'
@@ -18,64 +17,53 @@ import LoadingButton from '../components/LoadingButton.vue'
 import LoadingState from '../components/LoadingState.vue'
 import InvestmentActivityList from '../components/InvestmentActivityList.vue'
 import BottomSheet from '../components/BottomSheet.vue'
-import { useUnsavedSheet } from '../composables/useUnsavedSheet'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import {
-  addAmounts,
-  amountTone,
-  calculatePercent,
-  divideUnitPrice,
-  formatBusinessDate,
-  formatMoney,
-  formatPercent as formatPercentValue,
-  formatQuantity,
-  formatSignedMoney,
-  parseAmount,
-  parseNonNegativeQuantity,
-  parsePrice,
-  parseQuantity,
-  parseUnitPrice,
-  todayInBusinessTimeZone
+  addAmounts, amountTone, calculatePercent, formatBusinessDate, formatMoney,
+  formatQuantity, formatSignedMoney, todayInBusinessTimeZone
 } from '../utils/format'
 import { toGoldActivityRow } from '../utils/goldActivities'
-import { createRequestId } from '../utils/request'
+import {
+  goldActivityFilters, goldPositionValue, goldPriceSpread, goldSellShortcuts, matchesGoldActivity,
+  type GoldActivityFilter
+} from '../utils/goldPresentation'
+import { navigateBack } from '../utils/navigation'
 import type { GoldOverview, PendingGoldArrival } from '../types/gold'
 import type { DayInvestmentChange } from '../types/ledger'
 
-type SheetKind = 'buy' | 'sell' | 'sellArrival' | 'holding' | 'detail'
-
 const router = useRouter()
 const today = todayInBusinessTimeZone()
-const { amountsMasked, maskMoney } = useAmountPrivacy()
+const { amountsMasked, maskMoney, maskSignedMoney, maskPercent } = useAmountPrivacy()
 const overview = ref<GoldOverview | null>(null)
 const dailyChange = ref<DayInvestmentChange | null>(null)
 const dailyRate = computed(() => calculatePercent(dailyChange.value?.profit, dailyChange.value?.previousValue))
 const isLoading = ref(false)
 const isRefreshing = ref(false)
-const errorMessage = ref('')
-const sheet = ref<SheetKind | null>(null)
-const requestId = ref(createRequestId())
-const isSaving = ref(false)
-const expectedVersion = ref(0)
-const formError = ref('')
-const arrivingPendingId = ref<string | null>(null)
-const form = reactive({
-  grams: '',
-  amount: '',
-  netAmount: '',
-  costPrice: '',
-  quote: '',
-  businessDate: today,
-  note: ''
+const isMarking = ref(false)
+const loadError = ref<unknown>(null)
+const syncMessage = ref('')
+const errorMessage = computed(() => {
+  if (!loadError.value) return syncMessage.value
+  const fallback = '贵金属数据加载失败，请重试。'
+  return amountsMasked.value ? fallback : getApiErrorMessage(loadError.value, fallback)
 })
+const buyAction = useTemplateRef<HTMLButtonElement>('buyAction')
+let primarySellOpened = false
 
-const { discardOpen, requestClose, resolveDiscard } = useUnsavedSheet(
-  () => requestId.value,
-  () => sheet.value !== null && sheet.value !== 'detail',
-  () => isSaving.value,
-  () => ({ ...form }),
-  closeSheet
-)
+const {
+  sheet, isSaving, discardOpen, requestClose, resolveDiscard, quote,
+  sellProceeds, sellProfit, holdingCost, buyUnitPrice, affordableGrams,
+  selectedPendingArrival, confirmationRequired, confirmArrival,
+  fieldsDisabled, saveGate, hasPendingAttempt, displayedError, canSubmit,
+  visibleInput, isHiddenPrefill, editField, openSheet, submit, reloadHolding, confirmHolding
+} = useGoldTrade(overview, amountsMasked, today, () => readOverview(true), async (kind) => {
+  await loadOverview(true)
+  sheet.value = null
+  if (kind === 'sell' && primarySellOpened && !hasHolding.value) {
+    await nextTick()
+    buyAction.value?.focus({ preventScroll: true })
+  }
+})
 
 const quoteLabel = computed(() => {
   switch (overview.value?.quoteSource) {
@@ -87,30 +75,56 @@ const quoteLabel = computed(() => {
 })
 
 const hasHolding = computed(() => (overview.value?.grams ?? 0) > 0)
+const isClosed = computed(() => overview.value?.isConfigured && !hasHolding.value
+  && (overview.value.realizedProfit !== 0 || overview.value.activities.some(activity => activity.type !== 'quote')))
+const positionValue = computed(() => overview.value && quote.value ? goldPositionValue(overview.value) : null)
+const priceSpread = computed(() => {
+  const cost = overview.value?.averageCost
+  return quote.value && cost != null ? goldPriceSpread(quote.value.price, cost) : null
+})
+const sellShortcuts = computed(() => goldSellShortcuts(overview.value?.grams ?? 0))
 
 // 总收益按持有收益加已实现收益展示，口径与基金累计收益一致。
-const totalProfit = computed<number | null>(() => {
-  const data = overview.value
+const totalProfit = computed(() => overview.value && quote.value
+  ? addAmounts(overview.value.holdingProfit, overview.value.realizedProfit)
+  : null
+)
+const totalRate = computed(() => calculatePercent(totalProfit.value, overview.value?.cost))
+const activityFilter = ref<GoldActivityFilter>('all')
+const activities = computed(() => overview.value?.activities ?? [])
+const activityRows = computed(() => activities.value.map(activity =>
+  toGoldActivityRow(activity, { amountsMasked: amountsMasked.value })
+))
+const filteredActivityRows = computed(() => activities.value
+  .filter(activity => matchesGoldActivity(activity.type, activityFilter.value))
+  .map(activity => toGoldActivityRow(activity, { amountsMasked: amountsMasked.value }))
+)
 
-  if (!data || !data.hasEffectiveQuote) {
-    return null
-  }
+function gramsText(grams: number | null | undefined): string {
+  return amountsMasked.value ? '•••• 克' : `${formatQuantity(grams)} 克`
+}
 
-  return addAmounts(data.holdingProfit, data.realizedProfit)
-})
+function quoteText(unit: string, prefix = ''): string {
+  const data = quote.value
+  if (!data) return '行情待补'
+  return amountsMasked.value && !data.isPublic ? '••••' : `${prefix}${formatMoney(data.price)}${unit}`
+}
 
-const totalRate = computed<number | null>(() => {
-  const data = overview.value
+function profitTone(value: number | null): string {
+  return amountsMasked.value ? '' : amountTone(value)
+}
 
-  if (!data || !data.hasEffectiveQuote) {
-    return null
-  }
+function profitText(value: number | null): string {
+  return value === null ? '行情待补' : maskSignedMoney(value)
+}
 
-  return calculatePercent(addAmounts(data.holdingProfit, data.realizedProfit), data.cost)
-})
+function spreadText(value: number): string {
+  return amountsMasked.value ? '每克 ••••' : `每克 ${formatSignedMoney(value)} 元`
+}
 
-const selectedPendingArrival = computed<PendingGoldArrival | null>(() =>
-  overview.value?.pendingArrivals.find((pending) => pending.transactionId === arrivingPendingId.value) ?? null)
+function inputValue(event: Event): string {
+  return (event.target as HTMLInputElement).value
+}
 
 const sheetTitle = computed(() => {
   switch (sheet.value) {
@@ -131,9 +145,7 @@ const sheetTitle = computed(() => {
 const sheetSubtitle = computed(() => {
   switch (sheet.value) {
     case 'detail':
-      return overview.value?.hasEffectiveQuote
-        ? `积存金 · ${formatMoney(overview.value.quote)} 元/克`
-        : '积存金 · 行情待补'
+      return `积存金 · ${quoteText(' 元/克')}`
     case 'buy':
       return '从统一现金扣款，增加克数与成本'
     case 'sell':
@@ -160,331 +172,114 @@ const sheetNote = computed(() => {
       return ''
   }
 })
-const canSubmit = computed(() => {
-  if (isSaving.value) {
-    return false
-  }
-
-  switch (sheet.value) {
-    case 'buy':
-      return parseQuantity(form.grams) !== null && (parseAmount(form.amount) ?? 0) > 0
-    case 'sell':
-      return parseQuantity(form.grams) !== null && parsePrice(form.quote) !== null
-    case 'sellArrival':
-      return arrivingPendingId.value !== null && (parseAmount(form.netAmount) ?? 0) > 0
-    case 'holding':
-      return parseNonNegativeQuantity(form.grams) !== null && parseUnitPrice(form.costPrice) !== null
-    default:
-      return false
-  }
-})
-const sellProceeds = computed<number | null>(() => {
-  const grams = parseQuantity(form.grams)
-  const quote = parsePrice(form.quote)
-
-  if (grams === null || quote === null) {
-    return null
-  }
-
-  return new Decimal(grams).times(quote).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
-})
-const holdingCostTotal = computed<number | null>(() => {
-  const grams = parseNonNegativeQuantity(form.grams)
-  const costPrice = parseUnitPrice(form.costPrice)
-
-  if (grams === null || costPrice === null || grams <= 0) {
-    return null
-  }
-
-  return new Decimal(grams).times(costPrice).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
-})
-const parseGramInput = computed<number>(() => parseNonNegativeQuantity(form.grams) ?? 0)
-
 let unmounted = false
+let overviewRead = 0
+let appliedOverviewRead = 0
 
 onMounted(async () => {
   await loadOverview()
-  if (unmounted) return
-  await refreshQuoteOnEnter()
+  if (!unmounted) await refreshQuoteOnEnter()
 })
 
 onBeforeUnmount(() => {
   unmounted = true
 })
 
-async function refreshQuoteOnEnter(): Promise<void> {
-  if (!overview.value || isRefreshing.value) {
-    return
+async function readOverview(fresh = false): Promise<GoldOverview> {
+  const read = ++overviewRead
+  const data = fresh ? await fetchGoldOverview({ fresh: true }) : await fetchGoldOverview()
+  if (unmounted || read < appliedOverviewRead) return data
+
+  appliedOverviewRead = read
+  overview.value = data
+  if (data.isConfigured && quote.value) {
+    void updateDailyChange(read)
+  } else {
+    dailyChange.value = null
   }
+  return data
+}
 
-  // 自动刷新和手动刷新共用同一个进行中状态，避免两次请求同时改账本版本。
-  isRefreshing.value = true
-
-  try {
-    try {
-      // 后台定时刷新为每小时一次；进入贵金属页面时再取一次最新报价。
-      await refreshGoldQuote()
-    } catch {
-      // 失败原因由服务端记录在持仓状态中，下面重新读取以显示失败提示。
-    }
-    if (unmounted) return
-    await loadOverview()
-    if (sheet.value !== null && !isSaving.value && overview.value) {
-      expectedVersion.value = overview.value.version
-    }
-  } finally {
-    isRefreshing.value = false
+async function updateDailyChange(read: number): Promise<void> {
+  const change = await fetchDayChange().catch(() => null)
+  if (!unmounted && read === appliedOverviewRead) {
+    dailyChange.value = change?.to === today ? change.dayBreakdown?.gold ?? null : null
   }
 }
 
-async function loadOverview(): Promise<void> {
+async function loadOverview(fresh = false): Promise<void> {
   isLoading.value = true
-  errorMessage.value = ''
-
+  loadError.value = null
+  syncMessage.value = ''
   try {
-    const data = await fetchGoldOverview()
-    const change = data.isConfigured && data.hasEffectiveQuote
-      ? await fetchDayChange().catch(() => null)
-      : null
-    overview.value = data
-    dailyChange.value = change?.to === today ? change.dayBreakdown?.gold ?? null : null
+    await readOverview(fresh)
   } catch (error) {
-    overview.value = null
-    dailyChange.value = null
-
-    if (error instanceof ApiError && error.status === 404) {
+    if (unmounted) return
+    if (!overview.value && error instanceof ApiError && error.status === 404) {
       await router.replace({ name: 'setup' })
       return
     }
-
-    errorMessage.value = getApiErrorMessage(error, '贵金属数据加载失败，请重试。')
+    loadError.value = error
   } finally {
     isLoading.value = false
   }
 }
 
-async function refreshQuote(): Promise<void> {
-  if (isRefreshing.value) {
-    return
-  }
-
+async function refreshQuoteOnEnter(): Promise<void> {
+  if (!overview.value || isRefreshing.value) return
   isRefreshing.value = true
-  errorMessage.value = ''
-
   try {
-    const result = await refreshGoldQuote()
-    await loadOverview()
-    if (!overview.value) return
-
-    if (result.updated) toast.success('报价已更新')
-    else toast.info('报价已是最新')
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 409) {
-      await loadOverview()
-      errorMessage.value = '报价正在更新，请稍后查看最新报价。'
-      return
+    try {
+      await refreshGoldQuote()
+    } catch {
+      // 失败原因由服务端记录在持仓状态中，下面重新读取以显示失败提示。
     }
-
-    toast.error(getApiErrorMessage(error, '报价刷新失败，请稍后重试。'))
+    if (!unmounted) await loadOverview()
   } finally {
     isRefreshing.value = false
   }
 }
 
-function openSheet(kind: SheetKind): void {
-  expectedVersion.value = overview.value?.version ?? 0
-  sheet.value = kind
-  arrivingPendingId.value = null
-  requestId.value = createRequestId()
-  formError.value = ''
-  form.note = ''
-  form.businessDate = today
-  form.quote = overview.value?.hasEffectiveQuote ? String(overview.value.quote) : ''
-  form.grams = ''
-  form.amount = ''
-  form.netAmount = ''
-  form.costPrice = ''
-
-  if (kind === 'holding' && overview.value?.isConfigured) {
-    form.grams = String(overview.value.grams)
-    // 成本按元/克编辑；用总额除以克数还原单价，避免四舍五入后再乘回去产生总额漂移。
-    form.costPrice = divideUnitPrice(overview.value.cost, overview.value.grams)
+async function refreshQuote(): Promise<void> {
+  if (isRefreshing.value) return
+  isRefreshing.value = true
+  loadError.value = null
+  syncMessage.value = ''
+  try {
+    const result = await refreshGoldQuote()
+    await loadOverview()
+    if (!overview.value || unmounted) return
+    if (result.updated) toast.success('报价已更新')
+    else toast.info('报价已是最新')
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      await loadOverview(true)
+      syncMessage.value = '报价正在更新，请稍后查看最新报价。'
+      return
+    }
+    showPrivateErrorToast(error, '报价刷新失败，请稍后重试。')
+  } finally {
+    isRefreshing.value = false
   }
 }
 
+function openPrimarySell(): void {
+  primarySellOpened = true
+  openSheet('sell')
+}
+
 function openDetail(): void {
+  primarySellOpened = false
   openSheet('detail')
 }
 
 function openArrivalSheet(pending: PendingGoldArrival): void {
-  openSheet('sellArrival')
-  arrivingPendingId.value = pending.transactionId
-  form.netAmount = String(pending.amount)
-  form.note = pending.note ?? ''
-}
-
-function closeSheet(): void {
-  if (!isSaving.value) {
-    sheet.value = null
-  }
-}
-
-async function submit(): Promise<void> {
-  if (!sheet.value || !overview.value) {
-    return
-  }
-
-  formError.value = ''
-
-  try {
-    if (sheet.value === 'buy') {
-      await submitBuy()
-    } else if (sheet.value === 'sell') {
-      await submitSell()
-    } else if (sheet.value === 'sellArrival') {
-      await submitSellArrival()
-    } else if (sheet.value === 'holding') {
-      await submitHolding()
-    }
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 409) {
-      await loadOverview()
-      expectedVersion.value = overview.value?.version ?? expectedVersion.value
-      requestId.value = createRequestId()
-    }
-    toast.error(getApiErrorMessage(error, '保存失败，请重试。'))
-  } finally {
-    isSaving.value = false
-  }
-}
-
-async function submitBuy(): Promise<void> {
-  const grams = parseQuantity(form.grams)
-  const amount = parseAmount(form.amount)
-
-  if (grams === null || amount === null || amount <= 0) {
-    formError.value = '请填写大于 0 的克数和实际扣款金额。'
-    return
-  }
-
-  const quote = overview.value?.hasEffectiveQuote && overview.value.quote > 0
-    ? overview.value.quote
-    : new Decimal(amount).div(grams).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toNumber()
-  const quoteDate = overview.value?.hasEffectiveQuote && overview.value.quoteDate
-    ? overview.value.quoteDate
-    : form.businessDate
-
-  isSaving.value = true
-  const result = await buyGold({
-    grams,
-    amount,
-    quote,
-    quoteDate,
-    businessDate: form.businessDate,
-    note: form.note.trim(),
-    requestId: requestId.value
-  })
-  toast.success(`已买入 ${formatQuantity(result.activity.grams)} 克`)
-  sheet.value = null
-  await loadOverview()
-}
-
-async function submitSell(): Promise<void> {
-  const grams = parseQuantity(form.grams)
-  const quote = parsePrice(form.quote)
-  const netAmount = sellProceeds.value
-
-  if (grams === null || quote === null || netAmount === null || netAmount <= 0) {
-    formError.value = '请填写大于 0 的卖出克数和金估值报价。'
-    return
-  }
-
-  isSaving.value = true
-  const result = await sellGold({
-    grams,
-    netAmount,
-    businessDate: form.businessDate,
-    note: form.note.trim(),
-    requestId: requestId.value
-  })
-  toast.success(`已卖出 ${formatQuantity(result.activity.grams)} 克`)
-  sheet.value = null
-  await loadOverview()
-}
-
-async function submitSellArrival(): Promise<void> {
-  const pending = selectedPendingArrival.value
-  const amount = parseAmount(form.netAmount)
-
-  if (!pending) {
-    formError.value = '积存金卖出待到账记录不存在，请刷新后重试。'
-    return
-  }
-
-  if (amount === null || amount <= 0) {
-    formError.value = '请填写有效的到账金额。'
-    return
-  }
-
-  if (amount !== pending.amount) {
-    formError.value = '到账金额必须与待到账金额一致；如有差额，请先更正卖出记录。'
-    return
-  }
-
-  if (form.businessDate < pending.businessDate) {
-    formError.value = '到账日期不能早于卖出日期。'
-    return
-  }
-
-  isSaving.value = true
-  await arriveGoldSell(pending.transactionId, {
-    amount,
-    businessDate: form.businessDate,
-    note: form.note.trim(),
-    requestId: requestId.value
-  })
-  toast.success('卖出已到账')
-  sheet.value = null
-  await loadOverview()
-}
-
-async function submitHolding(): Promise<void> {
-  const grams = parseNonNegativeQuantity(form.grams)
-  const costPrice = parseUnitPrice(form.costPrice)
-
-  if (grams === null || costPrice === null) {
-    formError.value = '请填写有效的克数和成本均价。'
-    return
-  }
-
-  const cost = grams === 0
-    ? 0
-    : new Decimal(grams).times(costPrice).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
-
-  if (!overview.value?.hasEffectiveQuote || overview.value.quote <= 0 || !overview.value.quoteDate) {
-    formError.value = '行情暂不可用，请稍后自动获取报价后再保存。'
-    return
-  }
-
-  isSaving.value = true
-  await saveGoldHolding({
-    expectedVersion: expectedVersion.value,
-    grams,
-    cost,
-    quote: overview.value.quote,
-    quoteDate: overview.value.quoteDate,
-    note: form.note.trim(),
-    holdingDate: form.businessDate,
-    requestId: requestId.value
-  })
-  toast.success('持仓已保存')
-  sheet.value = null
-  await loadOverview()
+  openSheet('sellArrival', pending)
 }
 
 async function markNotHeld(): Promise<void> {
   try {
-    isSaving.value = true
+    isMarking.value = true
     const ledger = await fetchLedger()
     await updateAssetCoverage({
       fundNotHeld: ledger.fundNotHeld,
@@ -494,21 +289,19 @@ async function markNotHeld(): Promise<void> {
     })
     await router.push({ name: 'assets' })
   } catch (error) {
-    toast.error(getApiErrorMessage(error, '标记失败，请稍后重试。'))
+    showPrivateErrorToast(error, '标记失败，请稍后重试。')
   } finally {
-    isSaving.value = false
+    isMarking.value = false
   }
 }
 
-function formatPercent(value: number | null): string {
-  return formatPercentValue(value, '—')
+function showPrivateErrorToast(error: unknown, fallback: string): void {
+  let redacted = amountsMasked.value
+  toast.error(() => {
+    redacted ||= amountsMasked.value
+    return redacted ? fallback : getApiErrorMessage(error, fallback)
+  })
 }
-
-function profitText(value: number | null): string {
-  return value === null ? '行情待补' : formatSignedMoney(value)
-}
-
-const activityRows = computed(() => (overview.value?.activities ?? []).map(toGoldActivityRow))
 
 function goBack(): void {
   navigateBack(router)
@@ -528,7 +321,7 @@ function goBack(): void {
 
     <section v-else-if="errorMessage && !overview" class="state">
       <p>{{ errorMessage }}</p>
-      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview">重新加载</LoadingButton>
+      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview()">重新加载</LoadingButton>
     </section>
 
     <template v-else-if="overview">
@@ -539,11 +332,11 @@ function goBack(): void {
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance">
-          <template v-if="overview.hasEffectiveQuote"><span class="hero-currency">¥</span><MoneyAmount :value="overview.value" prefix="" /></template>
+          <template v-if="quote"><span class="hero-currency">¥</span><MoneyAmount :value="overview.value" prefix="" /></template>
           <template v-else>行情待补</template>
         </h2>
         <p class="hero-meta">
-          <template v-if="overview.hasEffectiveQuote">{{ quoteLabel }}: {{ formatMoney(overview.quote) }}¥/g</template>
+          <template v-if="quote">{{ quoteLabel }}: {{ quoteText('¥/g') }}</template>
           <template v-else>行情待补</template>
           <template v-if="overview.pendingArrivalAmount > 0"> · 含待到账 {{ maskMoney(overview.pendingArrivalAmount) }}</template>
         </p>
@@ -552,13 +345,14 @@ function goBack(): void {
           :daily-rate="dailyRate"
           :total-profit="totalProfit"
           :total-rate="totalRate"
-          :total-unavailable="overview.hasEffectiveQuote ? undefined : '行情待补'"
+          :total-unavailable="quote ? undefined : '行情待补'"
         />
-        <p class="hero-foot">可用现金 {{ maskMoney(overview.cashBalance) }}</p>
+        <p class="hero-foot"><template v-if="hasHolding">持有 {{ gramsText(overview.grams) }} · </template>可用现金 {{ maskMoney(overview.cashBalance) }}</p>
       </section>
 
-      <div v-if="overview.isConfigured" class="gold-actions">
-        <button type="button" class="action-primary" @click="openSheet('buy')">买入</button>
+      <div v-if="overview.isConfigured" class="gold-actions" :class="{ 'has-holding': hasHolding }">
+        <button ref="buyAction" type="button" class="action-primary" @click="openSheet('buy')">买入</button>
+        <button v-if="hasHolding" type="button" class="action-secondary" @click="openPrimarySell">卖出</button>
         <button type="button" class="action-secondary" @click="openSheet('holding')">录入 / 核对</button>
       </div>
 
@@ -570,7 +364,7 @@ function goBack(): void {
           <button type="button" class="primary-button" @click="openSheet('buy')">买入第一笔积存金</button>
           <button type="button" class="secondary-button" @click="openSheet('holding')">录入已有持仓</button>
         </div>
-        <LoadingButton class="text-button empty-link" :loading="isSaving" loading-label="处理中…" @click="markNotHeld">
+        <LoadingButton class="text-button empty-link" :loading="isMarking" loading-label="处理中…" @click="markNotHeld">
           没有贵金属，标记为不持有
         </LoadingButton>
       </section>
@@ -583,10 +377,10 @@ function goBack(): void {
         <section class="pending-list">
           <article v-for="pending in overview.pendingArrivals" :key="pending.transactionId" class="pending-card">
             <div class="pending-copy">
-              <strong>{{ formatQuantity(pending.grams) }} 克</strong>
+              <strong>{{ gramsText(pending.grams) }}</strong>
               <small>
                 {{ formatBusinessDate(pending.businessDate) }}
-                <template v-if="pending.note"> · {{ pending.note }}</template>
+                <template v-if="pending.note && !amountsMasked"> · {{ pending.note }}</template>
               </small>
             </div>
             <div class="pending-side">
@@ -599,8 +393,8 @@ function goBack(): void {
 
       <section v-if="hasHolding" class="market-group">
         <div class="section-head">
-          <h2>持仓</h2>
-          <span class="meta">1 项 · {{ maskMoney(overview.value) }}</span>
+          <h2>积存金持仓</h2>
+          <span class="meta">持有 {{ gramsText(overview.grams) }}</span>
         </div>
         <div class="position-list">
           <button type="button" class="position-row" @click="openDetail">
@@ -609,25 +403,26 @@ function goBack(): void {
                 <strong>积存金</strong>
               </span>
               <small class="position-code-line">
-                {{ formatQuantity(overview.grams) }} 克 · 成本 {{ overview.averageCost === null ? '—' : `${maskMoney(overview.averageCost)} / 克` }}
+                {{ gramsText(overview.grams) }} · 成本 {{ overview.averageCost === null ? '—' : `${maskMoney(overview.averageCost)} / 克` }}
               </small>
               <small>
-                报价 {{ overview.hasEffectiveQuote ? `${formatMoney(overview.quote)} 元/克` : '行情待补' }}
-                <template v-if="overview.quoteDate"> · {{ formatBusinessDate(overview.quoteDate) }}</template>
+                报价 {{ quoteText(' 元/克') }}
+                <template v-if="quote"> · {{ formatBusinessDate(quote.date) }}</template>
               </small>
+              <small v-if="priceSpread !== null" :class="profitTone(priceSpread)">{{ spreadText(priceSpread) }}</small>
             </span>
             <span class="position-side">
-              <b>{{ maskMoney(overview.value) }}</b>
-              <small :class="amountsMasked ? '' : amountTone(totalProfit)">
-                {{ amountsMasked && totalProfit !== null ? '••••' : profitText(totalProfit) }}
-                <em v-if="totalRate !== null && !amountsMasked" class="position-percent">{{ formatPercent(totalRate) }}</em>
+              <b>{{ positionValue === null ? '行情待补' : maskMoney(positionValue) }}</b>
+              <small :class="profitTone(totalProfit)">
+                {{ profitText(totalProfit) }}
+                <em v-if="totalRate !== null" class="position-percent">{{ maskPercent(totalRate) }}</em>
               </small>
             </span>
           </button>
         </div>
       </section>
 
-      <details v-else-if="overview.isConfigured" class="closed-block">
+      <details v-else-if="isClosed" class="closed-block">
         <summary>已清仓</summary>
         <div class="position-list closed-list">
           <button type="button" class="position-row" @click="openDetail">
@@ -638,26 +433,34 @@ function goBack(): void {
               <small>已清仓 · 行情 {{ overview.quoteDate ? formatBusinessDate(overview.quoteDate) : '—' }}</small>
             </span>
             <span class="position-side">
-              <b :class="amountTone(overview.realizedProfit)">{{ formatSignedMoney(overview.realizedProfit) }}</b>
+              <b :class="profitTone(overview.realizedProfit)">{{ maskSignedMoney(overview.realizedProfit) }}</b>
               <small>已实现收益</small>
             </span>
           </button>
         </div>
       </details>
 
-      <p v-if="!overview.historyConfirmed || !overview.hasEffectiveQuote" class="hint">持仓日期或行情依据不足，当前估值可能不完整。</p>
+      <p v-else-if="overview.isConfigured" class="hint">暂无持仓，可以记录买入或录入已有持仓。</p>
+
+      <p v-if="!overview.historyConfirmed || !quote" class="hint">持仓日期或行情依据不足，当前估值可能不完整。</p>
       <p v-if="overview.lastQuoteError" class="hint">报价暂时更新失败，当前显示上次有效报价，请稍后重试。</p>
 
-      <template v-if="activityRows.length">
+      <template v-if="overview.isConfigured || activities.length">
         <div class="section-head activities-head">
           <h2>交易记录</h2>
-          <span class="meta">按业务日期</span>
+          <div class="gold-chips" role="group" aria-label="筛选贵金属交易">
+            <button
+              v-for="filter in goldActivityFilters"
+              :key="filter.key"
+              type="button"
+              :aria-pressed="activityFilter === filter.key"
+              @click="activityFilter = filter.key"
+            >{{ filter.label }}</button>
+          </div>
         </div>
-
-        <InvestmentActivityList :rows="activityRows" />
+        <InvestmentActivityList v-if="filteredActivityRows.length" :rows="filteredActivityRows" :amounts-masked="amountsMasked" />
+        <p v-else class="hint">近期记录中暂无此类交易</p>
       </template>
-
-      <p v-else-if="overview.isConfigured" class="hint">还没有贵金属交易记录，买入或核对持仓后会出现在这里。</p>
     </template>
 
     <BottomSheet
@@ -670,37 +473,38 @@ function goBack(): void {
         <div class="detail-metrics">
           <div>
             <span>市值</span>
-            <b>¥{{ formatMoney(overview.value) }}</b>
+            <b>{{ positionValue === null ? '行情待补' : maskMoney(positionValue) }}</b>
           </div>
           <div>
             <span>总收益</span>
-            <b :class="amountTone(totalProfit)">{{ profitText(totalProfit) }}</b>
+            <b :class="profitTone(totalProfit)">{{ profitText(totalProfit) }}</b>
           </div>
           <div>
             <span>总收益率</span>
-            <b :class="amountTone(totalRate)">{{ formatPercent(totalRate) }}</b>
+            <b :class="profitTone(totalRate)">{{ maskPercent(totalRate) }}</b>
           </div>
           <div>
             <span>已实现收益</span>
-            <b :class="amountTone(overview.realizedProfit)">{{ formatSignedMoney(overview.realizedProfit) }}</b>
+            <b :class="profitTone(overview.realizedProfit)">{{ maskSignedMoney(overview.realizedProfit) }}</b>
           </div>
         </div>
         <div class="detail-lines">
-          <div><span>持有数量</span><b>{{ formatQuantity(overview.grams) }} 克</b></div>
-          <div><span>持仓成本</span><b>¥{{ formatMoney(overview.cost) }}</b></div>
-          <div><span>成本均价</span><b>{{ overview.averageCost === null ? '—' : `¥${formatMoney(overview.averageCost)} / 克` }}</b></div>
-          <div><span>估值报价</span><b>{{ overview.hasEffectiveQuote ? `¥${formatMoney(overview.quote)} / 克` : '行情待补' }}</b></div>
-          <div><span>行情日期</span><b>{{ overview.hasEffectiveQuote && overview.quoteDate ? formatBusinessDate(overview.quoteDate) : '—' }}</b></div>
-          <div v-if="overview.pendingArrivalAmount > 0"><span>卖出待到账</span><b>¥{{ formatMoney(overview.pendingArrivalAmount) }}</b></div>
+          <div><span>持有数量</span><b>{{ gramsText(overview.grams) }}</b></div>
+          <div><span>持仓成本</span><b>{{ maskMoney(overview.cost) }}</b></div>
+          <div><span>成本均价</span><b>{{ overview.averageCost === null ? '—' : `${maskMoney(overview.averageCost)} / 克` }}</b></div>
+          <div><span>估值报价</span><b>{{ quoteText(' / 克', '¥') }}</b></div>
+          <div v-if="priceSpread !== null"><span>价差</span><b :class="profitTone(priceSpread)">{{ spreadText(priceSpread) }}</b></div>
+          <div><span>行情日期</span><b>{{ quote ? formatBusinessDate(quote.date) : '—' }}</b></div>
+          <div v-if="overview.pendingArrivalAmount > 0"><span>卖出待到账</span><b>{{ maskMoney(overview.pendingArrivalAmount) }}</b></div>
         </div>
         <div class="detail-actions">
           <button type="button" class="action-primary" @click="openSheet('buy')">买入</button>
           <button type="button" class="action-secondary" :disabled="!hasHolding" @click="openSheet('sell')">卖出</button>
           <button type="button" class="action-secondary" @click="openSheet('holding')">核对持仓</button>
         </div>
-        <p v-if="overview.lastQuoteError" class="hint">最近报价刷新失败：{{ overview.lastQuoteError }}</p>
+        <p v-if="overview.lastQuoteError" class="hint">最近报价刷新失败：{{ amountsMasked ? '请稍后重试。' : overview.lastQuoteError }}</p>
         <div class="section-head"><h2>积存金记录</h2></div>
-        <InvestmentActivityList v-if="activityRows.length" :rows="activityRows" />
+        <InvestmentActivityList v-if="activityRows.length" :rows="activityRows" :amounts-masked="amountsMasked" />
         <p v-else class="hint">还没有积存金交易记录。</p>
       </template>
     </BottomSheet>
@@ -715,138 +519,118 @@ function goBack(): void {
       <div class="sheet-summary">
         <div class="summary-line">
           <span>可用现金</span>
-          <b>¥{{ formatMoney(overview?.cashBalance) }}</b>
+          <b>{{ maskMoney(overview?.cashBalance) }}</b>
         </div>
         <div class="summary-line">
           <span>当前持有</span>
-          <b>{{ formatQuantity(overview?.grams) }} 克</b>
+          <b>{{ gramsText(overview?.grams) }}</b>
         </div>
         <div v-if="selectedPendingArrival" class="summary-line">
           <span>卖出待到账</span>
-          <b>¥{{ formatMoney(selectedPendingArrival.amount) }}</b>
+          <b>{{ maskMoney(selectedPendingArrival.amount) }}</b>
         </div>
       </div>
 
       <form class="form-stack" @submit.prevent="submit">
-        <template v-if="sheet === 'buy'">
-          <label class="form-field">
-            <span>买入克数</span>
-            <input
-              v-model="form.grams"
-              type="text"
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="0.0000"
-              @input="formError = ''"
-            />
-          </label>
-          <label class="form-field form-field--stacked">
-            <span>实际扣款金额（元，含费用）</span>
-            <input
-              v-model="form.amount"
-              type="text"
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="0.00"
-              @input="formError = ''"
-            />
-          </label>
-        </template>
+        <div class="form-stack">
+          <template v-if="sheet === 'buy'">
+            <label class="form-field">
+              <span>买入克数</span>
+              <input :disabled="fieldsDisabled" :value="visibleInput('grams')" type="text" inputmode="decimal" autocomplete="off" placeholder="0.0000"
+                @input="editField('grams', inputValue($event))" />
+            </label>
+            <label class="form-field form-field--stacked">
+              <span>实际扣款金额（元，含费用）</span>
+              <input :disabled="fieldsDisabled" :value="visibleInput('amount')" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"
+                @input="editField('amount', inputValue($event))" />
+            </label>
+            <p v-if="buyUnitPrice !== null" class="form-note">折合单价 <b>{{ maskMoney(buyUnitPrice) }}</b> / 克</p>
+            <p v-if="affordableGrams !== null" class="form-note">按当前金价，可用现金约可买 {{ gramsText(affordableGrams) }}</p>
+          </template>
 
-        <template v-else-if="sheet === 'sell'">
-          <label class="form-field">
-            <span>卖出克数</span>
-            <input
-              v-model="form.grams"
-              type="text"
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="0.0000"
-              @input="formError = ''"
-            />
-          </label>
-          <label class="form-field">
-            <span>金估值报价（元/克）</span>
-            <input
-              v-model="form.quote"
-              type="text"
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="0.0000"
-              @input="formError = ''"
-            />
-          </label>
-          <p class="form-note sell-preview">
-            预计到账 <b>{{ sellProceeds === null ? '—' : `¥${formatMoney(sellProceeds)}` }}</b>
-            <span>按克数 × 报价计算，默认直接到账</span>
-          </p>
-        </template>
+          <template v-else-if="sheet === 'sell'">
+            <label class="form-field">
+              <span>卖出克数</span>
+              <input :disabled="fieldsDisabled" :value="visibleInput('grams')" type="text" inputmode="decimal" autocomplete="off"
+                :placeholder="amountsMasked ? '输入卖出克数' : `最多 ${gramsText(overview?.grams)}`"
+                @input="editField('grams', inputValue($event))" />
+            </label>
+            <div v-if="!amountsMasked" class="gold-chips" role="group" aria-label="快捷卖出克数">
+              <button v-for="shortcut in sellShortcuts" :key="shortcut.label" type="button"
+                :disabled="fieldsDisabled || shortcut.grams === null" @click="editField('grams', shortcut.grams ?? '')"
+              >{{ shortcut.label }}</button>
+            </div>
+            <label class="form-field">
+              <span>金估值报价（元/克）</span>
+              <input :disabled="fieldsDisabled" :value="visibleInput('quote')" type="text" inputmode="decimal" autocomplete="off"
+                :placeholder="isHiddenPrefill('quote') ? '输入估值报价' : '0.0000'"
+                @input="editField('quote', inputValue($event))" />
+            </label>
+            <p class="form-note sell-preview">
+              预计到账 <b>{{ maskMoney(sellProceeds) }}</b>
+              <span>按克数 × 报价计算，默认直接到账</span>
+            </p>
+            <p v-if="sellProfit !== null" class="form-note">预计收益 <b :class="profitTone(sellProfit)">{{ maskSignedMoney(sellProfit) }}</b></p>
+          </template>
 
-        <template v-else-if="sheet === 'sellArrival'">
-          <label class="form-field">
-            <span>到账金额（元）</span>
-            <input
-              v-model="form.netAmount"
-              type="text"
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="0.00"
-              @input="formError = ''"
-            />
-            <small>必须与待到账金额一致；如有差额，请先更正卖出记录。</small>
-          </label>
-        </template>
+          <template v-else-if="sheet === 'sellArrival'">
+            <label class="form-field">
+              <span>到账金额（元）</span>
+              <input :disabled="fieldsDisabled" :value="visibleInput('netAmount')" type="text" inputmode="decimal" autocomplete="off"
+                :readonly="isHiddenPrefill('netAmount')" :placeholder="isHiddenPrefill('netAmount') ? '••••' : '0.00'"
+                @input="editField('netAmount', inputValue($event))" />
+              <small v-if="isHiddenPrefill('netAmount')">保存时按待到账金额等额核销。</small>
+              <small v-else>必须与待到账金额一致；如有差额，请先更正卖出记录。</small>
+            </label>
+            <button v-if="confirmationRequired && !hasPendingAttempt" :disabled="fieldsDisabled" type="button" class="secondary-button" @click="confirmArrival">
+              确认最新待到账金额
+            </button>
+          </template>
 
-        <template v-else-if="sheet === 'holding'">
-          <label class="form-field">
-            <span>实际持有克数</span>
-            <input
-              v-model="form.grams"
-              type="text"
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="0.0000"
-              @input="formError = ''"
-            />
-          </label>
-          <label class="form-field">
-            <span>成本均价（元 / 克）</span>
-            <input
-              v-model="form.costPrice"
-              type="text"
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="0.00"
-              @input="formError = ''"
-            />
-            <small v-if="holdingCostTotal !== null">按 {{ formatQuantity(parseGramInput) }} 克计算，持仓成本合计 ¥{{ formatMoney(holdingCostTotal) }}</small>
-          </label>
-        </template>
+          <template v-else-if="sheet === 'holding'">
+            <label class="form-field">
+              <span>实际持有克数</span>
+              <input :disabled="fieldsDisabled" :value="visibleInput('grams')" type="text" inputmode="decimal" autocomplete="off"
+                :placeholder="isHiddenPrefill('grams') ? '已预填，输入可修改' : '0.0000'"
+                @input="editField('grams', inputValue($event))" />
+            </label>
+            <label class="form-field">
+              <span>成本均价（元 / 克）</span>
+              <input :disabled="fieldsDisabled" :value="visibleInput('costPrice')" type="text" inputmode="decimal" autocomplete="off"
+                :placeholder="isHiddenPrefill('costPrice') ? '已预填，输入可修改' : '0.00'"
+                @input="editField('costPrice', inputValue($event))" />
+              <small v-if="holdingCost !== null">持仓成本合计 {{ maskMoney(holdingCost) }}</small>
+            </label>
+          </template>
 
-        <label class="form-field">
-          <span>备注</span>
-          <input v-model="form.note" type="text" maxlength="200" placeholder="选填" />
-        </label>
+          <label class="form-field">
+            <span>备注</span>
+            <input :disabled="fieldsDisabled" :value="visibleInput('note')" type="text" maxlength="200"
+              :placeholder="isHiddenPrefill('note') ? '已隐藏原备注' : '选填'"
+              @input="editField('note', inputValue($event))" />
+          </label>
+        </div>
 
         <p class="form-note">{{ sheetNote }}</p>
-        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <p v-if="displayedError" class="form-error" role="alert">{{ displayedError }}</p>
+        <LoadingButton v-if="saveGate === 'reloadHolding'" class="secondary-button"
+          :loading="isSaving" loading-label="加载中…" @click="reloadHolding">重新加载</LoadingButton>
+        <button v-if="saveGate === 'reviewHolding'" type="button" class="secondary-button" @click="confirmHolding">已重新核对</button>
 
         <div class="form-actions">
-          <button type="button" class="secondary-button" :disabled="isSaving" @click="requestClose">
-            取消
-          </button>
+          <button type="button" class="secondary-button" :disabled="isSaving" @click="requestClose">取消</button>
           <LoadingButton class="primary-button" type="submit" :loading="isSaving" :disabled="!canSubmit" loading-label="保存中…">
-            保存
+            {{ hasPendingAttempt ? '重试保存' : '保存' }}
           </LoadingButton>
         </div>
       </form>
     </BottomSheet>
     <ConfirmSheet
       :open="discardOpen"
-      title="放弃修改？"
-      message="离开后，本次填写的内容会丢失。"
-      confirm-label="放弃修改"
-      cancel-label="继续编辑"
+      :title="hasPendingAttempt ? '放弃重试？' : '放弃修改？'"
+      :message="hasPendingAttempt ? '本次保存结果尚未确认。离开后会丢失原请求，请核对交易记录。' : '离开后，本次填写的内容会丢失。'"
+      :confirm-label="hasPendingAttempt ? '放弃重试' : '放弃修改'"
+      :cancel-label="hasPendingAttempt ? '返回重试' : '继续编辑'"
       danger
       @confirm="resolveDiscard(true)"
       @cancel="resolveDiscard(false)"
@@ -891,6 +675,39 @@ function goBack(): void {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 14px;
+}
+
+.gold-actions.has-holding {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.activities-head,
+.gold-chips {
+  flex-wrap: wrap;
+}
+
+.gold-chips {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.gold-chips button {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-tag);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+}
+
+.gold-chips button[aria-pressed='true'] {
+  border-color: var(--color-brand);
+  color: var(--color-brand);
+  font-weight: 600;
+}
+
+.gold-chips button:disabled {
+  opacity: 0.5;
 }
 
 .gold-actions button,

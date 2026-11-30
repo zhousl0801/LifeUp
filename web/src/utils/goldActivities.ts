@@ -106,16 +106,19 @@ function activityAmountTone(activity: GoldActivity): string {
   return activity.cashEffect < 0 ? 'transfer' : ''
 }
 
-export function toGoldActivityRow(activity: GoldActivity): InvestmentActivityRow {
+export function toGoldActivityRow(
+  activity: GoldActivity,
+  { amountsMasked = false }: { amountsMasked?: boolean } = {}
+): InvestmentActivityRow {
   return {
     key: activity.id,
     label: activityLabel(activity),
     labelTone: activity.type === 'buy' ? 'buy' : 'neutral',
     title: '积存金',
-    meta: activityMeta(activity),
+    meta: amountsMasked ? '••••' : activityMeta(activity),
     time: activityTime(activity),
-    amount: activityAmount(activity),
-    amountTone: activityAmountTone(activity),
+    amount: amountsMasked ? '••••' : activityAmount(activity),
+    amountTone: amountsMasked ? '' : activityAmountTone(activity),
     status: activityStatus(activity),
     statusTone: activity.type === 'sellPending' ? 'pending' : 'done'
   }
