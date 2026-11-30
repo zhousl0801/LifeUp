@@ -6,7 +6,8 @@ export function useUnsavedSheet(
   isEditing: () => boolean,
   isSaving: () => boolean,
   getFields: () => Record<string, unknown>,
-  close: () => void
+  close: () => void,
+  hasUnresolvedWork: () => boolean = () => false
 ) {
   let initialFields = getFields()
   const decideDiscard = shallowRef<((discard: boolean) => void) | null>(null)
@@ -15,7 +16,8 @@ export function useUnsavedSheet(
   watch(session, () => { initialFields = getFields() })
 
   function hasChanges(): boolean {
-    return isEditing() && Object.entries(getFields()).some(([field, value]) => value !== initialFields[field])
+    return isEditing() && (hasUnresolvedWork()
+      || Object.entries(getFields()).some(([field, value]) => value !== initialFields[field]))
   }
 
   function updateDefault(field: string, value: unknown): void {

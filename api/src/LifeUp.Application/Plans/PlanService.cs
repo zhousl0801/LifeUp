@@ -271,7 +271,7 @@ public sealed class PlanService
             "plan.pause",
             request.RequestId,
             new { PlanId = planId, Request = request },
-            () => TransitionAsync(planId, plan => plan.Pause(_dates.UtcNow), cancellationToken),
+            () => TransitionAsync(planId, request.ExpectedVersion, plan => plan.Pause(_dates.UtcNow), cancellationToken),
             result => result.Status is AssetOperationStatus.Success,
             result => result,
             AssetOperationResult<PlanDto>.Conflict,
@@ -285,7 +285,7 @@ public sealed class PlanService
             "plan.resume",
             request.RequestId,
             new { PlanId = planId, Request = request },
-            () => TransitionAsync(planId, plan => plan.Resume(_dates.Today, _dates.UtcNow), cancellationToken),
+            () => TransitionAsync(planId, request.ExpectedVersion, plan => plan.Resume(_dates.Today, _dates.UtcNow), cancellationToken),
             result => result.Status is AssetOperationStatus.Success,
             result => result,
             AssetOperationResult<PlanDto>.Conflict,
@@ -338,6 +338,7 @@ public sealed class PlanService
 
     private async Task<AssetOperationResult<PlanDto>> TransitionAsync(
         Guid planId,
+        int? expectedVersion,
         Action<AutoPlan> transition,
         CancellationToken cancellationToken)
     {
@@ -353,6 +354,11 @@ public sealed class PlanService
         if (plan is null)
         {
             return AssetOperationResult<PlanDto>.NotFound("计划不存在。");
+        }
+
+        if (expectedVersion is int version && plan.Version != version)
+        {
+            return AssetOperationResult<PlanDto>.Conflict("计划已变化，请刷新后再操作。");
         }
 
         IReadOnlyList<FundPosition> positions = plan.Type == AutoPlanType.FundSip

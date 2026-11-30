@@ -5,7 +5,7 @@ export interface ProvidentActivity {
   type: ProvidentActivityType
   amount: number
   balanceAfter: number
-  businessDate: string
+  businessDate?: string
   note: string | null
   createdAt: string
 }
@@ -20,6 +20,15 @@ export interface ProvidentOverview {
   monthWithdrawal: number
   netChange: number
   activities: ProvidentActivity[]
+  openingBalance?: number
+  closingBalance?: number
+  hasOpeningCoverage?: boolean
+  coverageStartDate?: string | null
+  hasOpening?: boolean
+  canSetOpeningToday?: boolean
+  yearDeposit?: number
+  yearWithdrawal?: number
+  yearNetChange?: number
 }
 
 export interface ProvidentMutationResult {

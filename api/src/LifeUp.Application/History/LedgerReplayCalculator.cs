@@ -66,7 +66,7 @@ public sealed class LedgerReplayCalculator
         var maxDate = sortedDates[^1];
         var cashAccount = data.Ledger.CashAccount;
         var cashStart = cashOpeningDate ?? cashAccount.OpeningDate;
-        var cashKnown = (openingCash is not null || cashAccount.HistoryConfirmed) && cashStart is not null && (openingCash ?? cashAccount.OpeningBalance) is not null;
+        var cashKnown = HasCashOpening(cashAccount, cashStart, openingCash);
         var cash = openingCash ?? cashAccount.OpeningBalance ?? 0m;
         var cashDate = cashStart ?? data.Ledger.StartDate;
         var provident = 0m;
@@ -102,13 +102,7 @@ public sealed class LedgerReplayCalculator
         var goldNotHeld = data.Ledger.GoldNotHeld
             && !active.Any(fact => fact.AssetType == AssetType.Gold && fact.Kind != AssetTransactionKind.GoldQuote);
 
-        var orderedFacts = active
-            .Where(fact => fact.Date <= maxDate)
-            .OrderBy(fact => fact.Date)
-            .ThenBy(fact => EffectiveSequence(fact, allAnchors))
-            .ThenBy(fact => fact.RelatedCashAdjustmentId is null ? 1 : 0)
-            .ThenBy(fact => fact.Sequence)
-            .ToList();
+        var orderedFacts = OrderFacts(active.Where(fact => fact.Date <= maxDate), allAnchors).ToList();
         var orderedPrices = (priceOverride ?? data.Prices)
             .Where(price => !price.IsSuperseded
                 && price.EffectiveDate <= maxDate
@@ -162,13 +156,9 @@ public sealed class LedgerReplayCalculator
                     if (fact.Kind == AssetTransactionKind.ProvidentOpening)
                     {
                         Ensure(providentStart is null, fact, "起始公积金必须早于其他缴存和提取，且只能有一笔有效起始记录");
-                        provident = fact.Amount;
-                    }
-                    else
-                    {
-                        provident += fact.Kind == AssetTransactionKind.ProvidentDeposit ? fact.Amount : -fact.Amount;
                     }
 
+                    provident = ApplyProvidentFact(provident, fact);
                     providentStart ??= fact.Date;
                     providentDate = fact.Date;
                     Ensure(provident >= 0m && provident <= ProvidentFundAccount.MaximumBalance, fact, "公积金余额不足或超出范围");
@@ -606,6 +596,32 @@ public sealed class LedgerReplayCalculator
                 throw new HistoryValidationException($"关联补录必须发生在核对之前、方向一致且不超过原差额；核对记录 {anchor.Id}。");
             }
         }
+    }
+
+    internal static bool HasCashOpening(CashAccount cashAccount, DateOnly? cashStart, decimal? openingCash = null)
+    {
+        return cashStart is not null
+            && (openingCash is not null || cashAccount.HistoryConfirmed && cashAccount.OpeningBalance is not null);
+    }
+
+    internal static IOrderedEnumerable<BusinessFact> OrderFacts(
+        IEnumerable<BusinessFact> facts,
+        IReadOnlyDictionary<Guid, BusinessFact> anchors)
+    {
+        return facts.OrderBy(fact => fact.Date)
+            .ThenBy(fact => EffectiveSequence(fact, anchors))
+            .ThenBy(fact => fact.RelatedCashAdjustmentId is null ? 1 : 0)
+            .ThenBy(fact => fact.Sequence);
+    }
+
+    internal static decimal ApplyProvidentFact(decimal balance, BusinessFact fact)
+    {
+        return fact.Kind switch
+        {
+            AssetTransactionKind.ProvidentOpening => fact.Amount,
+            AssetTransactionKind.ProvidentDeposit => balance + fact.Amount,
+            _ => balance - fact.Amount
+        };
     }
 
     private static long EffectiveSequence(BusinessFact fact, IReadOnlyDictionary<Guid, BusinessFact> anchors)

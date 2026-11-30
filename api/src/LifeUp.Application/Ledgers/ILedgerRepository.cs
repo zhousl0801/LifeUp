@@ -54,6 +54,10 @@ public interface ILedgerRepository
         DateOnly through,
         CancellationToken cancellationToken);
 
+    Task<ProvidentReadSnapshot?> GetProvidentReadSnapshotAsync(
+        DateOnly through,
+        CancellationToken cancellationToken);
+
     Task<Ledger?> GetForUpdateAsync(CancellationToken cancellationToken);
 
     Task AddAsync(Ledger ledger, CashAccount cashAccount, CancellationToken cancellationToken);

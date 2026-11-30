@@ -183,6 +183,29 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         return CashReadSnapshot.Create(ledger, account, entries, adjustments, transactions);
     }
 
+    public Task<ProvidentReadSnapshot?> GetProvidentReadSnapshotAsync(
+        DateOnly through,
+        CancellationToken cancellationToken)
+    {
+        var ledger = Ledger;
+
+        if (ledger is null)
+        {
+            return Task.FromResult<ProvidentReadSnapshot?>(null);
+        }
+
+        var transactions = _assetTransactions
+            .Where(transaction => transaction.LedgerId == ledger.Id
+                && transaction.AssetType == AssetType.ProvidentFund
+                && !transaction.IsReversed
+                && transaction.BusinessDate <= through)
+            .ToList();
+        var anchorIds = transactions.Select(transaction => transaction.RelatedCashAdjustmentId).OfType<Guid>().ToHashSet();
+        var anchors = _adjustments.Where(adjustment => adjustment.LedgerId == ledger.Id && anchorIds.Contains(adjustment.Id)).ToList();
+
+        return Task.FromResult<ProvidentReadSnapshot?>(new(ledger, ProvidentAccount, transactions, anchors));
+    }
+
     public Task<Ledger?> GetForUpdateAsync(CancellationToken cancellationToken)
     {
         return Task.FromResult(Ledger);

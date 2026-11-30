@@ -19,47 +19,91 @@ public sealed class ProvidentFundService
         _businessDateProvider = businessDateProvider;
     }
 
-    public async Task<ProvidentOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
+    public Task<ProvidentOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        return GetOverviewAsync(null, cancellationToken);
+    }
 
-        if (ledger is null)
+    public async Task<ProvidentOverviewDto?> GetOverviewAsync(DateOnly? month, CancellationToken cancellationToken)
+    {
+        var today = _businessDateProvider.Today;
+        var snapshot = await _ledgerRepository.GetProvidentReadSnapshotAsync(today, cancellationToken);
+
+        if (snapshot is null)
         {
             return null;
         }
 
-        var account = await _ledgerRepository.GetProvidentFundAccountAsync(ledger.Id, cancellationToken);
-        var (from, to) = EntryPeriodRange.For(EntryPeriod.Month, _businessDateProvider.Today);
-        var transactions = await _ledgerRepository.GetAssetTransactionsAsync(
-            ledger.Id,
-            AssetType.ProvidentFund,
-            from,
-            to,
-            int.MaxValue,
-            cancellationToken);
-        var monthDeposit = transactions
-            .Where(transaction => transaction.Kind == AssetTransactionKind.ProvidentDeposit)
-            .Sum(transaction => transaction.Amount);
-        var monthWithdrawal = transactions
-            .Where(transaction => transaction.Kind == AssetTransactionKind.ProvidentWithdrawal)
-            .Sum(transaction => transaction.Amount);
-        var openingBalance = (account?.Balance ?? 0m) - monthDeposit + monthWithdrawal
-            - transactions.Where(transaction => transaction.Kind == AssetTransactionKind.ProvidentOpening).Sum(transaction => transaction.Amount);
-        var balanceAfterByTransaction = BuildBalanceAfter(transactions, openingBalance);
-        var activities = transactions
-            .Select(transaction => Map(transaction, balanceAfterByTransaction[transaction.Id]))
-            .ToList();
+        var (monthFrom, monthTo) = EntryPeriodRange.For(EntryPeriod.Month, month ?? today);
+        var (yearFrom, yearTo) = EntryPeriodRange.For(EntryPeriod.Year, monthFrom);
+        var transactions = snapshot.Transactions.ToDictionary(transaction => transaction.Id);
+        var anchors = snapshot.Anchors.Select(BusinessFact.From).ToDictionary(anchor => anchor.Id);
+        var facts = LedgerReplayCalculator.OrderFacts(snapshot.Transactions.Select(BusinessFact.From), anchors);
+        var cashAccount = snapshot.Ledger.CashAccount;
+        var cashKnown = cashAccount is not null && LedgerReplayCalculator.HasCashOpening(cashAccount, cashAccount.OpeningDate);
+        var balance = 0m;
+        var openingBalance = 0m;
+        var closingBalance = 0m;
+        var monthDeposit = 0m;
+        var monthWithdrawal = 0m;
+        var yearDeposit = 0m;
+        var yearWithdrawal = 0m;
+        DateOnly? coverageStart = null;
+        var hasOpening = false;
+        var activities = new List<ProvidentActivityDto>();
+
+        foreach (var fact in facts)
+        {
+            coverageStart ??= fact.Date;
+            hasOpening |= fact.Kind == AssetTransactionKind.ProvidentOpening;
+            // 正式回放在现金起点待确认时跳过现金联动，保留事实供核对。
+            if (fact.CashEffect == 0m || cashKnown)
+            {
+                balance = LedgerReplayCalculator.ApplyProvidentFact(balance, fact);
+            }
+
+            if (fact.Date >= yearFrom && fact.Date <= yearTo)
+            {
+                AddFlows(fact, ref yearDeposit, ref yearWithdrawal);
+            }
+
+            if (fact.Date <= monthTo)
+            {
+                closingBalance = balance;
+            }
+
+            if (fact.Date < monthFrom)
+            {
+                openingBalance = balance;
+            }
+            else if (fact.Date <= monthTo)
+            {
+                AddFlows(fact, ref monthDeposit, ref monthWithdrawal);
+                activities.Add(Map(transactions[fact.Id], balance));
+            }
+        }
+
+        activities.Reverse();
 
         return new ProvidentOverviewDto(
-            account is not null,
-            account?.Balance ?? 0m,
-            account?.AsOfDate ?? ledger.StartDate,
+            snapshot.Account is not null,
+            snapshot.Account?.Balance ?? 0m,
+            snapshot.Account?.AsOfDate ?? snapshot.Ledger.StartDate,
             monthDeposit,
             monthWithdrawal,
             monthDeposit - monthWithdrawal,
             activities,
-            from,
-            to);
+            monthFrom,
+            monthTo,
+            openingBalance,
+            closingBalance,
+            coverageStart < monthFrom,
+            coverageStart,
+            hasOpening,
+            coverageStart is null && today >= snapshot.Ledger.StartDate,
+            yearDeposit,
+            yearWithdrawal,
+            yearDeposit - yearWithdrawal);
     }
 
     public Task<AssetOperationResult<ProvidentMutationResultDto>> SetOpeningAsync(ProvidentOpeningRequest request, CancellationToken cancellationToken)
@@ -276,24 +320,16 @@ public sealed class ProvidentFundService
         }
     }
 
-    private static Dictionary<Guid, decimal> BuildBalanceAfter(
-        IReadOnlyList<AssetTransaction> transactions,
-        decimal openingBalance)
+    private static void AddFlows(BusinessFact fact, ref decimal deposit, ref decimal withdrawal)
     {
-        var result = new Dictionary<Guid, decimal>();
-        var balance = openingBalance;
-
-        foreach (var transaction in transactions
-            .OrderBy(transaction => transaction.BusinessDate)
-            .ThenBy(transaction => transaction.BusinessSequence))
+        if (fact.Kind == AssetTransactionKind.ProvidentDeposit)
         {
-            balance += transaction.Kind is AssetTransactionKind.ProvidentDeposit or AssetTransactionKind.ProvidentOpening
-                ? transaction.Amount
-                : -transaction.Amount;
-            result[transaction.Id] = balance;
+            deposit += fact.Amount;
         }
-
-        return result;
+        else if (fact.Kind == AssetTransactionKind.ProvidentWithdrawal)
+        {
+            withdrawal += fact.Amount;
+        }
     }
 
     private static ProvidentActivityDto Map(AssetTransaction transaction, decimal balanceAfter)

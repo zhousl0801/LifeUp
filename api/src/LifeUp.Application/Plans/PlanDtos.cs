@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using LifeUp.Domain.Plans;
 
 namespace LifeUp.Application.Plans;
@@ -77,7 +78,9 @@ public sealed record SavePlanRequest(
     AutoPlanTradingScope TradingScope = AutoPlanTradingScope.ThreeMarkets,
     int? MonthOfYear = null);
 
-public sealed record PlanActionRequest(Guid RequestId);
+public sealed record PlanActionRequest(
+    Guid RequestId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExpectedVersion = null);
 
 public sealed record PlanDeleteResultDto(Guid PlanId);
 

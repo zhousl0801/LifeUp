@@ -206,14 +206,26 @@ public sealed class LedgerRepository : ILedgerRepository
             .SingleOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
+    public Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
         DateOnly from,
         DateOnly through,
         CancellationToken cancellationToken)
     {
+        return ReadSnapshotAsync(token => ReadCashSnapshotAsync(from, through, token), cancellationToken);
+    }
+
+    public Task<ProvidentReadSnapshot?> GetProvidentReadSnapshotAsync(
+        DateOnly through,
+        CancellationToken cancellationToken)
+    {
+        return ReadSnapshotAsync(token => ReadProvidentSnapshotAsync(through, token), cancellationToken);
+    }
+
+    private async Task<T> ReadSnapshotAsync<T>(Func<CancellationToken, Task<T>> readAsync, CancellationToken cancellationToken)
+    {
         if (!_dbContext.Database.IsRelational())
         {
-            return await ReadCashSnapshotAsync(from, through, cancellationToken);
+            return await readAsync(cancellationToken);
         }
 
         var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
@@ -221,15 +233,45 @@ public sealed class LedgerRepository : ILedgerRepository
         {
             await using var transaction = await _dbContext.Database.BeginTransactionAsync(
                 IsolationLevel.RepeatableRead, token);
+
             if (_dbContext.Database.IsNpgsql())
             {
                 await _dbContext.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", token);
             }
 
-            var snapshot = await ReadCashSnapshotAsync(from, through, token);
+            var snapshot = await readAsync(token);
             await transaction.CommitAsync(token);
             return snapshot;
         }, cancellationToken);
+    }
+
+    private async Task<ProvidentReadSnapshot?> ReadProvidentSnapshotAsync(DateOnly through, CancellationToken cancellationToken)
+    {
+        var ledger = await GetAsync(cancellationToken);
+
+        if (ledger is null)
+        {
+            return null;
+        }
+
+        var account = await GetProvidentFundAccountAsync(ledger.Id, cancellationToken);
+        var transactions = await _dbContext.AssetTransactions.AsNoTracking()
+            .Where(transaction => transaction.LedgerId == ledger.Id
+                && transaction.AssetType == AssetType.ProvidentFund
+                && !transaction.IsReversed
+                && transaction.BusinessDate <= through)
+            .ToListAsync(cancellationToken);
+        var anchorIds = transactions.Select(transaction => transaction.RelatedCashAdjustmentId)
+            .OfType<Guid>()
+            .Distinct()
+            .ToArray();
+        var anchors = anchorIds.Length == 0
+            ? []
+            : await _dbContext.CashAdjustments.AsNoTracking()
+                .Where(adjustment => adjustment.LedgerId == ledger.Id && anchorIds.Contains(adjustment.Id))
+                .ToListAsync(cancellationToken);
+
+        return new ProvidentReadSnapshot(ledger, account, transactions, anchors);
     }
 
     private async Task<CashReadSnapshot?> ReadCashSnapshotAsync(
