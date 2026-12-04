@@ -67,6 +67,24 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         return GetReplayDataAsync(ledgerId, cancellationToken);
     }
 
+    public async Task<CashFactTail?> GetLatestOtherCashFactAsync(
+        Guid ledgerId, Guid entryId, DateOnly through, CancellationToken cancellationToken)
+    {
+        var data = await GetReplayDataAsync(ledgerId, cancellationToken);
+        return BusinessFact.From(data)
+            .Where(fact => fact.Id != entryId && !fact.IsReversed && fact.Date <= through
+                && (fact.CashEffect != 0m || fact.Source == "adjustment"))
+            .OrderByDescending(fact => fact.Date)
+            .ThenByDescending(fact => fact.Sequence)
+            .Select(fact => new CashFactTail(fact.Date, fact.Sequence))
+            .FirstOrDefault();
+    }
+
+    public Task<IReadOnlyList<PriceObservation>> GetSupersededPricesAsync(Guid ledgerId, CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyList<PriceObservation>>(_prices.Where(price => price.IsSuperseded).ToList());
+    }
+
     public Task AddPriceObservationAsync(PriceObservation price, CancellationToken cancellationToken)
     {
         _prices.Add(price);
@@ -137,7 +155,8 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         int page,
         int pageSize,
         string? sort = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? knownTotalCount = null)
     {
         var entries = await GetEntriesAsync(ledgerId, from, to, cancellationToken);
         var filtered = entries.Where(entry => kind is null || entry.Kind == kind)
@@ -146,7 +165,25 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         var ordered = string.Equals(sort, "amountDesc", StringComparison.OrdinalIgnoreCase)
             ? filtered.OrderByDescending(entry => entry.Amount).ThenByDescending(entry => entry.BusinessDate).ThenBy(entry => entry.Id)
             : filtered.OrderByDescending(entry => entry.BusinessDate).ThenByDescending(entry => entry.CreatedAt).ThenBy(entry => entry.Id);
-        return new EntryPage(ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList(), filtered.Count);
+        return new EntryPage(ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList(), knownTotalCount ?? filtered.Count);
+    }
+
+    public async Task<IReadOnlyList<EntryStatsRow>> GetEntryStatsRowsAsync(
+        Guid ledgerId,
+        DateOnly from,
+        DateOnly to,
+        DateOnly? previousFrom,
+        DateOnly? previousTo,
+        CancellationToken cancellationToken)
+    {
+        var entries = await GetEntriesAsync(ledgerId, from, to, cancellationToken);
+        if (previousFrom is DateOnly start && previousTo is DateOnly end)
+        {
+            entries = entries.Concat(await GetEntriesAsync(ledgerId, start, end, cancellationToken)).ToList();
+        }
+
+        return entries.Select(entry =>
+            new EntryStatsRow(entry.Id, entry.Kind, entry.BusinessDate, entry.Category, entry.Note, entry.Amount)).ToList();
     }
 
     public Task<IReadOnlyList<AssetTransaction>> GetAllAssetTransactionsAsync(Guid ledgerId, CancellationToken cancellationToken)

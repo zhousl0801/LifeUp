@@ -716,6 +716,69 @@ public sealed class FundServiceTests
     }
 
     [Fact]
+    public async Task ConfirmDueBuysAsync_PrefetchesDistinctQuotesAndConfirmsInOrder()
+    {
+        var tradeDate = new DateOnly(2026, 10, 19);
+        var context = await CreateContextAsync(startDate: new DateOnly(2026, 10, 15));
+        var first = await CreatePositionAsync(context);
+        var token = CancellationToken.None;
+        var second = await TestFundQuotes.CreatePositionAsync(
+            context.Repository, new BusinessDateProvider(new FixedTimeProvider(Now)),
+            PositionRequest() with { Code = "000002", RequestId = Guid.NewGuid() }, token);
+        Assert.NotNull(second.Result);
+        var provider = new ConcurrentTradeDateQuotes();
+        var funds = AutoConfirmFunds(context, provider);
+        await BuyPendingWithDateAsync(funds, first.Id, 130m, tradeDate, tradeDate);
+        await BuyPendingWithDateAsync(funds, second.Result.Position.Id, 65m, tradeDate, tradeDate);
+        await BuyPendingWithDateAsync(funds, first.Id, 260m, tradeDate, tradeDate);
+        var pending = context.Repository.AssetTransactions
+            .Where(transaction => transaction.Kind == AssetTransactionKind.FundBuyPending)
+            .OrderBy(transaction => transaction.BusinessSequence)
+            .ToArray();
+
+        var confirmed = await funds.ConfirmDueBuysAsync(token);
+
+        Assert.Equal(2, confirmed);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(new Guid?[] { pending[0].Id, pending[2].Id }, context.Repository.AssetTransactions
+            .Where(transaction => transaction.Kind == AssetTransactionKind.FundBuyConfirm)
+            .OrderBy(transaction => transaction.BusinessSequence)
+            .Select(transaction => transaction.LinkedTransactionId));
+        var overview = await funds.GetOverviewAsync(token);
+        Assert.Equal(65m, Assert.Single(overview!.PendingBuys!).Amount);
+        Assert.Equal(130m, first.Shares);
+    }
+
+    private sealed class ConcurrentTradeDateQuotes : IFundQuoteProvider
+    {
+        private readonly TaskCompletionSource _bothStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<ExternalFundQuote> GetLatestAsync(string code, CancellationToken cancellationToken)
+        {
+            throw new NotSupportedException();
+        }
+
+        public async Task<ExternalFundQuote> GetForDateAsync(string code, DateOnly date, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _calls) == 2)
+            {
+                _bothStarted.SetResult();
+            }
+
+            await _bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
+            if (code == "000002")
+            {
+                throw new HttpRequestException("净值暂不可用");
+            }
+
+            return new ExternalFundQuote(code, 13m, date, "test", Now);
+        }
+    }
+
+    [Fact]
     public async Task BuyAsync_WithUnknownPosition_ReturnsNotFound()
     {
         var context = await CreateContextAsync();

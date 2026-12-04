@@ -9,12 +9,17 @@ namespace LifeUp.Application.Ledgers;
 public sealed class LedgerService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _businessDateProvider;
 
-    public LedgerService(ILedgerRepository ledgerRepository, BusinessDateProvider businessDateProvider)
+    public LedgerService(
+        ILedgerRepository ledgerRepository,
+        BusinessDateProvider businessDateProvider,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
+        _cache = cache;
     }
 
     public async Task<MonthlyBudgetDto?> GetMonthlyBudgetAsync(string month, CancellationToken cancellationToken)
@@ -40,9 +45,23 @@ public sealed class LedgerService
         return new MonthlyBudgetDto(month, amount);
     }
 
-    public async Task<LedgerOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
+    public Task<LedgerOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _businessDateProvider.Today;
+        return GetOverviewAsync(today, cancellationToken);
+    }
+
+    internal Task<LedgerOverviewDto?> GetOverviewAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        var cacheKey = $"ledger-overview:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? BuildLedgerOverviewAsync(today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => BuildLedgerOverviewAsync(today, cancellationToken));
+    }
+
+    private async Task<LedgerOverviewDto?> BuildLedgerOverviewAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -54,7 +73,7 @@ public sealed class LedgerService
             throw new InvalidOperationException("账本缺少现金账户。");
         }
 
-        var (from, to) = EntryPeriodRange.For(EntryPeriod.Month, _businessDateProvider.Today);
+        var (from, to) = EntryPeriodRange.For(EntryPeriod.Month, today);
         var data = await _ledgerRepository.GetReplayDataReadOnlyAsync(ledger.Id, cancellationToken);
         var monthIncome = 0m;
         var monthExpense = 0m;
@@ -104,7 +123,7 @@ public sealed class LedgerService
             ProvidentDeposit = monthDeposit,
             ProvidentWithdrawal = monthWithdrawal
         };
-        var snapshot = new LedgerReplayCalculator().Calculate(data, BusinessFact.From(data), _businessDateProvider.Today, currentDate: _businessDateProvider.Today);
+        var snapshot = new LedgerReplayCalculator().Calculate(data, BusinessFact.From(data), today, currentDate: today);
         var pendingFund = snapshot.Funds.Sum(item => item.PendingAmount);
         var pendingFundValue = snapshot.Funds.Sum(item => item.PendingValue);
         var pendingArrival = snapshot.Funds.Sum(item => item.PendingArrivalAmount);

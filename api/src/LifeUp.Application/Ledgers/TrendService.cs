@@ -18,21 +18,27 @@ public sealed class TrendService
         _cache = cache ?? new DerivedReadCache();
     }
 
-    public async Task<AssetTrendDto?> GetAsync(TrendRange range, CancellationToken cancellationToken)
+    public Task<AssetTrendDto?> GetAsync(TrendRange range, CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        return GetAsync(range, _dates.Today, cancellationToken);
+    }
+
+    internal Task<AssetTrendDto?> GetAsync(TrendRange range, DateOnly today, CancellationToken cancellationToken)
+    {
+        var cacheKey = $"trend:{_ledgerRepository.CacheVersion}:{range}:{today.DayNumber}";
+        return _cache.GetOrCreateAsync(cacheKey, () => BuildTrendAsync(range, today, cancellationToken));
+    }
+
+    private async Task<AssetTrendDto?> BuildTrendAsync(
+        TrendRange range,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
             return null;
-        }
-
-        var today = _dates.Today;
-        var cacheKey = $"trend:{ledger.Id:N}:{ledger.Version}:{_ledgerRepository.CacheVersion}:{range}:{today:yyyyMMdd}";
-
-        if (_cache.TryGet<AssetTrendDto>(cacheKey, out var cached))
-        {
-            return cached;
         }
 
         var data = await _ledgerRepository.GetReplayDataReadOnlyAsync(ledger.Id, cancellationToken);
@@ -107,7 +113,6 @@ public sealed class TrendService
         }
 
         var trend = new AssetTrendDto(range, from, today, points, notes);
-        _cache.Set(cacheKey, trend);
         return trend;
     }
 }

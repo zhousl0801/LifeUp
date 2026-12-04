@@ -963,6 +963,10 @@ namespace LifeUp.Infrastructure.Persistence.Migrations
                     b.HasIndex("LedgerId", "RequestId")
                         .IsUnique();
 
+                    b.HasIndex("LedgerId", "Kind", "Category");
+
+                    b.HasIndex("LedgerId", "Status", "BusinessDate");
+
                     b.ToTable("ledger_entries", (string)null);
                 });
 
@@ -1002,6 +1006,8 @@ namespace LifeUp.Infrastructure.Persistence.Migrations
                         .HasColumnName("response_json");
 
                     b.HasKey("LedgerId", "RequestId");
+
+                    b.HasIndex("LedgerId", "Operation", "CreatedAt");
 
                     b.ToTable("mutation_receipts", (string)null);
                 });
@@ -1216,6 +1222,8 @@ namespace LifeUp.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.HasIndex("LedgerId", "DueDate", "Status");
+
+                    b.HasIndex("LedgerId", "Status", "DueDate");
 
                     b.ToTable("plan_occurrences", (string)null);
                 });

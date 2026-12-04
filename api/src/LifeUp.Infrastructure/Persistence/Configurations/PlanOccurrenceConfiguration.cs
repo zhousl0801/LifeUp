@@ -108,6 +108,7 @@ internal sealed class PlanOccurrenceConfiguration : IEntityTypeConfiguration<Pla
 
         builder.HasIndex(occurrence => new { occurrence.PlanId, occurrence.PeriodKey }).IsUnique();
         builder.HasIndex(occurrence => new { occurrence.LedgerId, occurrence.DueDate, occurrence.Status });
+        builder.HasIndex(occurrence => new { occurrence.LedgerId, occurrence.Status, occurrence.DueDate });
 
         builder.HasOne<AutoPlan>()
             .WithMany()

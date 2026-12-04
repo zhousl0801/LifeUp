@@ -12,16 +12,19 @@ namespace LifeUp.Application.Cash;
 public sealed class CashService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _businessDateProvider;
     private readonly IPlanRepository? _planRepository;
 
     public CashService(
         ILedgerRepository ledgerRepository,
         BusinessDateProvider businessDateProvider,
-        IPlanRepository? planRepository = null)
+        IPlanRepository? planRepository = null,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
+        _cache = cache;
         _planRepository = planRepository;
     }
 
@@ -30,10 +33,19 @@ public sealed class CashService
         return GetOverviewAsync(null, cancellationToken);
     }
 
-    public async Task<CashOverviewDto?> GetOverviewAsync(DateOnly? monthAnchor, CancellationToken cancellationToken)
+    public Task<CashOverviewDto?> GetOverviewAsync(DateOnly? monthAnchor, CancellationToken cancellationToken)
     {
         var today = _businessDateProvider.Today;
-        var (from, to) = EntryPeriodRange.For(EntryPeriod.Month, monthAnchor ?? today);
+        var (monthStart, _) = EntryPeriodRange.For(EntryPeriod.Month, monthAnchor ?? today);
+        var cacheKey = $"cash-overview:{monthStart.DayNumber}:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? BuildCashOverviewAsync(monthStart, today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => BuildCashOverviewAsync(monthStart, today, cancellationToken));
+    }
+
+    private async Task<CashOverviewDto?> BuildCashOverviewAsync(DateOnly monthStart, DateOnly today, CancellationToken cancellationToken)
+    {
+        var (from, to) = EntryPeriodRange.For(EntryPeriod.Month, monthStart);
         var snapshot = await _ledgerRepository.GetCashReadSnapshotAsync(from, today, cancellationToken);
         if (snapshot is null)
         {

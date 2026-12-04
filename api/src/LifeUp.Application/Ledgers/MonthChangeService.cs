@@ -8,12 +8,17 @@ namespace LifeUp.Application.Ledgers;
 public sealed class MonthChangeService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _dates;
 
-    public MonthChangeService(ILedgerRepository ledgerRepository, BusinessDateProvider dates)
+    public MonthChangeService(
+        ILedgerRepository ledgerRepository,
+        BusinessDateProvider dates,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _dates = dates;
+        _cache = cache;
     }
 
     public Task<MonthChangeDto?> GetAsync(CancellationToken cancellationToken)
@@ -21,16 +26,29 @@ public sealed class MonthChangeService
         return GetAsync(ChangeScope.Month, cancellationToken);
     }
 
-    public async Task<MonthChangeDto?> GetAsync(ChangeScope scope, CancellationToken cancellationToken)
+    public Task<MonthChangeDto?> GetAsync(ChangeScope scope, CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _dates.Today;
+        return GetAsync(scope, today, cancellationToken);
+    }
+
+    internal Task<MonthChangeDto?> GetAsync(ChangeScope scope, DateOnly today, CancellationToken cancellationToken)
+    {
+        var cacheKey = $"month-change:{scope}:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? BuildMonthChangeAsync(scope, today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => BuildMonthChangeAsync(scope, today, cancellationToken));
+    }
+
+    private async Task<MonthChangeDto?> BuildMonthChangeAsync(ChangeScope scope, DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
             return null;
         }
 
-        var today = _dates.Today;
         var monthStart = new DateOnly(today.Year, today.Month, 1);
         var isDay = scope == ChangeScope.Day;
         var from = ledger.StartDate > monthStart ? ledger.StartDate : monthStart;

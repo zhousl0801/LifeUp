@@ -10,6 +10,7 @@ namespace LifeUp.Application.Gold;
 public sealed class GoldService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _businessDateProvider;
     private readonly IGoldQuoteProvider? _quoteProvider;
 
@@ -23,16 +24,27 @@ public sealed class GoldService
     public GoldService(
         ILedgerRepository ledgerRepository,
         BusinessDateProvider businessDateProvider,
-        IGoldQuoteProvider? quoteProvider)
+        IGoldQuoteProvider? quoteProvider,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
+        _cache = cache;
         _quoteProvider = quoteProvider;
     }
 
-    public async Task<GoldOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
+    public Task<GoldOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _businessDateProvider.Today;
+        var cacheKey = $"gold-overview:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? BuildGoldOverviewAsync(today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => BuildGoldOverviewAsync(today, cancellationToken));
+    }
+
+    private async Task<GoldOverviewDto?> BuildGoldOverviewAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -51,7 +63,7 @@ public sealed class GoldService
             ? decimal.Round(holding.Cost / holding.Grams, 2)
             : (decimal?)null;
 
-        var replay = new LedgerReplayCalculator().Calculate(replayData, BusinessFact.From(replayData), _businessDateProvider.Today, currentDate: _businessDateProvider.Today);
+        var replay = new LedgerReplayCalculator().Calculate(replayData, BusinessFact.From(replayData), today, currentDate: today);
         var arrivedPendingIds = replayData.Transactions
             .Where(transaction => !transaction.IsReversed && transaction.Kind == AssetTransactionKind.GoldSellArrival
                 && transaction.LinkedTransactionId is not null)
@@ -59,7 +71,7 @@ public sealed class GoldService
             .ToHashSet();
         var pendingArrivals = replayData.Transactions
             .Where(transaction => !transaction.IsReversed && transaction.Kind == AssetTransactionKind.GoldSellPending
-                && !arrivedPendingIds.Contains(transaction.Id) && transaction.BusinessDate <= _businessDateProvider.Today)
+                && !arrivedPendingIds.Contains(transaction.Id) && transaction.BusinessDate <= today)
             .OrderBy(transaction => transaction.BusinessDate)
             .ThenBy(transaction => transaction.BusinessSequence)
             .Select(transaction => new PendingGoldArrivalDto(
@@ -420,11 +432,19 @@ public sealed class GoldService
         }
     }
 
-    public async Task<AssetOperationResult<GoldQuoteRefreshDto>> RefreshQuoteAsync(
+    public Task<AssetOperationResult<GoldQuoteRefreshDto>> RefreshQuoteAsync(
         CancellationToken cancellationToken,
         ExternalGoldQuote? prefetchedQuote = null)
     {
-        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
+        return RefreshQuoteCoreAsync(cancellationToken, prefetchedQuote, batch: null);
+    }
+
+    internal async Task<AssetOperationResult<GoldQuoteRefreshDto>> RefreshQuoteCoreAsync(
+        CancellationToken cancellationToken,
+        ExternalGoldQuote? prefetchedQuote,
+        QuoteRefreshBatch? batch)
+    {
+        var ledger = batch?.Data.Ledger ?? await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -436,7 +456,9 @@ public sealed class GoldService
             return AssetOperationResult<GoldQuoteRefreshDto>.Unavailable("未配置黄金参考行情服务。");
         }
 
-        var holding = await _ledgerRepository.GetGoldHoldingForUpdateAsync(ledger.Id, cancellationToken);
+        var holding = batch is null
+            ? await _ledgerRepository.GetGoldHoldingForUpdateAsync(ledger.Id, cancellationToken)
+            : batch.Data.Gold;
         var hadHolding = holding is not null;
         var now = _businessDateProvider.UtcNow;
 
@@ -450,11 +472,13 @@ public sealed class GoldService
                 throw new QuoteUnavailableException("行情服务返回的报价或有效日期无效。");
             }
 
-            var latest = await _ledgerRepository.GetLatestPriceObservationAsync(
-                ledger.Id,
-                AssetType.Gold,
-                null,
-                cancellationToken);
+            var latest = batch is null
+                ? await _ledgerRepository.GetLatestPriceObservationAsync(
+                    ledger.Id,
+                    AssetType.Gold,
+                    null,
+                    cancellationToken)
+                : batch.GetLatest(AssetType.Gold, null);
             var updated = latest is null
                 || latest.Price != quote.Quote
                 || latest.EffectiveDate != quote.EffectiveDate
@@ -478,13 +502,20 @@ public sealed class GoldService
                     now,
                     quote.Source);
 
-                await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).StageAsync(
-                    ledger,
-                    transaction,
-                    quote.EffectiveDate,
-                    quote.EffectiveDate,
-                    null,
-                    cancellationToken);
+                if (batch is null)
+                {
+                    await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).StageAsync(
+                        ledger,
+                        transaction,
+                        quote.EffectiveDate,
+                        quote.EffectiveDate,
+                        null,
+                        cancellationToken);
+                }
+                else
+                {
+                    batch.AddQuote(transaction);
+                }
             }
 
             holding.RecordQuoteSyncAttempt(now, quote.Source, null);
@@ -495,7 +526,14 @@ public sealed class GoldService
                 ledger.Touch(now);
             }
 
-            await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            if (batch is null)
+            {
+                await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                batch.HasChanges = true;
+            }
 
             return AssetOperationResult<GoldQuoteRefreshDto>.Success(new GoldQuoteRefreshDto(
                 updated,
@@ -510,6 +548,18 @@ public sealed class GoldService
         catch (Exception exception) when (exception is QuoteUnavailableException or HttpRequestException or TaskCanceledException
             or ArgumentException or InvalidOperationException or HistoryValidationException)
         {
+            if (batch is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (holding is not null)
+                {
+                    holding.RecordQuoteSyncAttempt(now, null, Shorten(exception.Message));
+                    batch.HasChanges = true;
+                }
+
+                return AssetOperationResult<GoldQuoteRefreshDto>.Unavailable(exception.Message);
+            }
+
             // 先丢弃本次可能已暂存的新建持仓、行情交易或观察记录，避免失败状态下误提交脏数据。
             _ledgerRepository.DiscardChanges();
 

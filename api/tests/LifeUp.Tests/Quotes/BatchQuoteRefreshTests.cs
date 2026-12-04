@@ -117,6 +117,8 @@ public sealed class BatchQuoteRefreshTests
         await TestFundQuotes.CreatePositionAsync(context.Repository, new BusinessDateProvider(new FixedTimeProvider(Now)), PositionRequest("000001"), CancellationToken.None);
         await TestFundQuotes.CreatePositionAsync(context.Repository, new BusinessDateProvider(new FixedTimeProvider(Now)), PositionRequest("000002", "第二只基金"), CancellationToken.None);
 
+        var saves = context.Repository.SaveCount;
+
         var run = await context.Quotes.RefreshAsync(
             QuoteRefreshScope.Funds,
             "manual",
@@ -125,6 +127,7 @@ public sealed class BatchQuoteRefreshTests
             CancellationToken.None);
 
         Assert.NotNull(run);
+        Assert.Equal(1, context.Repository.SaveCount - saves);
         Assert.Equal(2, run.FundSucceeded);
         Assert.Equal(2, provider.Started);
         Assert.True(provider.MaxConcurrent >= 2);

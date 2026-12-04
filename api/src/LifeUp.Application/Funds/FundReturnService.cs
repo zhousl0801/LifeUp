@@ -20,21 +20,34 @@ public sealed class FundReturnService
         _cache = cache ?? new DerivedReadCache();
     }
 
-    public async Task<FundReturnDto?> GetAsync(
+    public Task<FundReturnDto?> GetAsync(
         TrendRange range,
         DateOnly? anchor,
         Guid? groupId,
         bool ungrouped,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _dates.Today;
+        var cacheKey = $"fund-return:{_ledgerRepository.CacheVersion}:{range}:{anchor?.DayNumber}:{groupId}:{ungrouped}:{today.DayNumber}";
+        return _cache.GetOrCreateAsync(
+            cacheKey, () => BuildReturnAsync(range, anchor, groupId, ungrouped, today, cancellationToken));
+    }
+
+    private async Task<FundReturnDto?> BuildReturnAsync(
+        TrendRange range,
+        DateOnly? anchor,
+        Guid? groupId,
+        bool ungrouped,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
             return null;
         }
 
-        var today = _dates.Today;
         var anchorDate = anchor ?? today;
 
         if (anchorDate > today)
@@ -47,18 +60,11 @@ public sealed class FundReturnService
             anchorDate = ledger.StartDate;
         }
 
-        var cacheKey = $"fund-return:{ledger.Id:N}:{ledger.Version}:{_ledgerRepository.CacheVersion}:{range}:{anchorDate:yyyyMMdd}:{groupId}:{ungrouped}:{today:yyyyMMdd}";
-
-        if (_cache.TryGet<FundReturnDto>(cacheKey, out var cached))
-        {
-            return cached;
-        }
-
         var data = await _ledgerRepository.GetReplayDataReadOnlyAsync(ledger.Id, cancellationToken);
         var facts = BusinessFact.From(data);
         var active = facts.Where(fact => !fact.IsReversed).ToList();
         var activeIds = active.Select(fact => fact.Id).ToHashSet();
-        var groups = await _ledgerRepository.GetFundGroupsAsync(ledger.Id, cancellationToken);
+        var groups = await _ledgerRepository.GetFundGroupsReadOnlyAsync(ledger.Id, cancellationToken);
         var notes = new List<string>();
 
         if (groupId is not null && groups.All(group => group.Id != groupId.Value))
@@ -320,7 +326,6 @@ public sealed class FundReturnService
             points,
             fundSummaries,
             notes.Distinct().ToList());
-        _cache.Set(cacheKey, result);
         return result;
     }
 
@@ -330,7 +335,7 @@ public sealed class FundReturnService
         bool ungrouped,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -342,7 +347,7 @@ public sealed class FundReturnService
         var facts = BusinessFact.From(data);
         var active = facts.Where(fact => !fact.IsReversed).ToList();
         var activeIds = active.Select(fact => fact.Id).ToHashSet();
-        var groups = await _ledgerRepository.GetFundGroupsAsync(ledger.Id, cancellationToken);
+        var groups = await _ledgerRepository.GetFundGroupsReadOnlyAsync(ledger.Id, cancellationToken);
 
         if (groupId is not null && groups.All(group => group.Id != groupId.Value))
         {

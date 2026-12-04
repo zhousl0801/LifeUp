@@ -59,24 +59,27 @@ public sealed record BusinessFact
 
     public static IReadOnlyList<BusinessFact> From(LedgerReplayData data)
     {
-        return data.Entries.Select(entry => new BusinessFact
-        {
-            Id = entry.Id,
-            Source = "entry",
-            EntryKind = entry.Kind,
-            Category = entry.Category,
-            Date = entry.BusinessDate,
-            Sequence = entry.BusinessSequence,
-            Amount = entry.Amount,
-            CashEffect = entry.CashEffect,
-            IsReversed = entry.Status == LedgerEntryStatus.Reversed,
-            RelatedCashAdjustmentId = entry.RelatedCashAdjustmentId,
-            Note = entry.Note,
-            Version = entry.Version
-        }).Concat(data.Adjustments.Select(From))
+        return data.Entries.Select(From)
+            .Concat(data.Adjustments.Select(From))
             .Concat(data.Transactions.Select(From))
             .ToList();
     }
+
+    internal static BusinessFact From(LedgerEntry entry) => new()
+    {
+        Id = entry.Id,
+        Source = "entry",
+        EntryKind = entry.Kind,
+        Category = entry.Category,
+        Date = entry.BusinessDate,
+        Sequence = entry.BusinessSequence,
+        Amount = entry.Amount,
+        CashEffect = entry.CashEffect,
+        IsReversed = entry.Status == LedgerEntryStatus.Reversed,
+        RelatedCashAdjustmentId = entry.RelatedCashAdjustmentId,
+        Note = entry.Note,
+        Version = entry.Version
+    };
 
     internal static BusinessFact From(CashAdjustment adjustment) => new()
     {

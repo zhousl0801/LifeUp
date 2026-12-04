@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using LifeUp.Application.Assets;
 using LifeUp.Application.Funds;
+using LifeUp.Application.History;
 using LifeUp.Application.Gold;
 using LifeUp.Application.Stocks;
 using LifeUp.Application.Ledgers;
@@ -23,6 +24,7 @@ public sealed class QuoteRefreshService
     private readonly IFundQuoteProvider? _fundQuoteProvider;
     private readonly IGoldQuoteProvider? _goldQuoteProvider;
     private readonly IStockQuoteProvider? _stockQuoteProvider;
+    private readonly DerivedReadCache? _cache;
 
     public QuoteRefreshService(
         ILedgerRepository ledgerRepository,
@@ -35,7 +37,8 @@ public sealed class QuoteRefreshService
         ILogger<QuoteRefreshService> logger,
         IFundQuoteProvider? fundQuoteProvider = null,
         IGoldQuoteProvider? goldQuoteProvider = null,
-        IStockQuoteProvider? stockQuoteProvider = null)
+        IStockQuoteProvider? stockQuoteProvider = null,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _fundService = fundService;
@@ -48,6 +51,7 @@ public sealed class QuoteRefreshService
         _fundQuoteProvider = fundQuoteProvider;
         _goldQuoteProvider = goldQuoteProvider;
         _stockQuoteProvider = stockQuoteProvider;
+        _cache = cache;
     }
 
     public Task<QuoteRefreshRunDto?> RefreshAsync(
@@ -106,7 +110,7 @@ public sealed class QuoteRefreshService
                 ? await _ledgerRepository.GetStockPositionsAsync(ledger.Id, cancellationToken)
                 : [];
 
-            // HTTP 预取先并行完成，落库仍按持仓顺序串行，避免多个请求争抢同一账本版本。
+            // HTTP 预取并行完成，再使用同一份账本快照处理行情。
             var fundQuotesTask = PrefetchFundQuotesAsync(positions, cancellationToken);
             var goldQuoteTask = gold is null || _goldQuoteProvider is null
                 ? Task.FromResult<ExternalGoldQuote?>(null)
@@ -130,118 +134,148 @@ public sealed class QuoteRefreshService
                 gold is not null,
                 stocks.Count);
 
-            foreach (var position in positions)
+            LedgerReplayData? committedData = null;
+            if (positions.Count > 0 || gold is not null || stocks.Count > 0)
             {
-                var prefetchedQuote = string.IsNullOrWhiteSpace(position.Code)
-                    ? null
-                    : fundQuotes.GetValueOrDefault(position.Code);
-                var (result, attempts) = await RefreshWithRetryAsync(
-                    $"基金「{position.DisplayName}」",
-                    usePrefetched => _fundService.RefreshQuoteAsync(
+                var data = await _ledgerRepository.GetReplayDataAsync(ledger.Id, cancellationToken);
+                var batch = new QuoteRefreshBatch(data);
+
+                try
+                {
+                    await RefreshItemsAsync(batch);
+                    await batch.CommitAsync(_ledgerRepository, _dates, cancellationToken);
+                    committedData = data;
+                }
+                catch (Exception exception) when (exception is ConcurrencyConflictException or HistoryValidationException
+                    or ArgumentException or InvalidOperationException)
+                {
+                    // A rejected batch commits nothing. Retry individually to retain per-item errors and progress.
+                    _ledgerRepository.DiscardChanges();
+                    items.Clear();
+                    errors.Clear();
+                    _logger.LogWarning(exception, "行情批量提交失败，按持仓重新刷新。");
+                    await RefreshItemsAsync(null);
+                }
+            }
+
+            async Task RefreshItemsAsync(QuoteRefreshBatch? batch)
+            {
+                foreach (var position in positions)
+                {
+                    var prefetchedQuote = string.IsNullOrWhiteSpace(position.Code)
+                        ? null
+                        : fundQuotes.GetValueOrDefault(position.Code);
+                    var (result, attempts) = await RefreshWithRetryAsync(
+                        $"基金「{position.DisplayName}」",
+                        usePrefetched => _fundService.RefreshQuoteCoreAsync(
+                            position.Id,
+                            cancellationToken,
+                            confirmDueBuys: false,
+                            usePrefetched ? prefetchedQuote : null,
+                            batch),
+                        retryCount,
+                        retryDelay,
+                        cancellationToken);
+                    var success = result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created;
+                    var error = success ? null : string.Join(" ", result.Errors);
+                    var item = new QuoteRefreshItemDto(
+                        "fund",
                         position.Id,
-                        cancellationToken,
-                        confirmDueBuys: false,
-                        usePrefetched ? prefetchedQuote : null),
-                    retryCount,
-                    retryDelay,
-                    cancellationToken);
-                var success = result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created;
-                var error = success ? null : string.Join(" ", result.Errors);
-                var item = new QuoteRefreshItemDto(
-                    "fund",
-                    position.Id,
-                    position.DisplayName,
-                    position.Code,
-                    position.Platform,
-                    success,
-                    success && result.Result?.Updated == true,
-                    attempts,
-                    success ? result.Result?.Source : null,
-                    success ? result.Result?.NetValue : null,
-                    success ? result.Result?.EffectiveDate : null,
-                    success ? result.Result?.LastAttemptAt : _dates.UtcNow,
-                    error);
-                items.Add(item);
+                        position.DisplayName,
+                        position.Code,
+                        position.Platform,
+                        success,
+                        success && result.Result?.Updated == true,
+                        attempts,
+                        success ? result.Result?.Source : null,
+                        success ? result.Result?.NetValue : null,
+                        success ? result.Result?.EffectiveDate : null,
+                        success ? result.Result?.LastAttemptAt : _dates.UtcNow,
+                        error);
+                    items.Add(item);
 
-                if (!success)
-                {
-                    errors.Add($"{position.DisplayName}：{error}");
+                    if (!success)
+                    {
+                        errors.Add($"{position.DisplayName}：{error}");
+                    }
                 }
-            }
 
-            if (gold is not null)
-            {
-                var (result, attempts) = await RefreshWithRetryAsync(
-                    "积存金报价",
-                    usePrefetched => _goldService.RefreshQuoteAsync(
-                        cancellationToken,
-                        usePrefetched ? goldQuote : null),
-                    retryCount,
-                    retryDelay,
-                    cancellationToken);
-                var success = result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created;
-                var error = success ? null : string.Join(" ", result.Errors);
-                var item = new QuoteRefreshItemDto(
-                    "gold",
-                    null,
-                    "积存金报价",
-                    null,
-                    null,
-                    success,
-                    success && result.Result?.Updated == true,
-                    attempts,
-                    success ? result.Result?.Source : null,
-                    success ? result.Result?.Quote : null,
-                    success ? result.Result?.QuoteDate : null,
-                    success ? result.Result?.LastAttemptAt : _dates.UtcNow,
-                    error);
-                items.Add(item);
-
-                if (!success)
+                if (gold is not null)
                 {
-                    errors.Add($"积存金报价：{error}");
-                }
-            }
+                    var (result, attempts) = await RefreshWithRetryAsync(
+                        "积存金报价",
+                        usePrefetched => _goldService.RefreshQuoteCoreAsync(
+                            cancellationToken,
+                            usePrefetched ? goldQuote : null,
+                            batch),
+                        retryCount,
+                        retryDelay,
+                        cancellationToken);
+                    var success = result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created;
+                    var error = success ? null : string.Join(" ", result.Errors);
+                    var item = new QuoteRefreshItemDto(
+                        "gold",
+                        null,
+                        "积存金报价",
+                        null,
+                        null,
+                        success,
+                        success && result.Result?.Updated == true,
+                        attempts,
+                        success ? result.Result?.Source : null,
+                        success ? result.Result?.Quote : null,
+                        success ? result.Result?.QuoteDate : null,
+                        success ? result.Result?.LastAttemptAt : _dates.UtcNow,
+                        error);
+                    items.Add(item);
 
-            foreach (var stock in stocks)
-            {
-                var prefetchedQuote = stockQuotes.GetValueOrDefault((stock.Market, stock.Code));
-                var (result, attempts) = await RefreshWithRetryAsync(
-                    $"股票「{stock.DisplayName}」",
-                    usePrefetched => _stockService.RefreshQuoteAsync(
+                    if (!success)
+                    {
+                        errors.Add($"积存金报价：{error}");
+                    }
+                }
+
+                foreach (var stock in stocks)
+                {
+                    var prefetchedQuote = stockQuotes.GetValueOrDefault((stock.Market, stock.Code));
+                    var (result, attempts) = await RefreshWithRetryAsync(
+                        $"股票「{stock.DisplayName}」",
+                        usePrefetched => _stockService.RefreshQuoteCoreAsync(
+                            stock.Id,
+                            cancellationToken,
+                            usePrefetched ? prefetchedQuote : null,
+                            batch),
+                        retryCount,
+                        retryDelay,
+                        cancellationToken);
+                    var success = result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created;
+                    var error = success ? null : string.Join(" ", result.Errors);
+                    var item = new QuoteRefreshItemDto(
+                        "stock",
                         stock.Id,
-                        cancellationToken,
-                        usePrefetched ? prefetchedQuote : null),
-                    retryCount,
-                    retryDelay,
-                    cancellationToken);
-                var success = result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created;
-                var error = success ? null : string.Join(" ", result.Errors);
-                var item = new QuoteRefreshItemDto(
-                    "stock",
-                    stock.Id,
-                    stock.DisplayName,
-                    stock.Code,
-                    null,
-                    success,
-                    success && result.Result?.Updated == true,
-                    attempts,
-                    success ? result.Result?.Source : null,
-                    success ? result.Result?.Price : null,
-                    success ? result.Result?.PriceDate : null,
-                    success ? result.Result?.LastAttemptAt : _dates.UtcNow,
-                    error);
-                items.Add(item);
+                        stock.DisplayName,
+                        stock.Code,
+                        null,
+                        success,
+                        success && result.Result?.Updated == true,
+                        attempts,
+                        success ? result.Result?.Source : null,
+                        success ? result.Result?.Price : null,
+                        success ? result.Result?.PriceDate : null,
+                        success ? result.Result?.LastAttemptAt : _dates.UtcNow,
+                        error);
+                    items.Add(item);
 
-                if (!success)
-                {
-                    errors.Add($"{stock.DisplayName}：{error}");
+                    if (!success)
+                    {
+                        errors.Add($"{stock.DisplayName}：{error}");
+                    }
                 }
             }
 
             if (includeFunds)
             {
-                var confirmedBuys = await _fundService.ConfirmDueBuysAsync(cancellationToken);
+                var confirmedBuys = await _fundService.ConfirmDueBuysAsync(committedData, cancellationToken);
                 if (confirmedBuys > 0)
                 {
                     _logger.LogInformation("行情刷新后自动确认基金买入 {Count} 笔。", confirmedBuys);
@@ -280,6 +314,7 @@ public sealed class QuoteRefreshService
         }
         catch (Exception exception)
         {
+            _ledgerRepository.DiscardChanges();
             var completedAt = _dates.UtcNow;
             var run = BuildRun(
                 trigger,
@@ -302,7 +337,31 @@ public sealed class QuoteRefreshService
 
     public async Task<QuoteStatusDto> GetStatusAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _dates.Today;
+        var key = $"quote-status:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        if (_cache is null || !_cache.TryGet<IReadOnlyList<QuoteStatusItemDto>>(key, out var items))
+        {
+            items = await LoadStatusItemsAsync(today, cancellationToken);
+            _cache?.Set(key, items);
+        }
+
+        var snapshot = _monitor.Snapshot();
+        var interval = _options.IntervalSeconds > 0 ? _options.IntervalSeconds : 3600;
+
+        return new QuoteStatusDto(
+            snapshot.SchedulerEnabled,
+            snapshot.IntervalSeconds > 0 ? snapshot.IntervalSeconds : interval,
+            snapshot.NextRunAt,
+            snapshot.IsRunning,
+            snapshot.LastRun,
+            items,
+            _dates.UtcNow);
+    }
+
+    private async Task<IReadOnlyList<QuoteStatusItemDto>> LoadStatusItemsAsync(
+        DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
         var items = new List<QuoteStatusItemDto>();
 
         if (ledger is not null)
@@ -322,7 +381,7 @@ public sealed class QuoteRefreshService
                 position.LastQuoteAttemptAt,
                 position.LastQuoteSource,
                 position.LastQuoteError,
-                FundStatus(position))));
+                FundStatus(position, today))));
 
             items.Add(gold is null
                 ? new QuoteStatusItemDto(
@@ -348,7 +407,7 @@ public sealed class QuoteRefreshService
                     gold.LastQuoteAttemptAt,
                     gold.LastQuoteSource,
                     gold.LastQuoteError,
-                    GoldStatus(gold)));
+                    GoldStatus(gold, today)));
 
             items.AddRange(stocks.Select(position => new QuoteStatusItemDto(
                 "stock",
@@ -361,20 +420,10 @@ public sealed class QuoteRefreshService
                 position.LastQuoteAttemptAt,
                 position.LastQuoteSource,
                 position.LastQuoteError,
-                StockStatus(position))));
+                StockStatus(position, today))));
         }
 
-        var snapshot = _monitor.Snapshot();
-        var interval = _options.IntervalSeconds > 0 ? _options.IntervalSeconds : 3600;
-
-        return new QuoteStatusDto(
-            snapshot.SchedulerEnabled,
-            snapshot.IntervalSeconds > 0 ? snapshot.IntervalSeconds : interval,
-            snapshot.NextRunAt,
-            snapshot.IsRunning,
-            snapshot.LastRun,
-            items,
-            _dates.UtcNow);
+        return items;
     }
 
     public int RetryCount => Math.Clamp(_options.RetryCount, 0, 5);
@@ -596,7 +645,7 @@ public sealed class QuoteRefreshService
             errors.Distinct().ToList());
     }
 
-    private string FundStatus(FundPosition position)
+    private string FundStatus(FundPosition position, DateOnly today)
     {
         if (string.IsNullOrWhiteSpace(position.Code))
         {
@@ -613,10 +662,10 @@ public sealed class QuoteRefreshService
             return "never";
         }
 
-        return position.NetValueDate < _dates.Today.AddDays(-7) ? "stale" : "fresh";
+        return position.NetValueDate < today.AddDays(-7) ? "stale" : "fresh";
     }
 
-    private string GoldStatus(GoldHolding holding)
+    private string GoldStatus(GoldHolding holding, DateOnly today)
     {
         if (!string.IsNullOrWhiteSpace(holding.LastQuoteError))
         {
@@ -628,10 +677,10 @@ public sealed class QuoteRefreshService
             return "never";
         }
 
-        return holding.QuoteDate < _dates.Today.AddDays(-7) ? "stale" : "fresh";
+        return holding.QuoteDate < today.AddDays(-7) ? "stale" : "fresh";
     }
 
-    private string StockStatus(StockPosition position)
+    private string StockStatus(StockPosition position, DateOnly today)
     {
         if (string.IsNullOrWhiteSpace(position.Code))
         {
@@ -648,6 +697,6 @@ public sealed class QuoteRefreshService
             return "never";
         }
 
-        return position.PriceDate < _dates.Today.AddDays(-7) ? "stale" : "fresh";
+        return position.PriceDate < today.AddDays(-7) ? "stale" : "fresh";
     }
 }

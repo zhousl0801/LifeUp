@@ -4,17 +4,16 @@ using LifeUp.Application.History;
 namespace LifeUp.Infrastructure.Persistence;
 
 /// <summary>
-/// 只读回放数据的短缓存。仅用于 GET 查询；账本写入和备份恢复会立即失效。
+/// 只读回放数据和账本元数据的进程内缓存。账本、计划写入和备份恢复后立即失效。
 /// 同一账本的并发未命中会合并为一次加载，避免首页多个请求重复读取全部表。
 /// 缓存为进程内缓存；多实例部署需要改为分布式失效或缩短有效期。
 /// </summary>
 public sealed class ReplayDataCache
 {
-    // 略长于前端 15 秒读缓存，前端重新请求时通常还能命中；写入会立即失效。
-    private static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
 
-    private readonly ConcurrentDictionary<Guid, Entry> _entries = new();
-    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
+    private readonly ConcurrentDictionary<(Type Type, Guid LedgerId), Entry> _entries = new();
+    private readonly ConcurrentDictionary<(Type Type, Guid LedgerId), SemaphoreSlim> _gates = new();
     private readonly object _sync = new();
     private readonly TimeProvider _timeProvider;
     private long _version;
@@ -26,22 +25,32 @@ public sealed class ReplayDataCache
 
     public long Version => Volatile.Read(ref _version);
 
-    public async Task<LedgerReplayData> GetOrCreateAsync(
+    public Task<LedgerReplayData> GetOrCreateAsync(
         Guid ledgerId,
         Func<CancellationToken, Task<LedgerReplayData>> load,
         CancellationToken cancellationToken)
     {
-        if (TryRead(ledgerId, out var cached))
+        return GetOrCreateAsync<LedgerReplayData>(ledgerId, load, cancellationToken);
+    }
+
+    internal async Task<T> GetOrCreateAsync<T>(
+        Guid ledgerId,
+        Func<CancellationToken, Task<T>> load,
+        CancellationToken cancellationToken)
+    {
+        var key = (typeof(T), ledgerId);
+
+        if (TryRead<T>(key, out var cached))
         {
             return cached;
         }
 
-        var gate = _gates.GetOrAdd(ledgerId, _ => new SemaphoreSlim(1, 1));
+        var gate = _gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
 
         try
         {
-            if (TryRead(ledgerId, out cached))
+            if (TryRead<T>(key, out cached))
             {
                 return cached;
             }
@@ -55,7 +64,7 @@ public sealed class ReplayDataCache
             {
                 if (version == _version)
                 {
-                    _entries[ledgerId] = new Entry(_timeProvider.GetUtcNow().Add(Lifetime), data);
+                    _entries[key] = new Entry(_timeProvider.GetUtcNow().Add(Lifetime), data);
                 }
             }
 
@@ -71,22 +80,22 @@ public sealed class ReplayDataCache
     {
         lock (_sync)
         {
-            _version++;
             _entries.Clear();
+            Interlocked.Increment(ref _version);
         }
     }
 
-    private bool TryRead(Guid ledgerId, out LedgerReplayData data)
+    private bool TryRead<T>((Type Type, Guid LedgerId) key, out T data)
     {
-        if (_entries.TryGetValue(ledgerId, out var entry) && entry.ExpiresAt > _timeProvider.GetUtcNow())
+        if (_entries.TryGetValue(key, out var entry) && entry.ExpiresAt > _timeProvider.GetUtcNow())
         {
-            data = entry.Data;
+            data = (T)entry.Data!;
             return true;
         }
 
-        data = null!;
+        data = default!;
         return false;
     }
 
-    private sealed record Entry(DateTimeOffset ExpiresAt, LedgerReplayData Data);
+    private sealed record Entry(DateTimeOffset ExpiresAt, object? Data);
 }

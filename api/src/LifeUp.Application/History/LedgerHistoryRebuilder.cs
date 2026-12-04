@@ -36,10 +36,8 @@ public sealed class LedgerHistoryRebuilder
             throw new HistoryValidationException("该资产的起始持仓日期待确认，请先在历史核对中确认原始记录日期。");
         }
 
-        transaction.SetHistoryMetadata(date, priceDate, ledger.AllocateFactSequence());
         transaction.LinkCashAdjustment(adjustmentId);
-        await _repository.AddAssetTransactionAsync(transaction, cancellationToken);
-        var price = await AddPriceAsync(ledger, transaction, cancellationToken);
+        var price = await StageFactAsync(ledger, transaction, date, priceDate, cancellationToken);
 
         // 复用本次已经加载的账本快照，把新事实和行情补进去，避免 RebuildAsync 再读一遍全账本。
         var transactions = data.Transactions.Any(item => item.Id == transaction.Id)
@@ -55,6 +53,35 @@ public sealed class LedgerHistoryRebuilder
         };
 
         await RebuildAsync(ledger.Id, transaction.Id, cancellationToken, replayData: stagedData);
+    }
+
+    internal async Task StageQuotesAsync(
+        LedgerReplayData data, IReadOnlyList<AssetTransaction> quotes, CancellationToken cancellationToken)
+    {
+        var ledger = data.Ledger;
+        var transactions = data.Transactions.ToList();
+        var prices = data.Prices.ToList();
+
+        foreach (var quote in quotes)
+        {
+            if (await StageFactAsync(ledger, quote, quote.BusinessDate, quote.BusinessDate, cancellationToken) is { } price)
+            {
+                prices.Add(price);
+            }
+
+            transactions.Add(quote);
+        }
+
+        await RebuildAsync(ledger.Id, quotes[^1].Id, cancellationToken,
+            replayData: data with { Transactions = transactions, Prices = prices });
+    }
+
+    private async Task<PriceObservation?> StageFactAsync(
+        Ledger ledger, AssetTransaction transaction, DateOnly date, DateOnly? priceDate, CancellationToken cancellationToken)
+    {
+        transaction.SetHistoryMetadata(date, priceDate, ledger.AllocateFactSequence());
+        await _repository.AddAssetTransactionAsync(transaction, cancellationToken);
+        return await AddPriceAsync(ledger, transaction, cancellationToken);
     }
 
     public async Task<PriceObservation?> AddPriceAsync(Ledger ledger, AssetTransaction transaction, CancellationToken cancellationToken)
@@ -89,9 +116,10 @@ public sealed class LedgerHistoryRebuilder
 
         var result = new LedgerReplayCalculator().Calculate(data, facts, _dates.Today, currentDate: _dates.Today);
 
+        var adjustments = data.Adjustments.ToDictionary(item => item.Id);
         foreach (var replay in result.Adjustments)
         {
-            var adjustment = data.Adjustments.Single(item => item.Id == replay.Id);
+            var adjustment = adjustments[replay.Id];
 
             if (!confirmedImpact && adjustment.Id != changedId && adjustment.Difference != replay.Difference
                 && changed?.RelatedCashAdjustmentId != adjustment.Id)
@@ -111,16 +139,18 @@ public sealed class LedgerHistoryRebuilder
             data.Provident.RestoreProjection(result.ProvidentBalance ?? 0m, result.ProvidentBalanceDate, _dates.UtcNow);
         }
 
+        var funds = data.Positions.ToDictionary(item => item.Id);
         foreach (var fund in result.Funds)
         {
-            var position = data.Positions.Single(item => item.Id == fund.PositionId);
+            var position = funds[fund.PositionId.GetValueOrDefault()];
             position.RestoreProjection(fund.Quantity, fund.Cost, fund.RealizedProfit, fund.Price ?? position.NetValue,
                 fund.PriceDate ?? position.NetValueDate, _dates.UtcNow);
         }
 
+        var stocks = data.Stocks.ToDictionary(item => item.Id);
         foreach (var stock in result.Stocks)
         {
-            var position = data.Stocks.Single(item => item.Id == stock.PositionId);
+            var position = stocks[stock.PositionId.GetValueOrDefault()];
             position.RestoreProjection(stock.Quantity, stock.Cost, stock.RealizedProfit, stock.Price ?? position.Price,
                 stock.PriceDate ?? position.PriceDate, _dates.UtcNow);
         }
@@ -133,7 +163,7 @@ public sealed class LedgerHistoryRebuilder
 
         foreach (var replay in result.Adjustments)
         {
-            data.Adjustments.Single(item => item.Id == replay.Id).Recalculate(replay.PreviousBalance);
+            adjustments[replay.Id].Recalculate(replay.PreviousBalance);
         }
 
         return result;

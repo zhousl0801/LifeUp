@@ -15,6 +15,15 @@ public interface ILedgerRepository
 
     Task<LedgerReplayData> GetReplayDataReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<PriceObservation>> GetSupersededPricesAsync(Guid ledgerId, CancellationToken cancellationToken);
+
+    async Task<bool> HasLegacyRequestAsync(Guid ledgerId, Guid requestId, CancellationToken cancellationToken)
+        => await FindEntryByRequestIdAsync(ledgerId, requestId, cancellationToken) is not null
+            || await FindAssetTransactionByRequestIdAsync(ledgerId, requestId, cancellationToken) is not null;
+
+    Task<CashFactTail?> GetLatestOtherCashFactAsync(
+        Guid ledgerId, Guid entryId, DateOnly through, CancellationToken cancellationToken);
+
     Task AddPriceObservationAsync(PriceObservation price, CancellationToken cancellationToken);
 
     Task<PriceObservation?> GetLatestPriceObservationAsync(
@@ -41,13 +50,30 @@ public interface ILedgerRepository
         int page,
         int pageSize,
         string? sort = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? knownTotalCount = null);
+
+    Task<IReadOnlyList<EntryStatsRow>> GetEntryStatsRowsAsync(
+        Guid ledgerId,
+        DateOnly from,
+        DateOnly to,
+        DateOnly? previousFrom,
+        DateOnly? previousTo,
+        CancellationToken cancellationToken);
 
     Task<IReadOnlyList<AssetTransaction>> GetAllAssetTransactionsAsync(Guid ledgerId, CancellationToken cancellationToken);
 
     Task<bool> ExistsAsync(CancellationToken cancellationToken);
 
     Task<Ledger?> GetAsync(CancellationToken cancellationToken);
+
+    Task<Ledger?> GetReadOnlyAsync(CancellationToken cancellationToken) => GetAsync(cancellationToken);
+
+    Task<IReadOnlyList<EntryCategory>> GetCategoriesReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken)
+        => GetCategoriesAsync(ledgerId, cancellationToken);
+
+    Task<IReadOnlyList<FundGroup>> GetFundGroupsReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken)
+        => GetFundGroupsAsync(ledgerId, cancellationToken);
 
     Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
         DateOnly from,
@@ -63,6 +89,9 @@ public interface ILedgerRepository
     Task AddAsync(Ledger ledger, CashAccount cashAccount, CancellationToken cancellationToken);
 
     Task<LedgerEntry?> GetEntryAsync(Guid entryId, CancellationToken cancellationToken);
+
+    Task<LedgerEntry?> GetEntryForUpdateAsync(Guid entryId, CancellationToken cancellationToken)
+        => GetEntryAsync(entryId, cancellationToken);
 
     Task<LedgerEntry?> FindEntryByRequestIdAsync(Guid ledgerId, Guid requestId, CancellationToken cancellationToken);
 

@@ -89,6 +89,8 @@ internal sealed class LedgerEntryConfiguration : IEntityTypeConfiguration<Ledger
             .IsRequired();
 
         builder.HasIndex(entry => new { entry.LedgerId, entry.BusinessDate });
+        builder.HasIndex(entry => new { entry.LedgerId, entry.Status, entry.BusinessDate });
+        builder.HasIndex(entry => new { entry.LedgerId, entry.Kind, entry.Category });
 
         builder.HasIndex(entry => new { entry.LedgerId, entry.RequestId })
             .IsUnique();

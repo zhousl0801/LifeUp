@@ -68,11 +68,27 @@ public sealed class MutationExecutor
             captureBefore);
     }
 
-    public async Task<TResponse> ExecuteAsync<TResponse>(
+    public Task<TResponse> ExecuteAsync<TResponse>(
         string operation,
         Guid requestId,
         object request,
         Func<Task<TResponse>> execute,
+        Func<TResponse, bool> succeeded,
+        Func<TResponse, TResponse> replay,
+        Func<string, TResponse> conflict,
+        Func<string, TResponse> invalid,
+        CancellationToken cancellationToken,
+        Func<Guid, CancellationToken, Task<object?>>? captureBefore = null)
+    {
+        return ExecuteWithLedgerAsync(operation, requestId, request, _ => execute(), succeeded, replay,
+            conflict, invalid, cancellationToken, captureBefore);
+    }
+
+    internal async Task<TResponse> ExecuteWithLedgerAsync<TResponse>(
+        string operation,
+        Guid requestId,
+        object request,
+        Func<Ledger?, Task<TResponse>> execute,
         Func<TResponse, bool> succeeded,
         Func<TResponse, TResponse> replay,
         Func<string, TResponse> conflict,
@@ -89,7 +105,7 @@ public sealed class MutationExecutor
 
         if (ledger is null)
         {
-            return await execute();
+            return await execute(null);
         }
 
         var fingerprint = Fingerprint(request);
@@ -106,8 +122,7 @@ public sealed class MutationExecutor
         }
 
         // Pre-G0 records have no complete request snapshot. Never infer a match or apply twice.
-        if (await _ledgerRepository.FindEntryByRequestIdAsync(ledger.Id, requestId, cancellationToken) is not null
-            || await _ledgerRepository.FindAssetTransactionByRequestIdAsync(ledger.Id, requestId, cancellationToken) is not null)
+        if (await _ledgerRepository.HasLegacyRequestAsync(ledger.Id, requestId, cancellationToken))
         {
             return conflict("该历史请求已入账，缺少完整请求快照，请查看原记录，勿重复保存。");
         }
@@ -121,7 +136,7 @@ public sealed class MutationExecutor
         {
             try
             {
-                result = await execute();
+                result = await execute(ledger);
                 break;
             }
             catch (DuplicateFactSequenceException exception) when (attempt < 2)

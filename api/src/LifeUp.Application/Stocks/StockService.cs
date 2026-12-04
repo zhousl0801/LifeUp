@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using LifeUp.Application.Assets;
 using LifeUp.Application.History;
 using LifeUp.Application.Ledgers;
@@ -11,6 +12,7 @@ namespace LifeUp.Application.Stocks;
 public sealed class StockService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _businessDateProvider;
     private readonly IStockQuoteProvider? _quoteProvider;
 
@@ -24,16 +26,27 @@ public sealed class StockService
     public StockService(
         ILedgerRepository ledgerRepository,
         BusinessDateProvider businessDateProvider,
-        IStockQuoteProvider? quoteProvider)
+        IStockQuoteProvider? quoteProvider,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
+        _cache = cache;
         _quoteProvider = quoteProvider;
     }
 
-    public async Task<StockOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
+    public Task<StockOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _businessDateProvider.Today;
+        var cacheKey = $"stock-overview:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? BuildStockOverviewAsync(today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => BuildStockOverviewAsync(today, cancellationToken));
+    }
+
+    private async Task<StockOverviewDto?> BuildStockOverviewAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -60,8 +73,8 @@ public sealed class StockService
         var replay = new LedgerReplayCalculator().Calculate(
             replayData,
             BusinessFact.From(replayData),
-            _businessDateProvider.Today,
-            currentDate: _businessDateProvider.Today);
+            today,
+            currentDate: today);
         var replayStates = replay.Stocks
             .Where(item => item.PositionId is not null)
             .ToDictionary(item => item.PositionId!.Value);
@@ -525,12 +538,22 @@ public sealed class StockService
         }
     }
 
-    public async Task<AssetOperationResult<StockQuoteRefreshDto>> RefreshQuoteAsync(
+    public Task<AssetOperationResult<StockQuoteRefreshDto>> RefreshQuoteAsync(
         Guid positionId,
         CancellationToken cancellationToken,
         ExternalStockQuote? prefetchedQuote = null)
     {
-        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
+        return RefreshQuoteCoreAsync(positionId, cancellationToken, prefetchedQuote, batch: null);
+    }
+
+    internal async Task<AssetOperationResult<StockQuoteRefreshDto>> RefreshQuoteCoreAsync(
+        Guid positionId,
+        CancellationToken cancellationToken,
+        ExternalStockQuote? prefetchedQuote,
+        QuoteRefreshBatch? batch,
+        ExceptionDispatchInfo? prefetchError = null)
+    {
+        var ledger = batch?.Data.Ledger ?? await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -542,10 +565,12 @@ public sealed class StockService
             return AssetOperationResult<StockQuoteRefreshDto>.Unavailable("未配置股票行情服务。");
         }
 
-        var position = await _ledgerRepository.GetStockPositionForUpdateAsync(
-            ledger.Id,
-            positionId,
-            cancellationToken);
+        var position = batch is null
+            ? await _ledgerRepository.GetStockPositionForUpdateAsync(
+                ledger.Id,
+                positionId,
+                cancellationToken)
+            : batch.Data.Stocks.SingleOrDefault(item => item.Id == positionId);
 
         if (position is null)
         {
@@ -556,6 +581,7 @@ public sealed class StockService
 
         try
         {
+            prefetchError?.Throw();
             var quote = prefetchedQuote ?? await _quoteProvider.GetLatestAsync(position.Market, position.Code, cancellationToken);
             var dateErrors = AssetValidation.ValidateValueDate(quote.PriceDate, _businessDateProvider.Today);
 
@@ -570,11 +596,19 @@ public sealed class StockService
                 : quote.PreviousCloseDate is DateOnly providedDate && providedDate < quote.PriceDate
                     ? providedDate
                     : PreviousTradingDay(quote.PriceDate);
-            var latest = await _ledgerRepository.GetLatestPriceObservationAsync(
-                ledger.Id,
-                AssetType.Stock,
-                position.Id,
-                cancellationToken);
+
+            if (batch is not null)
+            {
+                StockPosition.ValidateQuote(quote.Price, quote.PriceDate, previousClose, previousCloseDate);
+            }
+
+            var latest = batch is null
+                ? await _ledgerRepository.GetLatestPriceObservationAsync(
+                    ledger.Id,
+                    AssetType.Stock,
+                    position.Id,
+                    cancellationToken)
+                : batch.GetLatest(AssetType.Stock, position.Id);
             var updated = latest is null
                 || latest.Price != quote.Price
                 || latest.EffectiveDate != quote.PriceDate
@@ -592,21 +626,38 @@ public sealed class StockService
                     now,
                     quote.Source);
 
-                await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).StageAsync(
-                    ledger,
-                    transaction,
-                    quote.PriceDate,
-                    quote.PriceDate,
-                    null,
-                    cancellationToken);
+                if (batch is null)
+                {
+                    await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).StageAsync(
+                        ledger,
+                        transaction,
+                        quote.PriceDate,
+                        quote.PriceDate,
+                        null,
+                        cancellationToken);
+                }
+                else
+                {
+                    batch.AddQuote(transaction);
+                }
             }
 
-            position.RecordQuote(
+            void RecordQuote() => position.RecordQuote(
                 quote.Price,
                 quote.PriceDate,
                 previousClose,
                 previousCloseDate,
                 now);
+
+            if (batch is null)
+            {
+                RecordQuote();
+            }
+            else
+            {
+                batch.RestoreStockQuote(RecordQuote);
+            }
+
             position.RecordQuoteSyncAttempt(now, quote.Source, null);
 
             if (updated)
@@ -615,7 +666,14 @@ public sealed class StockService
                 ledger.Touch(now);
             }
 
-            await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            if (batch is null)
+            {
+                await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                batch.HasChanges = true;
+            }
 
             return AssetOperationResult<StockQuoteRefreshDto>.Success(new StockQuoteRefreshDto(
                 position.Id,
@@ -636,6 +694,15 @@ public sealed class StockService
         catch (Exception exception) when (exception is QuoteUnavailableException or HttpRequestException or TaskCanceledException
             or ArgumentException or InvalidOperationException or HistoryValidationException)
         {
+            if (batch is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                position.RecordQuoteSyncAttempt(now, null, Shorten(exception.Message));
+                batch.HasChanges = true;
+
+                return AssetOperationResult<StockQuoteRefreshDto>.Unavailable(exception.Message);
+            }
+
             // 先丢弃本次可能已暂存的行情交易与观察记录，避免失败状态下误提交脏数据。
             _ledgerRepository.DiscardChanges();
             var trackedPosition = await _ledgerRepository.GetStockPositionForUpdateAsync(ledger.Id, positionId, cancellationToken);
@@ -666,7 +733,7 @@ public sealed class StockService
 
     public async Task<AssetOperationResult<StockQuoteRefreshBatchDto>> RefreshAllAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -676,18 +743,49 @@ public sealed class StockService
         var positions = await _ledgerRepository.GetStockPositionsAsync(ledger.Id, cancellationToken);
         var items = new List<StockQuoteRefreshDto>();
         var errors = new List<string>();
+        using var gate = new SemaphoreSlim(4, 4);
+        var quotes = await Task.WhenAll(positions.Select(PrefetchAsync));
 
-        foreach (var position in positions)
+        LedgerReplayData? committedData = null;
+        if (positions.Count > 0 && _quoteProvider is not null)
         {
-            var result = await RefreshQuoteAsync(position.Id, cancellationToken);
-
-            if (result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created && result.Result is not null)
+            try
             {
-                items.Add(result.Result);
+                var data = await _ledgerRepository.GetReplayDataAsync(ledger.Id, cancellationToken);
+                var batch = new QuoteRefreshBatch(data);
+                await ApplyQuotesAsync(batch);
+                await batch.CommitAsync(_ledgerRepository, _businessDateProvider, cancellationToken);
+                committedData = data;
             }
-            else
+            catch (Exception exception) when (exception is ConcurrencyConflictException or HistoryValidationException
+                or ArgumentException or InvalidOperationException)
             {
-                errors.Add($"{position.DisplayName}：{string.Join(" ", result.Errors)}");
+                // Roll back the failed batch and apply the prefetched quotes one at a time.
+                _ledgerRepository.DiscardChanges();
+                items.Clear();
+                errors.Clear();
+            }
+        }
+
+        if (committedData is null)
+        {
+            await ApplyQuotesAsync(batch: null);
+        }
+        else
+        {
+            // Stock projections include previous close only after the batch has replayed its quotes.
+            var positionsById = committedData.Stocks.ToDictionary(position => position.Id);
+            for (var index = 0; index < items.Count; index++)
+            {
+                var item = items[index];
+                var position = positionsById[item.PositionId];
+                items[index] = item with
+                {
+                    PreviousClose = position.PreviousClose,
+                    PreviousCloseDate = position.PreviousCloseDate,
+                    Value = position.Value,
+                    CashBalance = committedData.Ledger.CashAccount?.Balance ?? 0m
+                };
             }
         }
 
@@ -698,6 +796,50 @@ public sealed class StockService
             items.Count(item => item.Updated),
             items,
             errors));
+
+        async Task<(ExternalStockQuote? Quote, ExceptionDispatchInfo? Error)> PrefetchAsync(StockPosition position)
+        {
+            if (_quoteProvider is null)
+            {
+                return (null, null);
+            }
+
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                var quote = await _quoteProvider.GetLatestAsync(position.Market, position.Code, cancellationToken);
+                return (quote, null);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+                && (exception is QuoteUnavailableException or HttpRequestException or TaskCanceledException
+                    or ArgumentException or InvalidOperationException or HistoryValidationException))
+            {
+                return (null, ExceptionDispatchInfo.Capture(exception));
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        async Task ApplyQuotesAsync(QuoteRefreshBatch? batch)
+        {
+            for (var index = 0; index < positions.Count; index++)
+            {
+                var position = positions[index];
+                var (quote, error) = quotes[index];
+                var result = await RefreshQuoteCoreAsync(position.Id, cancellationToken, quote, batch, error);
+
+                if (result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created && result.Result is not null)
+                {
+                    items.Add(result.Result);
+                }
+                else
+                {
+                    errors.Add($"{position.DisplayName}：{string.Join(" ", result.Errors)}");
+                }
+            }
+        }
     }
 
     private static Dictionary<Guid, decimal> CalculateTodayProfits(

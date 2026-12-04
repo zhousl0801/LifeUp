@@ -9,14 +9,17 @@ namespace LifeUp.Application.Provident;
 public sealed class ProvidentFundService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _businessDateProvider;
 
     public ProvidentFundService(
         ILedgerRepository ledgerRepository,
-        BusinessDateProvider businessDateProvider)
+        BusinessDateProvider businessDateProvider,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
+        _cache = cache;
     }
 
     public Task<ProvidentOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
@@ -24,9 +27,18 @@ public sealed class ProvidentFundService
         return GetOverviewAsync(null, cancellationToken);
     }
 
-    public async Task<ProvidentOverviewDto?> GetOverviewAsync(DateOnly? month, CancellationToken cancellationToken)
+    public Task<ProvidentOverviewDto?> GetOverviewAsync(DateOnly? month, CancellationToken cancellationToken)
     {
         var today = _businessDateProvider.Today;
+        var (monthStart, _) = EntryPeriodRange.For(EntryPeriod.Month, month ?? today);
+        var cacheKey = $"provident-overview:{monthStart.DayNumber}:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? BuildProvidentOverviewAsync(monthStart, today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => BuildProvidentOverviewAsync(monthStart, today, cancellationToken));
+    }
+
+    private async Task<ProvidentOverviewDto?> BuildProvidentOverviewAsync(DateOnly monthStart, DateOnly today, CancellationToken cancellationToken)
+    {
         var snapshot = await _ledgerRepository.GetProvidentReadSnapshotAsync(today, cancellationToken);
 
         if (snapshot is null)
@@ -34,7 +46,7 @@ public sealed class ProvidentFundService
             return null;
         }
 
-        var (monthFrom, monthTo) = EntryPeriodRange.For(EntryPeriod.Month, month ?? today);
+        var (monthFrom, monthTo) = EntryPeriodRange.For(EntryPeriod.Month, monthStart);
         var (yearFrom, yearTo) = EntryPeriodRange.For(EntryPeriod.Year, monthFrom);
         var transactions = snapshot.Transactions.ToDictionary(transaction => transaction.Id);
         var anchors = snapshot.Anchors.Select(BusinessFact.From).ToDictionary(anchor => anchor.Id);

@@ -17,6 +17,7 @@ internal sealed class MutationReceiptConfiguration : IEntityTypeConfiguration<Mu
         builder.Property(receipt => receipt.ResponseJson).HasColumnName("response_json").HasColumnType("jsonb").IsRequired();
         builder.Property(receipt => receipt.BeforeJson).HasColumnName("before_json").HasColumnType("jsonb");
         builder.Property(receipt => receipt.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz");
+        builder.HasIndex(receipt => new { receipt.LedgerId, receipt.Operation, receipt.CreatedAt });
         builder.HasOne<Ledger>().WithMany().HasForeignKey(receipt => receipt.LedgerId).OnDelete(DeleteBehavior.Cascade);
     }
 }

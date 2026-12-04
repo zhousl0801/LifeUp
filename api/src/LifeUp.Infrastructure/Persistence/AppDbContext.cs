@@ -11,7 +11,10 @@ public sealed class AppDbContext : DbContext
     public AppDbContext(DbContextOptions<AppDbContext> options)
         : base(options)
     {
+        Options = options;
     }
+
+    internal DbContextOptions<AppDbContext> Options { get; }
 
     public DbSet<PriceObservation> PriceObservations => Set<PriceObservation>();
 

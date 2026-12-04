@@ -46,20 +46,28 @@ public sealed class CapitalDefaultResolver
         return resolved.Effective;
     }
 
-    public async Task<CapitalResolvedInputs> ResolveWithExpensesAsync(
+    public Task<CapitalResolvedInputs> ResolveWithExpensesAsync(
         Ledger ledger,
         CapitalGoal? goal,
         CancellationToken cancellationToken)
     {
+        return ResolveWithExpensesAsync(ledger, goal, _dates.Today, cancellationToken);
+    }
+
+    internal async Task<CapitalResolvedInputs> ResolveWithExpensesAsync(
+        Ledger ledger,
+        CapitalGoal? goal,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
         goal = goal?.Normalize();
-        var today = _dates.Today;
         var currentMonth = new DateOnly(today.Year, today.Month, 1);
         var start = ledger.StartDate;
         var elapsedMonths = (today.Year - start.Year) * 12 + today.Month - start.Month;
         var windowMonths = Math.Clamp(elapsedMonths - (start.Day == 1 ? 0 : 1), 0, 12);
         var windowStart = currentMonth.AddMonths(-windowMonths);
         var data = await _ledgerRepository.GetReplayDataReadOnlyAsync(ledger.Id, cancellationToken);
-        var ledgerCategories = await _ledgerRepository.GetCategoriesAsync(ledger.Id, cancellationToken);
+        var ledgerCategories = await _ledgerRepository.GetCategoriesReadOnlyAsync(ledger.Id, cancellationToken);
         var categoryTotals = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var incomeTotal = 0m;
         var actualMonthExpense = 0m;

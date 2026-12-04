@@ -6,6 +6,7 @@ namespace LifeUp.Application.Capital;
 public sealed class CapitalGoalService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly LedgerService _ledgerService;
     private readonly TrendService _trendService;
     private readonly MonthChangeService _monthChangeService;
@@ -20,7 +21,8 @@ public sealed class CapitalGoalService
         MonthChangeService monthChangeService,
         CapitalDefaultResolver defaultResolver,
         CapitalProjectionCalculator calculator,
-        BusinessDateProvider dates)
+        BusinessDateProvider dates,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _ledgerService = ledgerService;
@@ -29,18 +31,28 @@ public sealed class CapitalGoalService
         _defaultResolver = defaultResolver;
         _calculator = calculator;
         _dates = dates;
+        _cache = cache;
     }
 
-    public async Task<CapitalOverviewDto?> GetAsync(CancellationToken cancellationToken)
+    public Task<CapitalOverviewDto?> GetAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _dates.Today;
+        var cacheKey = $"capital:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? GetCurrentGoalAsync(today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => GetCurrentGoalAsync(today, cancellationToken));
+    }
+
+    private async Task<CapitalOverviewDto?> GetCurrentGoalAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
             return null;
         }
 
-        return await BuildOverviewAsync(ledger, ledger.GetCapitalGoal(), cancellationToken);
+        return await BuildOverviewAsync(ledger, ledger.GetCapitalGoal(), today, cancellationToken);
     }
 
     public async Task<CapitalOverviewDto?> SaveAsync(CapitalGoal? goal, CancellationToken cancellationToken)
@@ -57,7 +69,7 @@ public sealed class CapitalGoalService
             await _ledgerRepository.SaveChangesAsync(cancellationToken);
         }
 
-        return await BuildOverviewAsync(ledger, goal, cancellationToken);
+        return await BuildOverviewAsync(ledger, goal, _dates.Today, cancellationToken);
     }
 
     public async Task<CapitalOverviewDto?> PreviewAsync(CapitalGoal? goal, CancellationToken cancellationToken)
@@ -69,18 +81,19 @@ public sealed class CapitalGoalService
             return null;
         }
 
-        return await BuildOverviewAsync(ledger, goal, cancellationToken);
+        return await BuildOverviewAsync(ledger, goal, _dates.Today, cancellationToken);
     }
 
     private async Task<CapitalOverviewDto> BuildOverviewAsync(
         Ledger ledger,
         CapitalGoal? goal,
+        DateOnly today,
         CancellationToken cancellationToken)
     {
         goal = goal?.Normalize();
-        var overview = await _ledgerService.GetOverviewAsync(cancellationToken)
+        var overview = await _ledgerService.GetOverviewAsync(today, cancellationToken)
             ?? throw new InvalidOperationException("账本概览不可用。");
-        var resolved = await _defaultResolver.ResolveWithExpensesAsync(ledger, goal, cancellationToken);
+        var resolved = await _defaultResolver.ResolveWithExpensesAsync(ledger, goal, today, cancellationToken);
         var effective = resolved.Effective;
         var cash = overview.Cash.Amount ?? 0m;
         var investment = (overview.Fund.Amount ?? 0m)
@@ -100,7 +113,7 @@ public sealed class CapitalGoalService
         var isLean = activeMode == "lean";
         var withdrawalRatePercent = goal?.SafeWithdrawalRatePercent ?? CapitalProjectionCalculator.DefaultSafeWithdrawalRatePercent;
         var standardInput = new CapitalProjectionInput(
-            _dates.Today,
+            today,
             cash,
             investment,
             provident,
@@ -128,7 +141,7 @@ public sealed class CapitalGoalService
         var lean = BuildFireMode(resolved.LeanMonthlyExpense, resolved.LeanExpenseSource, monthlyPassive, leanProjection);
         var hasCustomTarget = goalMode == "custom" && goal?.TargetAmount is not null;
         var trend = activeProjection.TargetAmount > 0m || hasCustomTarget
-            ? await _trendService.GetAsync(TrendRange.All, cancellationToken)
+            ? await _trendService.GetAsync(TrendRange.All, today, cancellationToken)
             : null;
         var trendPoints = trend?.Points ?? [];
         var fireMilestones = FireMilestoneBuilder.Build(
@@ -149,7 +162,7 @@ public sealed class CapitalGoalService
         var milestones = hasCustomTarget && goal?.TargetAmount is decimal target
             ? BuildCustomMilestones(target, trendPoints, current.CoverageComplete)
             : [];
-        var actual = await BuildActualMonthAsync(effective, resolved.ActualMonthExpense, cancellationToken);
+        var actual = await BuildActualMonthAsync(effective, resolved.ActualMonthExpense, today, cancellationToken);
         var projectionDto = new CapitalProjectionDto(
             projection.Status,
             projection.TargetAmount,
@@ -222,12 +235,13 @@ public sealed class CapitalGoalService
     private async Task<CapitalActualMonthDto> BuildActualMonthAsync(
         CapitalEffectiveInputs effective,
         decimal actualExpense,
+        DateOnly today,
         CancellationToken cancellationToken)
     {
-        var change = await _monthChangeService.GetAsync(ChangeScope.Month, cancellationToken);
+        var change = await _monthChangeService.GetAsync(ChangeScope.Month, today, cancellationToken);
         var isComplete = change?.HasComparableData ?? false;
         var bonusMonth = (int)effective.BonusPayoutMonth.Value;
-        var includesBonus = effective.AnnualBonus.Value > 0m && _dates.Today.Month == bonusMonth;
+        var includesBonus = effective.AnnualBonus.Value > 0m && today.Month == bonusMonth;
         var expectedNetDeposit = Round(
             effective.MonthlyIncome.Value
             - effective.MonthlyExpense.Value
@@ -243,7 +257,7 @@ public sealed class CapitalGoalService
         }
 
         return new CapitalActualMonthDto(
-            _dates.Today.ToString("yyyy-MM"),
+            today.ToString("yyyy-MM"),
             change?.ComparableChange,
             change?.NetDeposit,
             change?.MarketValueChange,

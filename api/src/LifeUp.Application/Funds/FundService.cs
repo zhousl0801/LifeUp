@@ -15,6 +15,7 @@ namespace LifeUp.Application.Funds;
 public sealed class FundService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _businessDateProvider;
     private readonly IFundQuoteProvider? _quoteProvider;
 
@@ -28,23 +29,34 @@ public sealed class FundService
     public FundService(
         ILedgerRepository ledgerRepository,
         BusinessDateProvider businessDateProvider,
-        IFundQuoteProvider? quoteProvider)
+        IFundQuoteProvider? quoteProvider,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
+        _cache = cache;
         _quoteProvider = quoteProvider;
     }
 
-    public async Task<FundOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
+    public Task<FundOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _businessDateProvider.Today;
+        var cacheKey = $"fund-overview:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? BuildFundOverviewAsync(today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => BuildFundOverviewAsync(today, cancellationToken));
+    }
+
+    private async Task<FundOverviewDto?> BuildFundOverviewAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
             return null;
         }
 
-        var groups = await _ledgerRepository.GetFundGroupsAsync(ledger.Id, cancellationToken);
+        var groups = await _ledgerRepository.GetFundGroupsReadOnlyAsync(ledger.Id, cancellationToken);
         var replayData = await _ledgerRepository.GetReplayDataReadOnlyAsync(ledger.Id, cancellationToken);
         var positions = replayData.Positions;
         var positionsById = positions.ToDictionary(position => position.Id);
@@ -60,7 +72,7 @@ public sealed class FundService
             .ToList();
 
         var facts = BusinessFact.From(replayData);
-        var replay = new LedgerReplayCalculator().Calculate(replayData, facts, _businessDateProvider.Today, currentDate: _businessDateProvider.Today);
+        var replay = new LedgerReplayCalculator().Calculate(replayData, facts, today, currentDate: today);
         var confirmedPendingIds = replayData.Transactions
             .Where(transaction => !transaction.IsReversed && transaction.Kind == AssetTransactionKind.FundBuyConfirm
                 && transaction.LinkedTransactionId is not null)
@@ -68,7 +80,7 @@ public sealed class FundService
             .ToHashSet();
         var pendingBuys = replayData.Transactions
             .Where(transaction => !transaction.IsReversed && transaction.Kind == AssetTransactionKind.FundBuyPending
-                && !confirmedPendingIds.Contains(transaction.Id) && transaction.BusinessDate <= _businessDateProvider.Today)
+                && !confirmedPendingIds.Contains(transaction.Id) && transaction.BusinessDate <= today)
             .OrderBy(transaction => transaction.BusinessDate)
             .ThenBy(transaction => transaction.BusinessSequence)
             .Select(transaction => new PendingFundBuyDto(
@@ -94,7 +106,7 @@ public sealed class FundService
         var confirmedApplyIds = sellConfirms.Select(transaction => transaction.LinkedTransactionId!.Value).ToHashSet();
         var sellApplications = replayData.Transactions
             .Where(transaction => !transaction.IsReversed && transaction.Kind == AssetTransactionKind.FundSellApply
-                && !confirmedApplyIds.Contains(transaction.Id) && transaction.BusinessDate <= _businessDateProvider.Today)
+                && !confirmedApplyIds.Contains(transaction.Id) && transaction.BusinessDate <= today)
             .OrderBy(transaction => transaction.BusinessDate)
             .ThenBy(transaction => transaction.BusinessSequence)
             .Select(transaction => new PendingFundSellDto(
@@ -113,7 +125,7 @@ public sealed class FundService
             .ToHashSet();
         var pendingArrivals = sellConfirms
             .Where(transaction => !arrivedConfirmIds.Contains(transaction.Id)
-                && transaction.BusinessDate <= _businessDateProvider.Today)
+                && transaction.BusinessDate <= today)
             .OrderBy(transaction => transaction.BusinessDate)
             .ThenBy(transaction => transaction.BusinessSequence)
             .Select(transaction => new PendingFundArrivalDto(
@@ -134,7 +146,7 @@ public sealed class FundService
             replayData,
             facts,
             positions,
-            _businessDateProvider.Today,
+            today,
             ledger.StartDate);
         var mappedPositions = positions.Select(position =>
         {
@@ -1216,20 +1228,32 @@ public sealed class FundService
         }
     }
 
-    public async Task<AssetOperationResult<FundQuoteRefreshDto>> RefreshQuoteAsync(
+    public Task<AssetOperationResult<FundQuoteRefreshDto>> RefreshQuoteAsync(
         Guid positionId,
         CancellationToken cancellationToken,
         bool confirmDueBuys = true,
         ExternalFundQuote? prefetchedQuote = null)
     {
-        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
+        return RefreshQuoteCoreAsync(positionId, cancellationToken, confirmDueBuys, prefetchedQuote, batch: null);
+    }
+
+    internal async Task<AssetOperationResult<FundQuoteRefreshDto>> RefreshQuoteCoreAsync(
+        Guid positionId,
+        CancellationToken cancellationToken,
+        bool confirmDueBuys,
+        ExternalFundQuote? prefetchedQuote,
+        QuoteRefreshBatch? batch)
+    {
+        var ledger = batch?.Data.Ledger ?? await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
         if (ledger is null)
         {
             return AssetOperationResult<FundQuoteRefreshDto>.NotFound("账本尚未初始化。");
         }
 
-        var position = await _ledgerRepository.GetFundPositionForUpdateAsync(ledger.Id, positionId, cancellationToken);
+        var position = batch is null
+            ? await _ledgerRepository.GetFundPositionForUpdateAsync(ledger.Id, positionId, cancellationToken)
+            : batch.Data.Positions.SingleOrDefault(item => item.Id == positionId);
 
         if (position is null)
         {
@@ -1258,11 +1282,13 @@ public sealed class FundService
                 throw new QuoteUnavailableException("行情服务返回的净值或有效日期无效。");
             }
 
-            var latest = await _ledgerRepository.GetLatestPriceObservationAsync(
-                ledger.Id,
-                AssetType.Fund,
-                position.Id,
-                cancellationToken);
+            var latest = batch is null
+                ? await _ledgerRepository.GetLatestPriceObservationAsync(
+                    ledger.Id,
+                    AssetType.Fund,
+                    position.Id,
+                    cancellationToken)
+                : batch.GetLatest(AssetType.Fund, position.Id);
             var updated = latest is null
                 || latest.Price != quote.NetValue
                 || latest.EffectiveDate != quote.EffectiveDate
@@ -1280,13 +1306,20 @@ public sealed class FundService
                     now,
                     quote.Source);
 
-                await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).StageAsync(
-                    ledger,
-                    transaction,
-                    quote.EffectiveDate,
-                    quote.EffectiveDate,
-                    null,
-                    cancellationToken);
+                if (batch is null)
+                {
+                    await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).StageAsync(
+                        ledger,
+                        transaction,
+                        quote.EffectiveDate,
+                        quote.EffectiveDate,
+                        null,
+                        cancellationToken);
+                }
+                else
+                {
+                    batch.AddQuote(transaction);
+                }
             }
 
             position.RecordQuoteSyncAttempt(now, quote.Source, null);
@@ -1297,7 +1330,14 @@ public sealed class FundService
                 ledger.Touch(now);
             }
 
-            await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            if (batch is null)
+            {
+                await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                batch.HasChanges = true;
+            }
 
             if (confirmDueBuys)
             {
@@ -1316,6 +1356,15 @@ public sealed class FundService
         catch (Exception exception) when (exception is QuoteUnavailableException or HttpRequestException or TaskCanceledException
             or ArgumentException or InvalidOperationException or HistoryValidationException)
         {
+            if (batch is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                position.RecordQuoteSyncAttempt(now, null, Shorten(exception.Message));
+                batch.HasChanges = true;
+
+                return AssetOperationResult<FundQuoteRefreshDto>.Unavailable(exception.Message);
+            }
+
             // 先丢弃本次可能已暂存的行情交易与观察记录，避免失败状态下误提交脏数据。
             _ledgerRepository.DiscardChanges();
             var trackedPosition = await _ledgerRepository.GetFundPositionForUpdateAsync(ledger.Id, positionId, cancellationToken);
@@ -1344,20 +1393,29 @@ public sealed class FundService
         }
     }
 
-    public async Task<int> ConfirmDueBuysAsync(CancellationToken cancellationToken)
+    public Task<int> ConfirmDueBuysAsync(CancellationToken cancellationToken)
+    {
+        return ConfirmDueBuysAsync(null, cancellationToken);
+    }
+
+    internal async Task<int> ConfirmDueBuysAsync(LedgerReplayData? replayData, CancellationToken cancellationToken)
     {
         if (_quoteProvider is null)
         {
             return 0;
         }
 
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
-        if (ledger is null)
+        if (replayData is null)
         {
-            return 0;
+            var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+            if (ledger is null)
+            {
+                return 0;
+            }
+
+            replayData = await _ledgerRepository.GetReplayDataReadOnlyAsync(ledger.Id, cancellationToken);
         }
 
-        var replayData = await _ledgerRepository.GetReplayDataReadOnlyAsync(ledger.Id, cancellationToken);
         var confirmedIds = replayData.Transactions
             .Where(transaction => !transaction.IsReversed
                 && transaction.Kind == AssetTransactionKind.FundBuyConfirm
@@ -1372,7 +1430,8 @@ public sealed class FundService
             .OrderBy(transaction => transaction.BusinessDate)
             .ThenBy(transaction => transaction.BusinessSequence)
             .ToList();
-        var confirmedCount = 0;
+        var dueBuys = new List<(AssetTransaction Transaction, string Code, DateOnly TradeDate, DateOnly ConfirmationDate)>();
+        var today = _businessDateProvider.Today;
 
         foreach (var transaction in pending)
         {
@@ -1389,14 +1448,31 @@ public sealed class FundService
                 transaction.ConfirmationDelayDays,
                 ResolveTradingScope(position));
 
-            if (_businessDateProvider.Today < confirmationDate)
+            if (today < confirmationDate)
+            {
+                continue;
+            }
+
+            dueBuys.Add((transaction, position.Code, tradeDate, confirmationDate));
+        }
+
+        using var gate = new SemaphoreSlim(4, 4);
+        var quotes = dueBuys.Select(buy => (buy.Code, buy.TradeDate))
+            .Distinct()
+            .ToDictionary(key => key, key => FetchQuoteAsync(key.Code, key.TradeDate));
+        await Task.WhenAll(quotes.Values);
+
+        var confirmedCount = 0;
+        foreach (var (transaction, code, tradeDate, confirmationDate) in dueBuys)
+        {
+            var quote = await quotes[(code, tradeDate)];
+            if (quote is null)
             {
                 continue;
             }
 
             try
             {
-                var quote = await _quoteProvider.GetForDateAsync(position.Code, tradeDate, cancellationToken);
                 var shares = decimal.Round((transaction.Amount - transaction.Fee) / quote.NetValue, 4, MidpointRounding.ToZero);
                 if (shares <= 0m || quote.EffectiveDate != tradeDate)
                 {
@@ -1424,6 +1500,25 @@ public sealed class FundService
         }
 
         return confirmedCount;
+
+        async Task<ExternalFundQuote?> FetchQuoteAsync(string code, DateOnly tradeDate)
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                return await _quoteProvider.GetForDateAsync(code, tradeDate, cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+                && (exception is QuoteUnavailableException or HttpRequestException or TaskCanceledException))
+            {
+                // Historical NAV may be delayed by the data source; the next refresh retries it.
+                return null;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
     }
 
     public Task<AssetOperationResult<FundMutationResultDto>> CancelPendingAsync(

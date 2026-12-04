@@ -5,6 +5,7 @@ using LifeUp.Domain.Assets;
 using LifeUp.Domain.Cash;
 using LifeUp.Domain.Ledgers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Npgsql;
 
 namespace LifeUp.Infrastructure.Persistence;
@@ -61,42 +62,107 @@ public sealed class LedgerRepository : ILedgerRepository
 
     private async Task<LedgerReplayData> LoadReplayDataReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken)
     {
-        var ledger = await _dbContext.Ledgers
-            .AsNoTracking()
-            .Include(item => item.CashAccount)
-            .SingleAsync(item => item.Id == ledgerId, cancellationToken);
-        var entries = await _dbContext.LedgerEntries
-            .AsNoTracking()
-            .Where(entry => entry.LedgerId == ledgerId)
-            .ToListAsync(cancellationToken);
-        var adjustments = await _dbContext.CashAdjustments
-            .AsNoTracking()
-            .Where(adjustment => adjustment.LedgerId == ledgerId)
-            .ToListAsync(cancellationToken);
-        var transactions = await _dbContext.AssetTransactions
-            .AsNoTracking()
-            .Where(transaction => transaction.LedgerId == ledgerId)
-            .ToListAsync(cancellationToken);
-        var prices = await _dbContext.PriceObservations
-            .AsNoTracking()
-            .Where(price => price.LedgerId == ledgerId)
-            .ToListAsync(cancellationToken);
-        var positions = await _dbContext.FundPositions
-            .AsNoTracking()
-            .Where(position => position.LedgerId == ledgerId)
-            .ToListAsync(cancellationToken);
-        var stocks = await _dbContext.StockPositions
-            .AsNoTracking()
-            .Where(position => position.LedgerId == ledgerId)
-            .ToListAsync(cancellationToken);
-        var provident = await _dbContext.ProvidentFundAccounts
-            .AsNoTracking()
-            .SingleOrDefaultAsync(account => account.LedgerId == ledgerId, cancellationToken);
-        var gold = await _dbContext.GoldHoldings
-            .AsNoTracking()
-            .SingleOrDefaultAsync(holding => holding.LedgerId == ledgerId, cancellationToken);
+        var ledger = await GetReadOnlyAsync(cancellationToken);
+        if (ledger is null || ledger.Id != ledgerId)
+        {
+            throw new InvalidOperationException("账本不可用。");
+        }
 
-        return new LedgerReplayData(ledger, entries, adjustments, transactions, prices, positions, stocks, provident, gold);
+        // Independent no-tracking queries retain the EF mappings and overlap the network waits.
+        // A context supplied with an explicit connection or transaction must keep using that session.
+        var canReadConcurrently = _dbContext.Database.IsNpgsql()
+            && _dbContext.Database.CurrentTransaction is null
+            && System.Transactions.Transaction.Current is null
+            && _dbContext.Database.GetDbConnection().State == ConnectionState.Closed
+            && _dbContext.Options.Extensions.OfType<RelationalOptionsExtension>().Single().Connection is null;
+
+        async Task<T> ReadAsync<T>(Func<AppDbContext, Task<T>> query)
+        {
+            if (!canReadConcurrently)
+            {
+                return await query(_dbContext);
+            }
+
+            await using var context = new AppDbContext(_dbContext.Options);
+            return await query(context);
+        }
+
+        // Use one session at a time when the caller owns the connection.
+        async Task<Task<T>> StartReadAsync<T>(Func<AppDbContext, Task<T>> query)
+        {
+            var task = ReadAsync(query);
+            if (!canReadConcurrently)
+            {
+                await task;
+            }
+
+            return task;
+        }
+
+        var entries = await StartReadAsync(context => context.LedgerEntries.AsNoTracking()
+            .Where(entry => entry.LedgerId == ledgerId).ToListAsync(cancellationToken));
+        var adjustments = await StartReadAsync(context => context.CashAdjustments.AsNoTracking()
+            .Where(adjustment => adjustment.LedgerId == ledgerId).ToListAsync(cancellationToken));
+        var transactions = await StartReadAsync(context => context.AssetTransactions.AsNoTracking()
+            .Where(transaction => transaction.LedgerId == ledgerId).ToListAsync(cancellationToken));
+        var prices = await StartReadAsync(context => context.PriceObservations.AsNoTracking()
+            .Where(price => price.LedgerId == ledgerId && !price.IsSuperseded).ToListAsync(cancellationToken));
+        var positions = await StartReadAsync(context => context.FundPositions.AsNoTracking()
+            .Where(position => position.LedgerId == ledgerId).ToListAsync(cancellationToken));
+        var stocks = await StartReadAsync(context => context.StockPositions.AsNoTracking()
+            .Where(position => position.LedgerId == ledgerId).ToListAsync(cancellationToken));
+        var provident = await StartReadAsync(context => context.ProvidentFundAccounts.AsNoTracking()
+            .SingleOrDefaultAsync(account => account.LedgerId == ledgerId, cancellationToken));
+        var gold = await StartReadAsync(context => context.GoldHoldings.AsNoTracking()
+            .SingleOrDefaultAsync(holding => holding.LedgerId == ledgerId, cancellationToken));
+
+        await Task.WhenAll(entries, adjustments, transactions, prices, positions, stocks, provident, gold);
+        return new LedgerReplayData(ledger, await entries, await adjustments, await transactions,
+            await prices, await positions, await stocks, await provident, await gold);
+    }
+
+    public Task<IReadOnlyList<PriceObservation>> GetSupersededPricesAsync(Guid ledgerId, CancellationToken cancellationToken)
+    {
+        return _replayCache.GetOrCreateAsync<IReadOnlyList<PriceObservation>>(
+            ledgerId,
+            async token => await _dbContext.PriceObservations.AsNoTracking()
+                .Where(price => price.LedgerId == ledgerId && price.IsSuperseded)
+                .ToListAsync(token),
+            cancellationToken);
+    }
+
+    public Task<bool> HasLegacyRequestAsync(Guid ledgerId, Guid requestId, CancellationToken cancellationToken)
+    {
+        return _dbContext.LedgerEntries.Where(entry => entry.LedgerId == ledgerId && entry.RequestId == requestId)
+            .Select(entry => entry.Id)
+            .Concat(_dbContext.AssetTransactions
+                .Where(transaction => transaction.LedgerId == ledgerId && transaction.RequestId == requestId)
+                .Select(transaction => transaction.Id))
+            .AnyAsync(cancellationToken);
+    }
+
+    public Task<CashFactTail?> GetLatestOtherCashFactAsync(
+        Guid ledgerId, Guid entryId, DateOnly through, CancellationToken cancellationToken)
+    {
+        var entries = _dbContext.LedgerEntries
+            .Where(entry => entry.LedgerId == ledgerId && entry.Id != entryId
+                && entry.Status == LedgerEntryStatus.Active && entry.Source != LedgerEntrySource.MonthlyImport
+                && entry.BusinessDate <= through)
+            .Select(entry => new { entry.BusinessDate, entry.BusinessSequence });
+        var transactions = _dbContext.AssetTransactions
+            .Where(transaction => transaction.LedgerId == ledgerId && !transaction.IsReversed
+                && transaction.CashEffect != 0m && transaction.BusinessDate <= through)
+            .Select(transaction => new { transaction.BusinessDate, transaction.BusinessSequence });
+        var adjustments = _dbContext.CashAdjustments
+            .Where(adjustment => adjustment.LedgerId == ledgerId && !adjustment.IsReversed
+                && adjustment.BusinessDate <= through)
+            .Select(adjustment => new { adjustment.BusinessDate, adjustment.BusinessSequence });
+
+        return entries.Concat(transactions).Concat(adjustments)
+            .OrderByDescending(fact => fact.BusinessDate)
+            .ThenByDescending(fact => fact.BusinessSequence)
+            .Select(fact => new CashFactTail(fact.BusinessDate, fact.BusinessSequence))
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task AddPriceObservationAsync(PriceObservation price, CancellationToken cancellationToken)
@@ -157,7 +223,8 @@ public sealed class LedgerRepository : ILedgerRepository
         int page,
         int pageSize,
         string? sort = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? knownTotalCount = null)
     {
         var query = _dbContext.LedgerEntries.AsNoTracking()
             .Where(entry => entry.LedgerId == ledgerId && entry.Status == LedgerEntryStatus.Active && entry.BusinessDate >= from && entry.BusinessDate <= to);
@@ -179,7 +246,7 @@ public sealed class LedgerRepository : ILedgerRepository
             query = query.Where(entry => entry.Category.ToLower().Contains(value) || (entry.Note != null && entry.Note.ToLower().Contains(value)));
         }
 
-        var count = await query.CountAsync(cancellationToken);
+        var count = knownTotalCount ?? await query.CountAsync(cancellationToken);
         var ordered = string.Equals(sort, "amountDesc", StringComparison.OrdinalIgnoreCase)
             ? query.OrderByDescending(entry => entry.Amount).ThenByDescending(entry => entry.BusinessDate).ThenBy(entry => entry.Id)
             : query.OrderByDescending(entry => entry.BusinessDate).ThenByDescending(entry => entry.CreatedAt).ThenBy(entry => entry.Id);
@@ -204,6 +271,23 @@ public sealed class LedgerRepository : ILedgerRepository
             .AsNoTracking()
             .Include(ledger => ledger.CashAccount)
             .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<Ledger?> GetReadOnlyAsync(CancellationToken cancellationToken)
+    {
+        return _replayCache.GetOrCreateAsync<Ledger?>(Guid.Empty, GetAsync, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<EntryCategory>> GetCategoriesReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken)
+    {
+        return _replayCache.GetOrCreateAsync(
+            ledgerId, token => GetCategoriesAsync(ledgerId, token), cancellationToken);
+    }
+
+    public Task<IReadOnlyList<FundGroup>> GetFundGroupsReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken)
+    {
+        return _replayCache.GetOrCreateAsync(
+            ledgerId, token => GetFundGroupsAsync(ledgerId, token), cancellationToken);
     }
 
     public Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
@@ -308,8 +392,12 @@ public sealed class LedgerRepository : ILedgerRepository
 
     public Task<LedgerEntry?> GetEntryAsync(Guid entryId, CancellationToken cancellationToken)
     {
-        return _dbContext.LedgerEntries
-            .SingleOrDefaultAsync(entry => entry.Id == entryId, cancellationToken);
+        return _dbContext.LedgerEntries.SingleOrDefaultAsync(entry => entry.Id == entryId, cancellationToken);
+    }
+
+    public async Task<LedgerEntry?> GetEntryForUpdateAsync(Guid entryId, CancellationToken cancellationToken)
+    {
+        return await _dbContext.LedgerEntries.FindAsync([entryId], cancellationToken);
     }
 
     public Task<LedgerEntry?> FindEntryByRequestIdAsync(
@@ -339,6 +427,27 @@ public sealed class LedgerRepository : ILedgerRepository
                 && entry.BusinessDate <= to)
             .OrderByDescending(entry => entry.BusinessDate)
             .ThenByDescending(entry => entry.CreatedAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<EntryStatsRow>> GetEntryStatsRowsAsync(
+        Guid ledgerId,
+        DateOnly from,
+        DateOnly to,
+        DateOnly? previousFrom,
+        DateOnly? previousTo,
+        CancellationToken cancellationToken)
+    {
+        var query = _dbContext.LedgerEntries.AsNoTracking()
+            .Where(entry => entry.LedgerId == ledgerId && entry.Status == LedgerEntryStatus.Active);
+
+        query = previousFrom is DateOnly start && previousTo is DateOnly end
+            ? query.Where(entry => (entry.BusinessDate >= from && entry.BusinessDate <= to)
+                || (entry.BusinessDate >= start && entry.BusinessDate <= end))
+            : query.Where(entry => entry.BusinessDate >= from && entry.BusinessDate <= to);
+
+        return await query
+            .Select(entry => new EntryStatsRow(entry.Id, entry.Kind, entry.BusinessDate, entry.Category, entry.Note, entry.Amount))
             .ToListAsync(cancellationToken);
     }
 
