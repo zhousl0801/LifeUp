@@ -2,7 +2,7 @@
 import { navigateBack } from '../utils/navigation'
 import Decimal from 'decimal.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { ApiError, getApiErrorMessage } from '../api/client'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
@@ -140,8 +140,6 @@ const activityFilter = ref<(typeof activityOptions)[number]['value']>('all')
 
 const activePositions = computed(() => (overview.value?.positions ?? [])
   .filter((position) => position.shares > 0))
-const closedPositions = computed(() => (overview.value?.positions ?? [])
-  .filter((position) => position.shares <= 0))
 const latestQuoteDate = computed(() => latestStockQuoteDate(activePositions.value))
 const quoteSummary = computed(() => summarizeStockQuotes(activePositions.value, latestQuoteDate.value))
 const heroDailyProfit = computed(() => activePositions.value.length
@@ -151,9 +149,6 @@ const visibleActivePositions = computed(() => sortStockPositions(
   activePositions.value,
   amountsMasked.value ? 'code' : 'value'
 ))
-const visibleClosedPositions = computed(() => amountsMasked.value
-  ? sortStockPositions(closedPositions.value, 'code')
-  : closedPositions.value)
 
 const detailActivities = computed(() => selectedPosition.value
   ? (overview.value?.activities ?? []).filter((activity) => activity.positionId === selectedPosition.value?.id)
@@ -896,7 +891,10 @@ function goBack(): void {
       <div class="stock-title">
         <h1>股票</h1>
       </div>
-      <QuoteRefreshButton :refreshing="isRefreshing" :disabled="!activePositions.length" @refresh="refreshQuotes" />
+      <div class="stock-header-actions">
+        <RouterLink :to="{ name: 'stock-pnl' }" class="pnl-entry-button">盈亏</RouterLink>
+        <QuoteRefreshButton :refreshing="isRefreshing" :disabled="!activePositions.length" @refresh="refreshQuotes" />
+      </div>
     </header>
 
     <LoadingState v-if="isLoading && !overview" variant="hero" label="正在读取股票持仓" />
@@ -919,7 +917,6 @@ function goBack(): void {
           持有 {{ activePositions.length }} 只
           <template v-if="latestQuoteDate"> · 行情 {{ formatBusinessDate(latestQuoteDate) }}</template>
           <template v-if="overview.todayProfit !== null && !overview.todayProfitComplete"> · 今日盈亏为估算</template>
-          <template v-if="closedPositions.length"> · 已清仓 {{ closedPositions.length }} 只</template>
         </p>
         <InvestmentHeroMetrics
           :daily-profit="heroDailyProfit"
@@ -1004,30 +1001,9 @@ function goBack(): void {
         </div>
       </section>
 
-      <details v-if="closedPositions.length" class="closed-block">
-        <summary>已清仓 {{ closedPositions.length }} 只</summary>
-        <div class="position-list closed-list">
-          <button
-            v-for="position in visibleClosedPositions"
-            :key="position.id"
-            type="button"
-            class="position-row"
-            @click="openDetail(position)"
-          >
-            <span class="position-main">
-              <span class="position-name">
-                <strong>{{ position.name }}</strong>
-                <small>{{ position.code }}</small>
-              </span>
-              <small>已清仓 · 行情 {{ formatBusinessDate(position.priceDate) }}</small>
-            </span>
-            <span class="position-side">
-              <b :class="privateTone(position.realizedProfit)">{{ maskSignedMoney(position.realizedProfit) }}</b>
-              <small>已实现收益</small>
-            </span>
-          </button>
-        </div>
-      </details>
+      <section v-else-if="overview.positions.length > 0" class="empty-holdings">
+        <p>暂无当前持仓</p>
+      </section>
 
       <template v-if="overview.activities.length || activityFilter !== 'all'">
         <div class="section-head activities-head">
@@ -1367,8 +1343,42 @@ function goBack(): void {
 }
 
 
-.stock-header .sync-button {
+.stock-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-inline-start: auto;
+}
+
+.pnl-entry-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: var(--color-btn-soft-bg);
+  color: var(--color-btn-soft-fg);
+  font-size: var(--text-footnote);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow:
+    0 2px 6px var(--color-btn-soft-shadow),
+    0 0 0 1px var(--color-btn-soft-ring);
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pnl-entry-button:hover {
+    background: var(--color-btn-soft-bg-hover);
+  }
+}
+
+.pnl-entry-button:active {
+  transform: scale(0.95);
+  transition-duration: var(--motion-press-in);
 }
 
 .stock-actions {
@@ -1611,60 +1621,19 @@ function goBack(): void {
   font-weight: 600;
 }
 
-.closed-block {
+.empty-holdings {
   margin-top: 20px;
-  padding: 4px 18px 16px;
+  padding: 22px 18px;
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-card);
+  text-align: center;
 }
 
-.closed-block summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 48px;
-  padding: 6px 0;
-  color: var(--color-text-primary);
-  font-size: var(--text-footnote);
-  font-weight: 600;
-  cursor: pointer;
-  list-style: none;
-}
-
-.closed-block summary::-webkit-details-marker {
-  display: none;
-}
-
-.closed-block summary::after {
+.empty-holdings p {
+  margin: 0;
   color: var(--color-text-secondary);
-  font-size: 1rem;
-  content: '⌄';
-  transition: transform var(--motion-feedback) var(--ease-move);
-}
-
-.closed-block[open] summary::after {
-  transform: rotate(180deg);
-}
-
-.closed-block[open] .closed-list {
-  animation: motion-collapse-in var(--motion-collapse-in) var(--ease-enter);
-}
-
-.closed-list {
-  margin-top: 4px;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.closed-list .position-row {
-  padding-right: 0;
-  padding-left: 0;
-}
-
-.closed-list .position-side b {
-  font-size: 0.8125rem;
+  font-size: var(--text-footnote);
 }
 
 .empty-stock {

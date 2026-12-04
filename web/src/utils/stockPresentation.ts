@@ -90,3 +90,67 @@ export function sortStockPositions(positions: StockPosition[], order: 'value' | 
 
   return [...positions].sort((first, second) => second.value - first.value || compareCode(first, second))
 }
+
+export type StockPnlSortOrder = 'desc' | 'asc' | 'code'
+
+export function sortStockPositionsByProfit(positions: StockPosition[], order: StockPnlSortOrder) {
+  const compareCode = (first: StockPosition, second: StockPosition) =>
+    first.code.localeCompare(second.code)
+    || first.market.localeCompare(second.market)
+    || first.id.localeCompare(second.id)
+
+  if (order === 'code') return [...positions].sort(compareCode)
+
+  return [...positions].sort((first, second) => {
+    const diff = order === 'desc'
+      ? positionTotalProfit(second) - positionTotalProfit(first)
+      : positionTotalProfit(first) - positionTotalProfit(second)
+    return diff || compareCode(first, second)
+  })
+}
+
+export function summarizeStockPnl(positions: StockPosition[]) {
+  let activeCount = 0
+  let closedCount = 0
+  let winCount = 0
+  let lossCount = 0
+  let bestPosition: StockPosition | null = null
+  let bestProfit = 0
+  let worstPosition: StockPosition | null = null
+  let worstProfit = 0
+
+  for (const position of positions) {
+    if (position.shares > 0) {
+      activeCount += 1
+    } else {
+      closedCount += 1
+    }
+
+    const profit = positionTotalProfit(position)
+    if (profit > 0) {
+      winCount += 1
+      if (!bestPosition || profit > bestProfit) {
+        bestPosition = position
+        bestProfit = profit
+      }
+    } else if (profit < 0) {
+      lossCount += 1
+      if (!worstPosition || profit < worstProfit) {
+        worstPosition = position
+        worstProfit = profit
+      }
+    }
+  }
+
+  const totalCount = positions.length
+  return {
+    totalCount,
+    activeCount,
+    closedCount,
+    winCount,
+    lossCount,
+    winRate: totalCount > 0 ? calculatePercent(winCount, totalCount) : null,
+    bestPosition,
+    worstPosition
+  }
+}

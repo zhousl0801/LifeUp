@@ -318,7 +318,7 @@ test('offers a single refresh quote entry', async () => {
   view.unmount()
 })
 
-test('closed positions move into the folded section and stop counting as held', async () => {
+test('closed positions are hidden from the main page while the PnL entry stays in the header', async () => {
   const closed = {
     ...position,
     id: 'stock-2',
@@ -341,9 +341,43 @@ test('closed positions move into the folded section and stop counting as held', 
   await flushPromises()
 
   expect(view.text()).toContain('持有 1 只')
-  expect(view.text()).toContain('已清仓 1 只')
-  expect(view.find('.closed-block').text()).toContain('平安银行')
+  expect(view.find('.closed-block').exists()).toBe(false)
+  expect(view.text()).not.toContain('平安银行')
+  expect(view.get('.pnl-entry-button').text()).toBe('盈亏')
   expect(view.findAll('.market-group .position-row')).toHaveLength(1)
+  view.unmount()
+})
+
+test('shows a minimal empty holdings notice when all positions are closed', async () => {
+  const closed = {
+    ...position,
+    id: 'stock-2',
+    code: '000001',
+    name: '平安银行',
+    shares: 0,
+    cost: 0,
+    averageCost: null,
+    value: 0,
+    holdingProfit: 0,
+    realizedProfit: 120,
+    todayProfit: null
+  }
+  mocks.overview.mockResolvedValue({
+    ...structuredClone(overview),
+    positionCount: 1,
+    totalCost: 0,
+    totalValue: 0,
+    holdingProfit: 0,
+    realizedProfit: 120,
+    positions: [closed]
+  })
+  const view = mount(StocksView, { attachTo: document.body })
+  await flushPromises()
+
+  expect(view.text()).toContain('持有 0 只')
+  expect(view.get('.empty-holdings').text()).toContain('暂无当前持仓')
+  expect(view.find('.empty-stock').exists()).toBe(false)
+  expect(view.find('.closed-block').exists()).toBe(false)
   view.unmount()
 })
 

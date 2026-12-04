@@ -76,6 +76,11 @@ const router = createRouter({
       component: () => import('../views/StocksView.vue')
     },
     {
+      path: '/stocks/pnl',
+      name: 'stock-pnl',
+      component: () => import('../views/StockPnlView.vue')
+    },
+    {
       path: '/funds/:view?',
       name: 'funds',
       component: () => import('../views/FundsView.vue')

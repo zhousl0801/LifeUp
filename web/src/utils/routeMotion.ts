@@ -11,6 +11,7 @@ const parentMap: Record<string, Set<string>> = {
   cash: new Set(['home', 'assets']),
   funds: new Set(['home', 'assets', 'cash']),
   stocks: new Set(['home', 'assets', 'cash']),
+  'stock-pnl': new Set(['stocks']),
   gold: new Set(['home', 'assets', 'cash']),
   provident: new Set(['home', 'assets', 'cash']),
   categories: new Set(['ledger', 'entry']),

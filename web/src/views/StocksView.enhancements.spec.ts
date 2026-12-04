@@ -628,13 +628,13 @@ test('holding correction distinguishes erased shares from explicit zero', async 
   expect(mocks.holding).toHaveBeenCalledWith(expect.objectContaining({ shares: 0, cost: 0, expectedVersion: 1 }))
 })
 
-test('a closed holding shows masked realized profit without a direction class', async () => {
+test('a closed holding stays hidden on the main page even when amounts are masked', async () => {
   await openPage([position, { ...fund, shares: 0, value: 0, realizedProfit: 932.12 }])
-  expect(view.get('.closed-block .position-side b').classes()).toContain('amount-gain')
+  expect(view.find('.closed-block').exists()).toBe(false)
+  expect(view.get('.pnl-entry-button').text()).toBe('盈亏')
   preferences.amountsMasked = true
   await flushPromises()
-  expect(view.get('.closed-block .position-side b').text()).toContain('••••')
-  expect(view.get('.closed-block .position-side b').classes()).not.toContain('amount-gain')
+  expect(view.find('.closed-block').exists()).toBe(false)
 })
 
 test('masking after a rejected sale conceals any account values in the server message', async () => {
