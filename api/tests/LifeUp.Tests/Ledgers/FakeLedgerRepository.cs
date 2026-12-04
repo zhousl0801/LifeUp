@@ -271,6 +271,28 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         return Task.FromResult(categories);
     }
 
+    public Task<IReadOnlyDictionary<(LedgerEntryKind Kind, string Category), int>> GetCategoryEntryCountsAsync(
+        Guid ledgerId,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyDictionary<(LedgerEntryKind Kind, string Category), int> counts = _entries
+            .Where(entry => entry.LedgerId == ledgerId)
+            .GroupBy(entry => (entry.Kind, entry.Category))
+            .ToDictionary(group => group.Key, group => group.Count());
+
+        return Task.FromResult(counts);
+    }
+
+    public Task<int> CountCategoryEntriesAsync(
+        Guid ledgerId,
+        LedgerEntryKind kind,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        return Task.FromResult(_entries.Count(entry =>
+            entry.LedgerId == ledgerId && entry.Kind == kind && entry.Category == name));
+    }
+
     public Task<EntryCategory?> GetCategoryAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
@@ -324,7 +346,7 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         _categories.Remove(category);
     }
 
-    public Task RenameEntryCategoryAsync(
+    public Task SaveCategoryRenameAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
         string oldName,
@@ -337,7 +359,7 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
             entry.ApplyCategoryRename(newName);
         }
 
-        return Task.CompletedTask;
+        return SaveChangesAsync(cancellationToken);
     }
 
     public Task<IReadOnlyList<CashAdjustment>> GetCashAdjustmentsAsync(

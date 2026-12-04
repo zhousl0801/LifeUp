@@ -2,12 +2,13 @@
 import { toast } from '../composables/useMessage'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { createCategory, fetchCategories, reorderCategories, updateCategory } from '../api/categories'
+import { createCategory, deleteCategory, fetchCategories, reorderCategories, updateCategory } from '../api/categories'
 import { getApiErrorMessage } from '../api/client'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import AppIcon from '../components/AppIcon.vue'
 import BottomSheet from '../components/BottomSheet.vue'
 import CategoryIcon from '../components/CategoryIcon.vue'
+import ConfirmSheet from '../components/ConfirmSheet.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import LoadingState from '../components/LoadingState.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -48,6 +49,9 @@ const status = ref('')
 const formError = ref('')
 const sheet = ref<'edit' | 'icons' | 'move' | null>(null)
 const editing = ref<EntryCategory | null>(null)
+const confirmRemoval = ref(false)
+const editingEntryCount = computed(() => editing.value?.entryCount ?? 0)
+const isPhysicalRemoval = computed(() => editingEntryCount.value === 0)
 const moveDestination = ref('')
 const categoryList = ref<HTMLElement | null>(null)
 const folded = reactive(new Set<string>())
@@ -94,7 +98,15 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    items.value = await fetchCategories()
+    items.value = await fetchCategories({ fresh: true })
+    if (sheet.value === 'edit' && editing.value) {
+      const refreshed = items.value.find(item => item.id === editing.value?.id)
+      if (refreshed) {
+        editing.value = refreshed
+      } else {
+        closeSheet()
+      }
+    }
   } catch (cause) {
     error.value = getApiErrorMessage(cause, '分类暂时无法读取。')
   } finally {
@@ -126,6 +138,7 @@ function openIcons(item: EntryCategory): void {
 }
 
 function closeSheet(): void {
+  confirmRemoval.value = false
   sheet.value = null
   formError.value = ''
 }
@@ -152,6 +165,34 @@ async function save(): Promise<void> {
     closeSheet()
   } catch (cause) {
     toast.error(getApiErrorMessage(cause, '保存分类失败，请重试。'))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeOrDisableCategory(): Promise<void> {
+  const item = editing.value
+  if (!confirmRemoval.value || saving.value || !item) return
+
+  const remove = isPhysicalRemoval.value
+  saving.value = true
+  try {
+    if (remove) {
+      await deleteCategory(item.id)
+      items.value = items.value.filter(category => category.id !== item.id)
+      status.value = `已删除「${item.name}」`
+    } else {
+      const updated = await updateCategory(item.id, { name: item.name, isActive: false })
+      replaceItem(updated)
+      status.value = `已停用「${item.name}」`
+    }
+    closeSheet()
+  } catch (cause) {
+    toast.error(getApiErrorMessage(cause, remove ? '删除分类失败，请重试。' : '停用分类失败，请重试。'))
+    if (remove) {
+      confirmRemoval.value = false
+      await load()
+    }
   } finally {
     saving.value = false
   }
@@ -438,8 +479,30 @@ onBeforeUnmount(() => {
         </label>
         <p v-if="formError" class="category-error" role="alert">{{ formError }}</p>
         <LoadingButton type="submit" class="primary-button" :loading="saving" :disabled="!form.name.trim()">保存</LoadingButton>
+        <template v-if="editing && !editing.isGroup">
+          <p v-if="editing.systemKey === 'salary'" class="category-delete-note">系统自动记账分类，不支持停用或删除</p>
+          <p v-else-if="!editing.isActive && editingEntryCount > 0" class="category-delete-note">
+            该分类下有 {{ editingEntryCount }} 笔历史记录，已停用且不能删除
+          </p>
+          <button v-else type="button" class="category-delete" :disabled="loading || saving" @click="confirmRemoval = true">
+            删除分类
+          </button>
+        </template>
       </form>
     </BottomSheet>
+
+    <ConfirmSheet
+      :open="confirmRemoval"
+      :title="isPhysicalRemoval ? `删除「${editing?.name}」？` : `无法直接删除「${editing?.name}」`"
+      :message="isPhysicalRemoval
+        ? '该分类下暂无记账记录，删除后将永久移除。'
+        : `该分类下有 ${editingEntryCount} 笔历史记录。为保证账单与统计完整，不能直接删除，可改为停用（新记账不再显示，历史记录保留原样）。`"
+      :confirm-label="isPhysicalRemoval ? '确认删除' : '改为停用'"
+      :danger="isPhysicalRemoval"
+      :busy="saving"
+      @cancel="confirmRemoval = false"
+      @confirm="removeOrDisableCategory"
+    />
 
     <BottomSheet :open="sheet === 'icons'" :close-disabled="saving" close-icon
       :title="'更换「' + (editing?.name ?? '') + '」的图标'" @close="closeSheet">
@@ -574,6 +637,24 @@ onBeforeUnmount(() => {
 .category-error { color: var(--color-danger); font-size: var(--text-footnote); }
 .category-form { display: flex; flex-direction: column; }
 .category-form > * + * { margin: var(--space-3) 0 0; }
+.category-delete,
+.category-delete-note {
+  align-self: center;
+  font-size: var(--text-footnote);
+  text-align: center;
+}
+
+.category-delete {
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-danger);
+  cursor: pointer;
+}
+.category-delete:disabled { opacity: 0.5; cursor: default; }
+.category-delete-note { color: var(--color-text-secondary); }
 .category-form > label + label { margin-top: 0; }
 .category-form label {
   display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 14px;

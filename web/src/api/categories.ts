@@ -2,8 +2,9 @@ import type { EntryKind } from '../types/entry'
 import type { CreateCategoryInput, EntryCategory } from '../types/category'
 import { apiRequest, readOnlyRequest } from './client'
 
-export function fetchCategories(): Promise<EntryCategory[]> {
-  return readOnlyRequest<EntryCategory[]>('/api/ledger/categories')
+export function fetchCategories({ fresh = false } = {}): Promise<EntryCategory[]> {
+  return readOnlyRequest<EntryCategory[]>('/api/ledger/categories',
+    fresh ? { cache: 'no-store', skipCacheInvalidation: true } : undefined)
 }
 
 export function createCategory(input: CreateCategoryInput): Promise<EntryCategory> {

@@ -78,6 +78,16 @@ public interface ILedgerRepository
         Guid ledgerId,
         CancellationToken cancellationToken);
 
+    Task<IReadOnlyDictionary<(LedgerEntryKind Kind, string Category), int>> GetCategoryEntryCountsAsync(
+        Guid ledgerId,
+        CancellationToken cancellationToken);
+
+    Task<int> CountCategoryEntriesAsync(
+        Guid ledgerId,
+        LedgerEntryKind kind,
+        string name,
+        CancellationToken cancellationToken);
+
     Task<EntryCategory?> GetCategoryAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
@@ -101,7 +111,7 @@ public interface ILedgerRepository
 
     void RemoveCategory(EntryCategory category);
 
-    Task RenameEntryCategoryAsync(
+    Task SaveCategoryRenameAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
         string oldName,

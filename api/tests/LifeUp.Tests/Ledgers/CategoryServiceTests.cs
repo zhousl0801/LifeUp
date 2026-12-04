@@ -120,29 +120,73 @@ public sealed class CategoryServiceTests
         Assert.Contains(result.Errors, error => error.Contains("不能停用"));
     }
 
-    [Fact]
-    public async Task Delete_ArchivesCategoryAndKeepsHistoricalEntriesEditable()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Delete_RemovesUnusedLeaf(bool isActive)
+    {
+        var context = await CreateAsync();
+        var category = (await context.Categories.GetAsync(CancellationToken.None))!
+            .Single(item => item.Name == "餐饮");
+        if (!isActive)
+        {
+            await context.Categories.UpdateAsync(category.Id, new(category.Name, false), CancellationToken.None);
+        }
+
+        var result = await context.Categories.DeleteAsync(category.Id, CancellationToken.None);
+
+        Assert.Equal(CategoryOperationStatus.Success, result.Status);
+        var remaining = (await context.Categories.GetAsync(CancellationToken.None))!;
+        Assert.DoesNotContain(remaining, item => item.Id == category.Id);
+        Assert.Contains(remaining, item => item.Id == category.ParentId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_RejectsActiveOrReversedHistory(bool reverseEntry)
     {
         var context = await CreateAsync();
         var entry = await context.Entries.CreateAsync(
             new CreateLedgerEntryRequest(LedgerEntryKind.Expense, "餐饮", 35.60m, Today, "午餐", Guid.NewGuid()),
             CancellationToken.None);
+        if (reverseEntry)
+        {
+            var reversal = await context.Entries.ReverseAsync(
+                entry.Result!.Entry.Id, new("测试撤销", Guid.NewGuid()), CancellationToken.None);
+            Assert.Equal(EntryOperationStatus.Success, reversal.Status);
+        }
+
         var category = (await context.Categories.GetAsync(CancellationToken.None))!
             .Single(item => item.Kind == LedgerEntryKind.Expense && item.Name == "餐饮");
+        var result = await context.Categories.DeleteAsync(category.Id, CancellationToken.None);
 
-        var deleted = await context.Categories.DeleteAsync(category.Id, CancellationToken.None);
+        Assert.Equal(CategoryOperationStatus.Conflict, result.Status);
+        Assert.Equal("该分类下有 1 笔历史记录，不能直接删除，请改为停用。", Assert.Single(result.Errors));
+        Assert.True((await context.Categories.GetAsync(CancellationToken.None))!.Single(item => item.Id == category.Id).IsActive);
+        Assert.Equal(reverseEntry ? LedgerEntryStatus.Reversed : LedgerEntryStatus.Active,
+            Assert.Single(context.Repository.Entries).Status);
+    }
 
-        Assert.Equal(CategoryOperationStatus.Success, deleted.Status);
-        var remaining = (await context.Categories.GetAsync(CancellationToken.None))!;
-        Assert.False(Assert.Single(remaining, item => item.Id == category.Id).IsActive);
+    [Fact]
+    public async Task Delete_RejectsGroupAndLastActiveLeafOfItsKind()
+    {
+        var context = await CreateAsync();
+        var categories = (await context.Categories.GetAsync(CancellationToken.None))!;
+        var dining = categories.Single(item => item.Name == "餐饮");
+        foreach (var category in categories.Where(item => item.Kind == dining.Kind && !item.IsGroup && item.Id != dining.Id))
+        {
+            var disabled = await context.Categories.UpdateAsync(category.Id, new(category.Name, false), CancellationToken.None);
+            Assert.Equal(CategoryOperationStatus.Success, disabled.Status);
+        }
 
-        var updated = await context.Entries.UpdateAsync(
-            entry.Result!.Entry.Id,
-            new UpdateLedgerEntryRequest(LedgerEntryKind.Expense, "餐饮", 50m, Today, "晚餐", Guid.NewGuid()),
-            CancellationToken.None);
+        var group = await context.Categories.DeleteAsync(dining.ParentId!.Value, CancellationToken.None);
+        var leaf = await context.Categories.DeleteAsync(dining.Id, CancellationToken.None);
 
-        Assert.Equal(EntryOperationStatus.Success, updated.Status);
-        Assert.Equal("餐饮", updated.Result!.Entry.Category);
+        Assert.Equal(CategoryOperationStatus.Invalid, group.Status);
+        Assert.Equal("一级分类暂不支持删除，请改为停用。", Assert.Single(group.Errors));
+        Assert.Equal(CategoryOperationStatus.Invalid, leaf.Status);
+        Assert.Equal("至少保留一个启用中的分类。", Assert.Single(leaf.Errors));
     }
 
     [Fact]

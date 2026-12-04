@@ -11,7 +11,8 @@ public sealed record EntryCategoryDto(
     string? SystemKey,
     Guid? ParentId = null,
     bool IsGroup = false,
-    string? IconKey = null);
+    string? IconKey = null,
+    int EntryCount = 0);
 
 public sealed record CreateCategoryRequest(LedgerEntryKind Kind, string Name, Guid? ParentId = null, bool IsGroup = false, string? IconKey = null);
 

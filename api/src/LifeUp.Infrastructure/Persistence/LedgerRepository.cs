@@ -360,6 +360,28 @@ public sealed class LedgerRepository : ILedgerRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<(LedgerEntryKind Kind, string Category), int>> GetCategoryEntryCountsAsync(
+        Guid ledgerId,
+        CancellationToken cancellationToken)
+    {
+        return await _dbContext.LedgerEntries
+            .Where(entry => entry.LedgerId == ledgerId)
+            .GroupBy(entry => new { entry.Kind, entry.Category })
+            .Select(group => new { group.Key.Kind, group.Key.Category, Count = group.Count() })
+            .ToDictionaryAsync(group => (group.Kind, group.Category), group => group.Count, cancellationToken);
+    }
+
+    public Task<int> CountCategoryEntriesAsync(
+        Guid ledgerId,
+        LedgerEntryKind kind,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        return _dbContext.LedgerEntries.CountAsync(
+            entry => entry.LedgerId == ledgerId && entry.Kind == kind && entry.Category == name,
+            cancellationToken);
+    }
+
     public Task<EntryCategory?> GetCategoryAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
@@ -416,7 +438,7 @@ public sealed class LedgerRepository : ILedgerRepository
         _dbContext.EntryCategories.Remove(category);
     }
 
-    public async Task RenameEntryCategoryAsync(
+    public async Task SaveCategoryRenameAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
         string oldName,
@@ -425,24 +447,25 @@ public sealed class LedgerRepository : ILedgerRepository
     {
         var normalized = EntryCategory.NormalizeName(newName);
 
+        var entries = _dbContext.LedgerEntries
+            .Where(entry => entry.LedgerId == ledgerId && entry.Kind == kind && entry.Category == oldName);
+
         if (_dbContext.Database.IsRelational())
         {
-            await _dbContext.LedgerEntries
-                .Where(entry => entry.LedgerId == ledgerId && entry.Kind == kind && entry.Category == oldName)
-                .ExecuteUpdateAsync(
-                    setters => setters.SetProperty(entry => entry.Category, normalized),
-                    cancellationToken);
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+            await entries.ExecuteUpdateAsync(setters => setters.SetProperty(entry => entry.Category, normalized), cancellationToken);
+            await SaveChangesCoreAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            _replayCache.InvalidateAll();
             return;
         }
 
-        var entries = await _dbContext.LedgerEntries
-            .Where(entry => entry.LedgerId == ledgerId && entry.Kind == kind && entry.Category == oldName)
-            .ToListAsync(cancellationToken);
-
-        foreach (var entry in entries)
+        foreach (var entry in await entries.ToListAsync(cancellationToken))
         {
             entry.ApplyCategoryRename(normalized);
         }
+
+        await SaveChangesAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<CashAdjustment>> GetCashAdjustmentsAsync(
@@ -696,10 +719,15 @@ public sealed class LedgerRepository : ILedgerRepository
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken)
     {
+        await SaveChangesCoreAsync(cancellationToken);
+        _replayCache.InvalidateAll();
+    }
+
+    private async Task SaveChangesCoreAsync(CancellationToken cancellationToken)
+    {
         try
         {
             await _dbContext.SaveChangesAsync(cancellationToken);
-            _replayCache.InvalidateAll();
         }
         catch (DbUpdateConcurrencyException exception)
         {
