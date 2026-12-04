@@ -2,6 +2,7 @@
 const assets = import.meta.glob<string>('../assets/category-icons/*.svg', {
   eager: true,
   import: 'default',
+  // Keep hashed SVGs available for the service worker's on-demand icon cache.
   query: '?url&no-inline'
 })
 

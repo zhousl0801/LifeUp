@@ -1,0 +1,1 @@
+import{i as e}from"./client-DqVaVJeX.js";function t(){return e(`/api/ledger/salary-profile`)}function n(t){return e(`/api/ledger/salary-profile`,{method:`PUT`,body:JSON.stringify(t)})}function r(t){return e(`/api/ledger/salary-profile/disable`,{method:`POST`,body:JSON.stringify({requestId:t})})}export{t as n,n as r,r as t};

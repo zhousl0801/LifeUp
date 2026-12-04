@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchGoldOverview, refreshGoldQuote } from '../api/gold'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { fetchDayChange, fetchLedger, updateAssetCoverage } from '../api/ledger'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { useGoldTrade } from '../composables/useGoldTrade'
@@ -27,15 +27,19 @@ import {
   goldActivityFilters, goldPositionValue, goldPriceSpread, goldSellShortcuts, matchesGoldActivity,
   type GoldActivityFilter
 } from '../utils/goldPresentation'
+import { claimQuoteRefresh } from '../utils/quoteRefresh'
 import { navigateBack } from '../utils/navigation'
 import type { GoldOverview, PendingGoldArrival } from '../types/gold'
-import type { DayInvestmentChange } from '../types/ledger'
+import type { DayInvestmentChange, MonthChange } from '../types/ledger'
 
 const router = useRouter()
 const today = todayInBusinessTimeZone()
 const { amountsMasked, maskMoney, maskSignedMoney, maskPercent } = useAmountPrivacy()
-const overview = ref<GoldOverview | null>(null)
-const dailyChange = ref<DayInvestmentChange | null>(null)
+const overview = ref<GoldOverview | null>(readCachedSnapshot<GoldOverview>('/api/ledger/gold') ?? null)
+const cachedDayChange = readCachedSnapshot<MonthChange>('/api/ledger/day-change')
+const dailyChange = ref<DayInvestmentChange | null>(
+  cachedDayChange?.to === today ? cachedDayChange.dayBreakdown?.gold ?? null : null
+)
 const dailyRate = computed(() => calculatePercent(dailyChange.value?.profit, dailyChange.value?.previousValue))
 const isLoading = ref(false)
 const isRefreshing = ref(false)
@@ -176,9 +180,10 @@ let unmounted = false
 let overviewRead = 0
 let appliedOverviewRead = 0
 
-onMounted(async () => {
-  await loadOverview()
-  if (!unmounted) await refreshQuoteOnEnter()
+onMounted(() => {
+  void loadOverview(false, overview.value !== null).then(loaded => {
+    if (loaded && !unmounted) void refreshQuoteOnEnter()
+  })
 })
 
 onBeforeUnmount(() => {
@@ -202,39 +207,40 @@ async function readOverview(fresh = false): Promise<GoldOverview> {
 
 async function updateDailyChange(read: number): Promise<void> {
   const change = await fetchDayChange().catch(() => null)
-  if (!unmounted && read === appliedOverviewRead) {
+  if (change && !unmounted && read === appliedOverviewRead) {
     dailyChange.value = change?.to === today ? change.dayBreakdown?.gold ?? null : null
   }
 }
 
-async function loadOverview(fresh = false): Promise<void> {
-  isLoading.value = true
+async function loadOverview(fresh = false, silent = false): Promise<boolean> {
+  isLoading.value = !silent && !overview.value
   loadError.value = null
   syncMessage.value = ''
   try {
     await readOverview(fresh)
+    return true
   } catch (error) {
-    if (unmounted) return
-    if (!overview.value && error instanceof ApiError && error.status === 404) {
+    if (unmounted) return false
+    if (error instanceof ApiError && error.status === 404) {
+      overview.value = null
       await router.replace({ name: 'setup' })
-      return
+      return false
     }
-    loadError.value = error
+    if (!silent) loadError.value = error
+    return false
   } finally {
     isLoading.value = false
   }
 }
 
 async function refreshQuoteOnEnter(): Promise<void> {
-  if (!overview.value || isRefreshing.value) return
+  if (!overview.value || isRefreshing.value || !claimQuoteRefresh(router, 'gold')) return
   isRefreshing.value = true
   try {
-    try {
-      await refreshGoldQuote()
-    } catch {
-      // 失败原因由服务端记录在持仓状态中，下面重新读取以显示失败提示。
-    }
-    if (!unmounted) await loadOverview()
+    const result = await refreshGoldQuote()
+    if (!unmounted && result?.updated) await loadOverview(false, true)
+  } catch {
+    // Keep the existing quote visible during background failures.
   } finally {
     isRefreshing.value = false
   }

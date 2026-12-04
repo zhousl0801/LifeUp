@@ -44,6 +44,12 @@ export default defineConfig({
       },
       workbox: {
         navigateFallbackDenylist: [/^\/api\//],
+        globIgnores: [
+          '**/node_modules/**/*',
+          'assets/emoji_u*.svg',
+          'assets/chartEcharts-*.js',
+          'assets/{Backup,Cash,Categories,Funds,Gold,Provident,Salary,StockPnl,Stocks}View-*.{js,css}'
+        ],
         runtimeCaching: [{
           urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.destination === 'image'
             && /\/assets\/emoji_u[\da-f]+-[\w-]+\.svg$/.test(url.pathname),
@@ -52,11 +58,30 @@ export default defineConfig({
             cacheName: 'category-icons',
             expiration: { maxEntries: 100, maxAgeSeconds: 30 * 24 * 60 * 60 }
           }
+        }, {
+          urlPattern: ({ request, sameOrigin, url }) => sameOrigin
+            && (request.destination === 'script' || request.destination === 'style')
+            && /\/assets\/[^/]+-[\w-]+\.(?:js|css)$/.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lazy-build-assets',
+            expiration: { maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60 }
+          }
         }]
       }
     })
   ],
   build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{
+            name: 'vue-vendor',
+            test: /[\\/]node_modules[\\/](?:vue|vue-router|pinia|@vue[\\/][^\\/]+)[\\/]/
+          }]
+        }
+      }
+    },
     modulePreload: {
       resolveDependencies: (_filename, dependencies) =>
         dependencies.filter((dependency) => !dependency.includes('chartEcharts'))

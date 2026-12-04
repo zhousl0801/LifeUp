@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { fetchLedger, initializeLedger } from '../api/ledger'
 import type { InitializeLedgerInput, LedgerOverview } from '../types/ledger'
 import type { AssetTrend, TrendRange } from '../types/trend'
@@ -8,7 +8,7 @@ import type { AssetTrend, TrendRange } from '../types/trend'
 export type LedgerLoadStatus = 'ready' | 'missing' | 'error'
 
 export const useLedgerStore = defineStore('ledger', () => {
-  const overview = ref<LedgerOverview | null>(null)
+  const overview = ref<LedgerOverview | null>(readCachedSnapshot<LedgerOverview>('/api/ledger') ?? null)
   const isLoading = ref(false)
   const isSaving = ref(false)
   const errorMessage = ref<string | null>(null)
@@ -26,28 +26,33 @@ export const useLedgerStore = defineStore('ledger', () => {
     trendCache.value = {}
   }
 
+  let loadSequence = 0
+
   async function load(): Promise<LedgerLoadStatus> {
+    const sequence = ++loadSequence
     isLoading.value = true
     errorMessage.value = null
 
     try {
-      overview.value = await fetchLedger()
+      const data = await fetchLedger()
+      if (sequence !== loadSequence) return lastLoadStatus.value ?? 'ready'
+      overview.value = data
       lastLoadStatus.value = 'ready'
       return 'ready'
     } catch (error) {
-      overview.value = null
-
+      if (sequence !== loadSequence) return lastLoadStatus.value ?? 'error'
       if (error instanceof ApiError && error.status === 404) {
+        overview.value = null
         clearTrendCache()
         lastLoadStatus.value = 'missing'
         return 'missing'
       }
 
-      errorMessage.value = getApiErrorMessage(error, '无法连接服务器，请检查网络或后端服务。')
+      if (!overview.value) errorMessage.value = getApiErrorMessage(error, '无法连接服务器，请检查网络或后端服务。')
       lastLoadStatus.value = 'error'
       return 'error'
     } finally {
-      isLoading.value = false
+      if (sequence === loadSequence) isLoading.value = false
     }
   }
 
@@ -56,6 +61,8 @@ export const useLedgerStore = defineStore('ledger', () => {
 
     try {
       const result = await initializeLedger(input)
+      loadSequence++
+      isLoading.value = false
       clearTrendCache()
       overview.value = result
       errorMessage.value = null

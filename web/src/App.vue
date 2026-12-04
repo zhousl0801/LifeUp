@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
+import { isReadCacheFresh, readCachedSnapshot } from './api/client'
 import AppMessage from './components/AppMessage.vue'
 import ServiceStartup from './components/ServiceStartup.vue'
 import UpdateBanner from './components/UpdateBanner.vue'
@@ -7,7 +8,24 @@ import { isReducedMotion } from './composables/useReducedMotion'
 import { clearRouteMotion, useRouteMotion } from './utils/routeMotion'
 import { syncStatusBarColor } from './utils/theme'
 
-const serviceReady = shallowRef(false)
+const startupComplete = shallowRef(false)
+const routeVersion = shallowRef(0)
+let startupVisible = false
+
+function hasStartupData(routeName: unknown): boolean {
+  const name = String(routeName)
+  const path = name === 'home' || name === 'assets' ? '/api/ledger' : `/api/ledger/${name}`
+  return isReadCacheFresh(path) || readCachedSnapshot(path) !== undefined
+}
+
+function showStartup(): void {
+  startupVisible = true
+}
+
+function serviceConnected(): void {
+  startupComplete.value = true
+  if (startupVisible) routeVersion.value++
+}
 const routeStageRef = useTemplateRef<HTMLElement>('routeStage')
 const { routeMotion, routeMotionEpoch, currentSurface, hasOpenSheet } = useRouteMotion()
 
@@ -25,11 +43,11 @@ function clearEnterTargets(): void {
 
 // 只为当次导航初次挂入的直系内容节点打一次性 data 属性标记（不被 Vue :class 更新覆盖），避免晚到的异步数据块重播入场动画。
 watch(
-  [serviceReady, routeMotionEpoch],
-  ([ready]) => {
+  routeMotionEpoch,
+  () => {
     clearEnterTargets()
     const kind = routeMotion.value
-    if (!ready || kind === 'none') {
+    if (kind === 'none') {
       return
     }
 
@@ -70,7 +88,7 @@ onBeforeUnmount(() => {
 })
 
 // 服务就绪后或顶部色条表面/浮层状态变化后同步状态栏颜色，通过无过渡探针立即获取目标终色。
-watch([serviceReady, currentSurface, hasOpenSheet], syncStatusBarColor, { flush: 'post' })
+watch([currentSurface, hasOpenSheet], syncStatusBarColor, { flush: 'post', immediate: true })
 </script>
 
 <template>
@@ -84,10 +102,17 @@ watch([serviceReady, currentSurface, hasOpenSheet], syncStatusBarColor, { flush:
   </div>
   <UpdateBanner />
   <AppMessage />
-  <template v-if="serviceReady">
-    <div ref="routeStage" class="route-stage" :data-route-motion="routeMotion">
-      <RouterView />
-    </div>
-  </template>
-  <ServiceStartup v-else @ready="serviceReady = true" />
+  <div ref="routeStage" class="route-stage" :data-route-motion="routeMotion">
+    <RouterView v-slot="{ Component, route }">
+      <KeepAlive :key="routeVersion" :include="['HomeView', 'LedgerView', 'CapitalView', 'MineView']">
+        <component :is="Component" />
+      </KeepAlive>
+      <ServiceStartup
+        v-if="!startupComplete"
+        :has-data="() => hasStartupData(route?.name)"
+        @visible="showStartup"
+        @ready="serviceConnected"
+      />
+    </RouterView>
+  </div>
 </template>

@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App.vue'
 import { apiRequest } from './api/client'
@@ -7,9 +8,19 @@ vi.mock('./components/UpdateBanner.vue', () => ({
   default: { render: () => null }
 }))
 
-function mountApp() {
+function mountApp(activeTab = ref<'home' | 'mine'>('home'), startHome = () => {}) {
+  const pages = {
+    home: { name: 'HomeView', setup: () => { startHome() }, template: '<div data-test="page" />' },
+    mine: { name: 'MineView', template: '<div data-test="mine" />' }
+  }
   return mount(App, {
-    global: { stubs: { RouterView: { template: '<div data-test="page" />' } } }
+    global: { stubs: { RouterView: {
+      template: '<slot :Component="component" :route="{ name }" />',
+      setup: () => ({
+        get component() { return pages[activeTab.value] },
+        get name() { return activeTab.value }
+      })
+    } } }
   })
 }
 
@@ -22,13 +33,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('opens the original page without showing the waiting animation when the service responds promptly', async () => {
-  const fetchMock = vi.fn().mockImplementation(async () => healthyResponse())
+test('mounts the page and starts its data request before the health check resolves', async () => {
+  let resolveHealth!: (response: Response) => void
+  const fetchMock = vi.fn((url: string, _init: RequestInit) => url.endsWith('/api/health')
+    ? new Promise<Response>(resolve => { resolveHealth = resolve })
+    : Promise.resolve(Response.json({})))
   vi.stubGlobal('fetch', fetchMock)
-  const app = mountApp()
+  const app = mountApp(undefined, () => { void apiRequest('/api/test/first-render') })
 
-  expect(app.find('[data-test="page"]').exists()).toBe(false)
+  expect(app.find('[data-test="page"]').exists()).toBe(true)
   expect(app.text()).not.toContain('正在连接服务')
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/test\/first-render$/), expect.anything())
+  resolveHealth(healthyResponse())
   await flushPromises()
 
   expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/health$/), expect.objectContaining({
@@ -60,7 +76,7 @@ test('keeps the current page visible without a global loading bar during a slow 
   }
 })
 
-test('waits through temporary HTTP failures and startup HTML, then opens the original page automatically', async () => {
+test('shows the startup fallback after temporary failures and recovers automatically', async () => {
   vi.useFakeTimers()
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
@@ -72,10 +88,10 @@ test('waits through temporary HTTP failures and startup HTML, then opens the ori
   await vi.advanceTimersByTimeAsync(650)
   expect(app.get('[role="status"]').text()).toContain('正在连接服务')
   expect(app.get('[role="status"] .loading-orbit').attributes('aria-hidden')).toBe('true')
-  expect(app.find('[data-test="page"]').exists()).toBe(false)
+  expect(app.find('[data-test="page"]').exists()).toBe(true)
 
   await vi.advanceTimersByTimeAsync(4_000)
-  expect(app.find('[data-test="page"]').exists()).toBe(false)
+  expect(app.find('[data-test="page"]').exists()).toBe(true)
 
   await vi.advanceTimersByTimeAsync(4_000)
   expect(app.find('[data-test="page"]').exists()).toBe(true)
@@ -93,7 +109,7 @@ test('stops automatic checks at the deadline and can reconnect manually', async 
 
   await vi.advanceTimersByTimeAsync(120_000)
   expect(app.get('button').text()).toBe('重新连接')
-  expect(app.find('[data-test="page"]').exists()).toBe(false)
+  expect(app.find('[data-test="page"]').exists()).toBe(true)
   expect(fetchMock.mock.lastCall?.[1].signal?.aborted).toBe(true)
   const attempts = fetchMock.mock.calls.length
   await vi.advanceTimersByTimeAsync(8_000)
@@ -104,4 +120,23 @@ test('stops automatic checks at the deadline and can reconnect manually', async 
   await vi.advanceTimersByTimeAsync(0)
   expect(app.find('[data-test="page"]').exists()).toBe(true)
   app.unmount()
+})
+
+test('retains the original tab instance across a tab switch', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => healthyResponse()))
+  const tab = ref<'home' | 'mine'>('home')
+  const setupHome = vi.fn()
+  const app = mountApp(tab, setupHome)
+  try {
+    const home = app.get('[data-test="page"]').element
+    tab.value = 'mine'
+    await flushPromises()
+    expect(app.find('[data-test="mine"]').exists()).toBe(true)
+    tab.value = 'home'
+    await flushPromises()
+    expect(app.get('[data-test="page"]').element).toBe(home)
+    expect(setupHome).toHaveBeenCalledTimes(1)
+  } finally {
+    app.unmount()
+  }
 })

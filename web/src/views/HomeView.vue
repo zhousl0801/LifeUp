@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, useTemplateRef } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { fetchCategories } from '../api/categories'
 import { fetchAssetTrend, fetchDayChange, fetchMonthChange } from '../api/ledger'
 import { refreshQuotes } from '../api/quotes'
-import { getApiErrorMessage } from '../api/client'
+import { getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
@@ -22,7 +22,9 @@ import { useLedgerStore } from '../stores/ledger'
 import { addAmounts, amountTone, formatBusinessDate, formatMoney, formatSignedMoney, subtractAmounts, todayInBusinessTimeZone } from '../utils/format'
 import { buildAssetTrend, trendAmountLabel } from '../utils/trend'
 import type { DayInvestmentChange, MonthChange } from '../types/ledger'
-import type { AssetTrendPoint, TrendRange } from '../types/trend'
+import type { AssetTrend, AssetTrendPoint, TrendRange } from '../types/trend'
+
+defineOptions({ name: 'HomeView' })
 
 const rangeOptions: { value: TrendRange; label: string }[] = [
   { value: 'week', label: '7日' },
@@ -35,6 +37,9 @@ const router = useRouter()
 const ledgerStore = useLedgerStore()
 const { overview, isLoading, errorMessage, trendRange, trendCache } = storeToRefs(ledgerStore)
 const today = todayInBusinessTimeZone()
+const trendPath = (range: TrendRange) => `/api/ledger/trend?range=${range}`
+const cachedTrend = readCachedSnapshot<AssetTrend>(trendPath(trendRange.value))
+if (cachedTrend && !trendCache.value[trendRange.value]) ledgerStore.setTrend(trendRange.value, cachedTrend)
 const trend = computed(() => trendCache.value[trendRange.value] ?? null)
 const { amountsMasked } = storeToRefs(useHomePreferencesStore())
 const trendSelection = ref<AssetTrendPoint | null>(null)
@@ -43,8 +48,8 @@ const trendLoading = computed(() => pendingTrendRange.value !== null)
 const pendingTrendLabel = computed(() => rangeOptions.find(option => option.value === pendingTrendRange.value)?.label)
 const trendError = ref('')
 let trendSequence = 0
-const dayChange = ref<MonthChange | null>(null)
-const monthChange = ref<MonthChange | null>(null)
+const dayChange = ref<MonthChange | null>(readCachedSnapshot<MonthChange>('/api/ledger/day-change') ?? null)
+const monthChange = ref<MonthChange | null>(readCachedSnapshot<MonthChange>('/api/ledger/month-change') ?? null)
 const changeScope = ref<'day' | 'month'>('day')
 const scopeTrackRef = useTemplateRef<HTMLElement>('scopeTrack')
 const rangeTrackRef = useTemplateRef<HTMLElement>('rangeTrack')
@@ -210,12 +215,19 @@ async function loadOverview() {
   return ledgerStore.load()
 }
 
-async function loadLedger(): Promise<void> {
-  const statusPromise = loadOverview()
-  const detailPromise = Promise.all([loadTrend(trendRange.value), loadChanges()])
+async function loadLedger(refreshStaleOnly = false): Promise<void> {
+  const range = trendRange.value
+  const statusPromise = refreshStaleOnly && overview.value && isReadCacheFresh('/api/ledger')
+    ? Promise.resolve('ready' as const)
+    : loadOverview()
+  const detailPromise = Promise.all([
+    (!refreshStaleOnly || !trendCache.value[range] || !isReadCacheFresh(trendPath(range))) && loadTrend(range),
+    (!refreshStaleOnly || !dayChange.value || !isReadCacheFresh('/api/ledger/day-change')) && loadDayChange(),
+    (!refreshStaleOnly || !monthChange.value || !isReadCacheFresh('/api/ledger/month-change')) && loadMonthChange()
+  ])
   const status = await statusPromise
 
-  if (status === 'missing') {
+  if (status === 'missing' && active) {
     await router.replace({ name: 'setup' })
     return
   }
@@ -269,7 +281,6 @@ async function loadDayChange(): Promise<void> {
     }
   } catch {
     if (sequence === dayChangeSequence) {
-      dayChange.value = null
       dayChangeError.value = '当日变化暂时无法读取，请稍后重试。'
     }
   }
@@ -286,7 +297,6 @@ async function loadMonthChange(): Promise<void> {
     }
   } catch {
     if (sequence === monthChangeSequence) {
-      monthChange.value = null
       monthChangeError.value = '本月变化暂时无法读取，请稍后重试。'
     }
   }
@@ -326,9 +336,15 @@ async function syncQuotes(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void loadLedger()
+let active = true
+let hasActivated = false
+onMounted(() => void loadLedger())
+onActivated(() => {
+  active = true
+  if (hasActivated) void loadLedger(true)
+  hasActivated = true
 })
+onDeactivated(() => { active = false })
 
 onBeforeUnmount(() => {
   trendSequence++

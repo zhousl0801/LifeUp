@@ -8,17 +8,22 @@ import { useMessages } from '../composables/useMessage'
 import { returnToLedger } from '../utils/ledgerReturn'
 import type { LedgerEntry } from '../types/entry'
 
+const routeQuery = vi.hoisted(() => ({ focus: undefined as string | undefined }))
 const mocks = vi.hoisted(() => ({ provident: vi.fn(), deposit: vi.fn(), withdraw: vi.fn(), opening: vi.fn(), plans: vi.fn(), savePlan: vi.fn(), pausePlan: vi.fn(), resumePlan: vi.fn(), entries: vi.fn(), stats: vi.fn(), push: vi.fn(), cash: vi.fn(), reconcile: vi.fn() }))
 vi.mock('vue-router', () => ({
   RouterLink: { props: ['to'], template: '<a><slot /></a>' },
   onBeforeRouteLeave: vi.fn(),
-  useRoute: () => ({ name: 'ledger', query: {} }),
+  useRoute: () => ({ name: 'ledger', query: routeQuery }),
   useRouter: () => ({ push: mocks.push, replace: vi.fn() })
 }))
 vi.mock('../api/provident', () => ({ fetchProvidentOverview: mocks.provident, depositProvident: mocks.deposit, withdrawProvident: mocks.withdraw, setProvidentOpening: mocks.opening }))
 vi.mock('../api/plans', () => ({ fetchPlanOverview: mocks.plans, savePlan: mocks.savePlan, pausePlan: mocks.pausePlan, resumePlan: mocks.resumePlan }))
 vi.mock('../api/cash', () => ({ fetchCashOverview: mocks.cash, reconcileCash: mocks.reconcile }))
-vi.mock('../api/entries', () => ({ fetchEntryPeriod: mocks.entries, fetchEntryStats: mocks.stats }))
+vi.mock('../api/entries', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../api/entries')>(),
+  fetchEntryPeriod: mocks.entries,
+  fetchEntryStats: mocks.stats
+}))
 
 const { messages, clear } = useMessages()
 
@@ -166,6 +171,92 @@ test('paged ledger distinguishes a partial day subtotal and appends without repl
   expect(view.find('.day-totals').text()).not.toContain('已显示小计')
   expect(view.find('.day-totals').text()).toContain('101.00')
   view.unmount()
+})
+
+test('keeps the displayed ledger rows while a different period loads', async () => {
+  const entry = { id: 'previous', kind: 'income', category: '工资', amount: 1, businessDate: '2026-10-21' }
+  let resolveNext!: (value: unknown) => void
+  mocks.entries.mockResolvedValueOnce({ entries: [entry], page: 1, pageSize: 100, totalCount: 1 })
+    .mockImplementationOnce(() => new Promise(resolve => { resolveNext = resolve }))
+  mocks.stats.mockResolvedValue({ expense: 0, points: [] })
+  const view = mount(LedgerView)
+  try {
+    await flushPromises()
+    const row = view.get('[data-entry-id="previous"]').element
+    await view.get('[aria-label="上一周期"]').trigger('click')
+    expect(view.get('[data-entry-id="previous"]').element).toBe(row)
+    expect(view.find('.loading-state.is-list').exists()).toBe(false)
+
+    resolveNext({ entries: [{ ...entry, id: 'next' }], page: 1, pageSize: 100, totalCount: 1 })
+    await flushPromises()
+    expect(view.find('[data-entry-id="previous"]').exists()).toBe(false)
+    expect(view.find('[data-entry-id="next"]').exists()).toBe(true)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('restores 300 visible rows with two requests and appends starting at row 301', async () => {
+  const previous = window.history.state
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const entries = Array.from({ length: 401 }, (_, id) => ({
+    id: String(id), kind: 'income', category: '工资', amount: 1, businessDate: '2026-10-21'
+  }))
+  window.history.replaceState({
+    ...previous,
+    ledgerContext: {
+      period: 'month', anchor: '2026-10-01', view: 'list', selectedDate: '2026-10-01',
+      kind: 'all', category: '', search: '', statsKind: 'expense', page: 3, scrollTop: 500
+    }
+  }, '')
+  mocks.entries.mockImplementation(({ page, pageSize = 100 }) => Promise.resolve({
+    page, pageSize, totalCount: entries.length, entries: entries.slice((page - 1) * pageSize, page * pageSize)
+  }))
+  mocks.stats.mockResolvedValue({ expense: 0, points: [] })
+  const view = mount(LedgerView)
+  try {
+    await flushPromises()
+    expect(mocks.entries.mock.calls.map(([{ page, pageSize }]) => [page, pageSize])).toEqual([[1, 200], [2, 200]])
+    expect(view.findAll('.entry-row')).toHaveLength(300)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 500 })
+    await view.findAll('button').find(button => button.text().startsWith('加载更多'))!.trigger('click')
+    await flushPromises()
+    expect(mocks.entries.mock.calls[2]![0].page).toBe(4)
+    expect(view.findAll('.entry-row').map(row => row.attributes('data-entry-id'))).toEqual(entries.slice(0, 400).map(entry => entry.id))
+  } finally {
+    view.unmount()
+    window.history.replaceState(previous, '')
+    scrollTo.mockRestore()
+    mocks.entries.mockReset()
+  }
+})
+
+test('focuses a deep-linked entry with 200-row batches and stops after finding it', async () => {
+  const entries = Array.from({ length: 401 }, (_, id) => ({
+    id: String(id), kind: 'expense', category: '餐饮', amount: 1, businessDate: '2026-10-21'
+  }))
+  const scrollIntoView = vi.fn()
+  const previousScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+  routeQuery.focus = '225'
+  mocks.entries.mockImplementation(({ page, pageSize = 100 }) => Promise.resolve({
+    page, pageSize, totalCount: entries.length, entries: entries.slice((page - 1) * pageSize, page * pageSize)
+  }))
+  mocks.stats.mockResolvedValue({ expense: 0, points: [] })
+  const view = mount(LedgerView)
+  try {
+    await flushPromises()
+    expect(mocks.entries.mock.calls.map(([{ page, pageSize }]) => [page, pageSize])).toEqual([[1, 200], [2, 200]])
+    expect(view.findAll('.entry-row')).toHaveLength(300)
+    expect(view.get('[data-entry-id="225"]').classes()).toContain('entry-highlighted')
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+  } finally {
+    view.unmount()
+    routeQuery.focus = undefined
+    if (previousScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previousScroll)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    mocks.entries.mockReset()
+  }
 })
 
 

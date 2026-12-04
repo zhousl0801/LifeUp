@@ -9,6 +9,8 @@ import DefaultAvatar from '../components/DefaultAvatar.vue'
 import { fileToAvatar, loadProfile, normalizeProfileName, saveProfile, type UserProfile } from '../utils/profile'
 import { useTheme, type ThemeMode } from '../utils/theme'
 
+defineOptions({ name: 'MineView' })
+
 const profile = ref<UserProfile>(loadProfile())
 const profileSheetOpen = ref(false)
 const profileSession = ref(0)

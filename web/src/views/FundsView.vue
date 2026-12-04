@@ -20,7 +20,7 @@ import {
 } from '../api/funds'
 import { fetchPlanOverview } from '../api/plans'
 import { fetchQuoteStatus, refreshQuotes, type QuoteStatus } from '../api/quotes'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { useFundSearch } from '../composables/useFundSearch'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
@@ -110,7 +110,7 @@ function normalizeView(value: unknown): PortfolioView {
 
 const today = todayInBusinessTimeZone()
 const { amountsMasked, maskMoney, maskSignedMoney } = useAmountPrivacy()
-const overview = ref<FundOverview | null>(null)
+const overview = ref<FundOverview | null>(readCachedSnapshot<FundOverview>('/api/ledger/funds') ?? null)
 const isLoading = ref(false)
 const errorMessage = ref('')
 const quoteRefreshing = ref(false)
@@ -591,18 +591,10 @@ const canSubmit = computed(() => {
   }
 })
 
-onMounted(async () => {
-  await loadOverview()
-  if (unmounted) {
-    return
-  }
-
+onMounted(() => {
+  void loadOverview()
   void loadQuoteStatus()
-  startQuoteStatusPolling()
-
-  if (activeView.value === 'plans') {
-    await loadPlans()
-  }
+  if (activeView.value === 'plans') void loadPlans()
 })
 
 watch(
@@ -616,42 +608,50 @@ watch(
   }
 )
 
-async function loadOverview(): Promise<void> {
+async function loadOverview(fresh = false): Promise<void> {
   isLoading.value = true
   errorMessage.value = ''
 
   try {
-    overview.value = await fetchFundOverview()
+    overview.value = fresh ? await fetchFundOverview({ fresh: true }) : await fetchFundOverview()
     ensureActiveGroup()
 
     if (!form.positionId && sheet.value !== 'opening' && overview.value.positions.length > 0) {
       form.positionId = overview.value.positions[0]!.id
     }
   } catch (error) {
-    overview.value = null
-
     if (error instanceof ApiError && error.status === 404) {
+      overview.value = null
       await router.replace({ name: 'setup' })
       return
     }
 
+    if (overview.value) return
     errorMessage.value = getApiErrorMessage(error, '基金数据加载失败，请重试。')
   } finally {
     isLoading.value = false
   }
 }
 
+let readingQuoteStatus = false
 async function loadQuoteStatus(reloadOnCompletion = true): Promise<void> {
+  if (readingQuoteStatus) return
+  readingQuoteStatus = true
   try {
     const wasUpdating = quoteStatus.value?.isRunning ?? false
     const status = await fetchQuoteStatus()
-    quoteStatus.value = status
+    if (unmounted) return
+    if (status.isRunning) startQuoteStatusPolling()
+    else stopQuoteStatusPolling()
 
     if (reloadOnCompletion && wasUpdating && !status.isRunning) {
-      await loadOverview()
+      await loadOverview(true)
     }
+    quoteStatus.value = status
   } catch {
     // 行情状态只是辅助信息，读取失败不阻塞基金页。
+  } finally {
+    readingQuoteStatus = false
   }
 }
 
@@ -1497,7 +1497,7 @@ function goBack(): void {
 
     <section v-else-if="errorMessage" class="state">
       <p>{{ errorMessage }}</p>
-      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview">重新加载</LoadingButton>
+      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview()">重新加载</LoadingButton>
     </section>
 
     <template v-else-if="overview">

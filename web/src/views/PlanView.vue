@@ -17,7 +17,7 @@ import {
 } from '../api/plans'
 import { createFundPosition, fetchFundOverview } from '../api/funds'
 import { fetchSalaryProfile } from '../api/salary'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { useFundSearch } from '../composables/useFundSearch'
 import { isReducedMotion } from '../composables/useReducedMotion'
 import { toast } from '../composables/useMessage'
@@ -73,7 +73,7 @@ import type {
 const router = useRouter()
 const route = useRoute()
 const today = todayInBusinessTimeZone()
-const overview = ref<PlanOverview | null>(null)
+const overview = ref<PlanOverview | null>(readCachedSnapshot<PlanOverview>('/api/ledger/plans') ?? null)
 const positions = ref<FundPosition[]>([])
 const positionsLoading = ref(false)
 const positionsError = ref('')
@@ -408,21 +408,19 @@ async function load(): Promise<void> {
   errorMessage.value = ''
 
   try {
-    const [planOverview, profileResult] = await Promise.all([
-      fetchPlanOverview(),
-      fetchSalaryProfile().catch(() => null)
+    await Promise.all([
+      fetchPlanOverview().then(data => { overview.value = data }),
+      fetchSalaryProfile().then(data => { salaryProfile.value = data.profile }).catch(() => {}),
+      loadOccurrences()
     ])
-    overview.value = planOverview
-    salaryProfile.value = profileResult ? profileResult.profile : salaryProfile.value
-    await loadOccurrences()
   } catch (error) {
-    overview.value = null
-
     if (error instanceof ApiError && error.status === 404) {
+      overview.value = null
       await router.replace({ name: 'setup' })
       return
     }
 
+    if (overview.value) return
     errorMessage.value = getApiErrorMessage(error, '自动记账计划加载失败，请重试。')
   } finally {
     isLoading.value = false

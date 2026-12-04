@@ -1,0 +1,1 @@
+var e=new WeakMap;function t(t,n){let r=e.get(t)??{},i=Date.now(),a=r[n];return a!==void 0&&i-a<6e4?!1:(r[n]=i,e.set(t,r),!0)}export{t};

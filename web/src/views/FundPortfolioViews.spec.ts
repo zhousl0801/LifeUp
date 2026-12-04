@@ -530,6 +530,8 @@ test('waits for refreshed fund data before showing the completed update face', a
     resolveOverview(updated)
     await flushPromises()
     expect(view.get('.hero-update .update-ring').attributes('aria-valuetext')).toBe('2/2，收益为负')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mocks.quoteStatus).toHaveBeenCalledTimes(2)
   } finally {
     view.unmount()
     vi.useRealTimers()
@@ -825,4 +827,17 @@ test('fund recurring view reads plans and filters them to the active group', asy
   expect(view.find('.fund-plan-row').text()).toContain('纳指基金')
 
   view.unmount()
+})
+
+test('checks quote status only once when no refresh is running', async () => {
+  vi.useFakeTimers()
+  const view = mount(FundsView)
+  try {
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(mocks.quoteStatus).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
 })

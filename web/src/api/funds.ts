@@ -15,10 +15,12 @@ import type {
 } from '../types/fund'
 import type { FundReturn, FundReturnDay } from '../types/fundReturn'
 import type { TrendRange } from '../types/trend'
-import { apiRequest } from './client'
+import { apiRequest, refreshReadRequest } from './client'
 
-export function fetchFundOverview(): Promise<FundOverview> {
-  return apiRequest<FundOverview>('/api/ledger/funds')
+export function fetchFundOverview(options?: { fresh?: boolean }): Promise<FundOverview> {
+  return options?.fresh
+    ? refreshReadRequest<FundOverview>('/api/ledger/funds')
+    : apiRequest<FundOverview>('/api/ledger/funds')
 }
 
 export function fetchFundGroups(): Promise<FundGroup[]> {

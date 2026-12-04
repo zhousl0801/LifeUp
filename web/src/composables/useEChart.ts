@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, watch, type Ref, type WatchSource } from 'vue'
+import { nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch, type Ref, type WatchSource } from 'vue'
 import type { ECharts } from 'echarts/core'
 import type { EChartsOption } from 'echarts'
 import { loadChartRuntime } from '../utils/chartRuntime'
@@ -10,6 +10,7 @@ export interface UseEChartOptions {
   deep?: boolean
   flush?: 'pre' | 'post' | 'sync'
   resizeOnUpdate?: boolean
+  deferUntilVisible?: boolean
   setOptionOpts?: { notMerge?: boolean; replaceMerge?: string | string[] }
   onInit?: (chart: ECharts) => void
 }
@@ -22,6 +23,9 @@ export function useEChart(
   let chart: ECharts | null = null
   let disposed = false
   let resizeObserver: ResizeObserver | null = null
+  let intersectionObserver: IntersectionObserver | null = null
+  let cancelDeferredLoad: (() => void) | undefined
+  const loading = ref(true)
   const reducedMotion = useReducedMotion()
 
   function resize(): void {
@@ -32,12 +36,8 @@ export function useEChart(
     chart?.setOption(buildOption(), options.setOptionOpts ?? { notMerge: true })
   }
 
-  onMounted(() => {
-    window.addEventListener('resize', resize)
-    if (typeof ResizeObserver !== 'undefined' && container.value) {
-      resizeObserver = new ResizeObserver(() => resize())
-      resizeObserver.observe(container.value)
-    }
+  function initialize(): void {
+    if (disposed) return
 
     void loadChartRuntime()
       .then((echarts) => {
@@ -52,7 +52,36 @@ export function useEChart(
       .catch(() => {
         // Runtime chunk failure resets cache in chartRuntime; keep container inert.
       })
+      .finally(() => { if (!disposed) loading.value = false })
+  }
+
+  onMounted(() => {
+    window.addEventListener('resize', resize)
+    if (typeof ResizeObserver !== 'undefined' && container.value) {
+      resizeObserver = new ResizeObserver(() => resize())
+      resizeObserver.observe(container.value)
+    }
+
+    if (!options.deferUntilVisible || !container.value) {
+      initialize()
+    } else if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver((entries) => {
+        if (disposed || !intersectionObserver || !entries.some(entry => entry.isIntersecting)) return
+        intersectionObserver.disconnect()
+        intersectionObserver = null
+        initialize()
+      })
+      intersectionObserver.observe(container.value)
+    } else if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(initialize, { timeout: 500 })
+      cancelDeferredLoad = () => window.cancelIdleCallback(id)
+    } else {
+      const id = window.setTimeout(initialize, 0)
+      cancelDeferredLoad = () => window.clearTimeout(id)
+    }
   })
+
+  onActivated(() => { void nextTick(resize) })
 
   if (options.watchSources) {
     watch(
@@ -71,6 +100,9 @@ export function useEChart(
 
   onBeforeUnmount(() => {
     disposed = true
+    cancelDeferredLoad?.()
+    intersectionObserver?.disconnect()
+    intersectionObserver = null
     window.removeEventListener('resize', resize)
     resizeObserver?.disconnect()
     resizeObserver = null
@@ -78,5 +110,5 @@ export function useEChart(
     chart = null
   })
 
-  return { render, resize }
+  return { loading, render, resize }
 }

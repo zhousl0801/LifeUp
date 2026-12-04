@@ -2,8 +2,8 @@
 import { navigateBack } from '../utils/navigation'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { fetchMonthChange, updateAssetCoverage } from '../api/ledger'
-import { getApiErrorMessage } from '../api/client'
 import { toast } from '../composables/useMessage'
 import AppNav from '../components/AppNav.vue'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
@@ -20,8 +20,8 @@ import type { AssetKey, LedgerOverview, MonthChange } from '../types/ledger'
 const router = useRouter()
 const ledgerStore = useLedgerStore()
 const privacy = useHomePreferencesStore()
-const overview = ref<LedgerOverview | null>(null)
-const monthChange = ref<MonthChange | null>(null)
+const overview = ref<LedgerOverview | null>(ledgerStore.overview)
+const monthChange = ref<MonthChange | null>(readCachedSnapshot<MonthChange>('/api/ledger/month-change') ?? null)
 const isLoading = ref(false)
 const coverageBusyKey = ref<AssetKey | null>(null)
 const errorMessage = ref('')
@@ -102,28 +102,25 @@ async function load(): Promise<void> {
   errorMessage.value = ''
 
   try {
-    const status = await ledgerStore.load()
-
-    if (status === 'missing') {
-      await router.replace({ name: 'setup' })
-      return
-    }
-
-    if (status === 'error') {
-      errorMessage.value = ledgerStore.errorMessage ?? '资产数据加载失败，请重试。'
-      return
-    }
-
-    overview.value = ledgerStore.overview
-
-    try {
-      monthChange.value = await fetchMonthChange()
-    } catch {
-      monthChange.value = null
-    }
+    await Promise.all([loadOverview(), loadMonthChange()])
   } finally {
     isLoading.value = false
   }
+}
+
+async function loadOverview(): Promise<void> {
+  const status = await ledgerStore.load()
+  overview.value = ledgerStore.overview
+  if (status === 'missing') {
+    await router.replace({ name: 'setup' })
+  } else if (status === 'error' && !overview.value) {
+    errorMessage.value = ledgerStore.errorMessage ?? '资产数据加载失败，请重试。'
+  }
+}
+
+async function loadMonthChange(): Promise<void> {
+  const change = await fetchMonthChange().catch(() => null)
+  if (change) monthChange.value = change
 }
 
 async function toggleNotHeld(key: AssetKey, notHeld: boolean): Promise<void> {
@@ -169,8 +166,8 @@ function goHome(): void {
       </div>
     </header>
 
-    <LoadingState v-if="isLoading" variant="hero" label="正在读取资产" />
-    <LoadingState v-if="isLoading" variant="list" :rows="3" label="正在读取资产分布" />
+    <LoadingState v-if="isLoading && !overview" variant="hero" label="正在读取资产" />
+    <LoadingState v-if="isLoading && !overview" variant="list" :rows="3" label="正在读取资产分布" />
 
     <section v-else-if="errorMessage && !overview" class="state">
       <p>{{ errorMessage }}</p>

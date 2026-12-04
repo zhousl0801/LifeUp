@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { fetchEntryPeriod, fetchEntryStats } from '../api/entries'
+import { defaultEntryPageSize, entryPeriodPath, entryStatsPath, fetchEntryPeriod, fetchEntryStats } from '../api/entries'
 import { fetchCategories } from '../api/categories'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
@@ -24,6 +24,12 @@ import { takeLedgerReturn } from '../utils/ledgerReturn'
 import { formatPeriodLabel, periodStart, shiftAnchor } from '../utils/period'
 import type { EntryKind, EntryPeriod, EntryPeriodSummary, EntryStats, LedgerEntry } from '../types/entry'
 
+defineOptions({ name: 'LedgerView' })
+
+const maxEntryPageSize = 200
+const maxFocusEntries = 20 * defaultEntryPageSize
+const restoreConcurrency = 4
+
 interface LedgerContext {
   period: EntryPeriod
   anchor: string
@@ -43,7 +49,6 @@ const route = useRoute()
 const router = useRouter()
 const { amountsMasked, maskMoney } = useAmountPrivacy()
 const savedContext = window.history.state?.ledgerContext as LedgerContext | undefined
-const ledgerChange = takeLedgerReturn()
 function ledgerDate(value: unknown): string | null {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
 }
@@ -81,7 +86,9 @@ const { ready: listPeriodPillReady, animated: listPeriodPillAnimated, indicatorS
   { watchExtra: view }
 )
 const displayExpense = computed(() =>
-  period.value === 'month' || view.value !== 'list' ? stats.value?.expense ?? null : summary.value?.expense ?? null)
+  period.value === 'month' || view.value !== 'list'
+    ? stats.value?.expense ?? null
+    : summaryMatchesQuery.value ? summary.value?.expense ?? null : null)
 const statsKind = ref<StatsChartMode>(savedContext?.statsKind ?? 'expense')
 const statsByGroup = ref(savedContext?.statsByGroup ?? false)
 const stats = ref<EntryStats | null>(null)
@@ -94,9 +101,12 @@ const pageElement = ref<HTMLElement | null>(null)
 const highlightedEntry = ref('')
 let focusEntry = !savedContext && typeof route.query.focus === 'string' ? route.query.focus : ''
 let restorePosition = savedContext
-let restorePages = savedContext?.page ?? 1
-const summary = ref<EntryPeriodSummary | null>(null)
-const categoryItems = ref<EntryCategory[]>([])
+const summary = shallowRef<EntryPeriodSummary | null>(null)
+const summaryPath = shallowRef('')
+const currentEntryPath = computed(() => entryPeriodPath(entryQuery()))
+const summaryMatchesQuery = computed(() => summaryPath.value === currentEntryPath.value)
+let restoreWindow = savedContext ? { path: currentEntryPath.value, page: savedContext.page } : undefined
+const categoryItems = ref(readCachedSnapshot<EntryCategory[]>('/api/ledger/categories') ?? [])
 const categoryIconsByKind = computed(() => new Map(
   categoryItems.value.filter(category => !category.isGroup)
     .map(category => [`${category.kind}:${category.name}`, category.iconKey])
@@ -150,7 +160,8 @@ const groupedEntries = computed(() => {
   }))
 })
 
-if (ledgerChange) {
+function applyLedgerReturn(ledgerChange: ReturnType<typeof takeLedgerReturn>): void {
+  if (!ledgerChange) return
   const { action, entry } = ledgerChange
   if (action === 'reverse') {
     toast.success('账单已撤销')
@@ -163,13 +174,18 @@ if (ledgerChange) {
 
     toast.success(action === 'create' ? '已保存' : '已保存修改')
   }
-} else if (focusEntry) {
-  toast.success('已保存')
 }
 
+const initialChange = takeLedgerReturn()
+applyLedgerReturn(initialChange)
+if (!initialChange && focusEntry) toast.success('已保存')
+
+let returnContext: LedgerContext | undefined
 onBeforeRouteLeave((to) => {
   if (to.name !== 'entry' && to.name !== 'categories') return
-  const visibleRow = entryRows().find(row => row.getBoundingClientRect().bottom > 0)
+  const visibleRow = summaryMatchesQuery.value
+    ? entryRows().find(row => row.getBoundingClientRect().bottom > 0)
+    : undefined
   const context: LedgerContext = {
     period: period.value,
     anchor: anchor.value,
@@ -180,12 +196,13 @@ onBeforeRouteLeave((to) => {
     search: search.value,
     statsKind: statsKind.value,
     statsByGroup: statsByGroup.value,
-    page: summary.value?.page ?? 1,
+    page: summaryMatchesQuery.value ? summary.value?.page ?? 1 : 1,
     scrollTop: window.scrollY,
     visibleRow: visibleRow?.dataset.entryId
       ? { id: visibleRow.dataset.entryId, top: visibleRow.getBoundingClientRect().top }
       : undefined
   }
+  returnContext = context
   window.history.replaceState({ ...window.history.state, ledgerContext: context }, '')
 })
 
@@ -203,6 +220,7 @@ function matchesFilters(entry: LedgerEntry): boolean {
 
 watch(() => route.query, (query, previous) => {
   if (route.name !== 'ledger' || (query.date === previous.date && query.focus === previous.focus)) return
+  if (!active && (!query.date && !query.focus || window.history.state?.ledgerContext)) return
 
   const nextAnchor = ledgerDate(query.date) ?? today
   const queryChanges = hasFilters.value || period.value !== 'month' || anchor.value !== nextAnchor
@@ -244,6 +262,37 @@ onMounted(() => {
   if (period.value === 'month' || view.value !== 'list') void loadStats()
 })
 
+let active = true
+let hasActivated = false
+onActivated(() => {
+  active = true
+  if (hasActivated) {
+    const context = window.history.state?.ledgerContext as LedgerContext | undefined
+    const change = takeLedgerReturn()
+    applyLedgerReturn(change)
+    if (context && returnContext && !focusEntry) restorePosition = context
+    returnContext = undefined
+
+    if (!isReadCacheFresh('/api/ledger/categories')) void loadCategories()
+    if ((period.value === 'month' || view.value !== 'list')
+      && (!statsLoading.value && (!isReadCacheFresh(entryStatsPath(period.value, anchor.value)) || restorePosition?.view === 'chart'))) {
+      void loadStats(true)
+    }
+    if (!isLoading.value && (!isReadCacheFresh(currentEntryPath.value) || restorePosition)) {
+      restoreWindow = {
+        path: currentEntryPath.value,
+        page: restorePosition?.page ?? (summaryMatchesQuery.value ? summary.value?.page ?? 1 : 1)
+      }
+      void loadEntries(false, true)
+    }
+  }
+  hasActivated = true
+})
+onDeactivated(() => {
+  active = false
+  window.clearTimeout(searchTimer)
+})
+
 function switchView(next: 'calendar' | 'list' | 'chart'): void {
   if (next === 'calendar') {
     period.value = 'month'
@@ -255,7 +304,7 @@ function switchView(next: 'calendar' | 'list' | 'chart'): void {
   view.value = next
 }
 
-async function loadStats(): Promise<void> {
+async function loadStats(silent = false): Promise<void> {
   const sequence = ++statsSequence
   statsLoading.value = true
   statsError.value = ''
@@ -265,13 +314,14 @@ async function loadStats(): Promise<void> {
     if (sequence === statsSequence) stats.value = result
   } catch (error) {
     if (sequence !== statsSequence) return
+    if (silent && stats.value) return
     stats.value = null
     statsError.value = getApiErrorMessage(error, '图表数据暂时无法读取，请稍后重试。')
   } finally {
     if (sequence === statsSequence) statsLoading.value = false
   }
 
-  if (sequence === statsSequence && stats.value && view.value === 'chart' && restorePosition?.view === 'chart') {
+  if (active && sequence === statsSequence && stats.value && view.value === 'chart' && restorePosition?.view === 'chart') {
     const { scrollTop } = restorePosition
     restorePosition = undefined
     await nextTick()
@@ -291,7 +341,7 @@ async function loadCategories(): Promise<void> {
   try {
     categoryItems.value = await fetchCategories()
   } catch {
-    categoryItems.value = []
+    // Keep the last available definitions until the next read.
   }
 }
 
@@ -301,47 +351,80 @@ onBeforeUnmount(() => {
   statsSequence++
 })
 
-async function loadEntries(append: boolean = false): Promise<void> {
+function entryQuery() {
+  return {
+    period: view.value === 'calendar' ? 'day' as const : period.value,
+    anchor: view.value === 'calendar' ? selectedDate.value : anchor.value,
+    kind: kindFilter.value === 'all' ? null : kindFilter.value,
+    category: categoryFilter.value,
+    search: search.value.trim()
+  }
+}
+
+async function loadEntries(append = false, silent = false): Promise<void> {
+  if (append && (isLoading.value || !summaryMatchesQuery.value)) return
+
   const sequence = ++loadSequence
+  const query = entryQuery()
+  const path = currentEntryPath.value
+  const isCurrent = () => sequence === loadSequence && path === currentEntryPath.value
   isLoading.value = true
   errorMessage.value = ''
 
   try {
-    const query = {
-      period: view.value === 'calendar' ? 'day' as const : period.value,
-      anchor: view.value === 'calendar' ? selectedDate.value : anchor.value,
-      kind: kindFilter.value === 'all' ? null : kindFilter.value,
-      category: categoryFilter.value,
-      search: search.value.trim()
-    }
-    const firstPage = append ? (summary.value?.page ?? 0) + 1 : 1
-    if (!append) summary.value = null
-    let result = await fetchEntryPeriod({ ...query, page: firstPage })
-    if (sequence !== loadSequence) return
-
-    const entries = append ? [...(summary.value?.entries ?? []), ...result.entries] : [...result.entries]
-    let needsFocus = focusEntry && !entries.some(entry => entry.id === focusEntry)
-    const maxFocusPages = Math.max(restorePages, 20)
-
-    while (
-      result.entries.length
-      && entries.length < result.totalCount
-      && (result.page < restorePages || (needsFocus && result.page < maxFocusPages))
-    ) {
-      result = await fetchEntryPeriod({ ...query, page: result.page + 1 })
-      if (sequence !== loadSequence) return
-      entries.push(...result.entries)
-      needsFocus = focusEntry && !entries.some(entry => entry.id === focusEntry)
-    }
-
-    summary.value = { ...result, entries }
-    restorePages = 1
     const target = focusEntry
-    const position = view.value === 'chart' ? undefined : restorePosition
+    const requestedWindow = restoreWindow?.path === path ? restoreWindow : undefined
+    const restorePages = requestedWindow?.page ?? 1
+    const restoreCount = restorePages * defaultEntryPageSize
+    const shouldBatch = !append && (restorePages > 1 || Boolean(target))
+    const pageSize = shouldBatch ? maxEntryPageSize : undefined
+    const firstPage = append ? (summary.value?.page ?? 0) + 1 : 1
+    const result = await fetchEntryPeriod({ ...query, page: firstPage, pageSize })
+    if (!isCurrent()) return
+
+    let entries = append ? [...(summary.value?.entries ?? []), ...result.entries] : [...result.entries]
+    let page = result.page
+    if (shouldBatch) {
+      const restoreLastPage = Math.ceil(Math.min(restoreCount, result.totalCount) / maxEntryPageSize)
+
+      // Only restore pages known to be needed, with bounded concurrency for long lists.
+      for (let start = 2; start <= restoreLastPage; start += restoreConcurrency) {
+        const size = Math.min(restoreConcurrency, restoreLastPage - start + 1)
+        const batch = await Promise.all(Array.from({ length: size }, (_, offset) =>
+          fetchEntryPeriod({ ...query, page: start + offset, pageSize })
+        ))
+        if (!isCurrent()) return
+        entries.push(...batch.flatMap(item => item.entries))
+      }
+
+      if (target) {
+        const focusLastPage = Math.ceil(Math.min(Math.max(restoreCount, maxFocusEntries), result.totalCount) / maxEntryPageSize)
+        for (let next = Math.max(2, restoreLastPage + 1); next <= focusLastPage; next++) {
+          if (entries.some(entry => entry.id === target)) break
+          const batch = await fetchEntryPeriod({ ...query, page: next, pageSize })
+          if (!isCurrent()) return
+          if (!batch.entries.length) break
+          entries.push(...batch.entries)
+        }
+      }
+
+      // Keep the existing 100-row pagination offsets even when reading 200 rows at a time.
+      const targetIndex = target ? entries.findIndex(entry => entry.id === target) : -1
+      const visibleCount = targetIndex < 0 && target
+        ? entries.length
+        : Math.max(restoreCount, Math.ceil((targetIndex + 1) / defaultEntryPageSize) * defaultEntryPageSize)
+      entries = entries.slice(0, visibleCount)
+      page = Math.max(1, Math.ceil(entries.length / defaultEntryPageSize))
+    }
+
+    summary.value = { ...result, page, pageSize: defaultEntryPageSize, entries }
+    summaryPath.value = path
+    restoreWindow = undefined
+    const position = requestedWindow && view.value !== 'chart' ? restorePosition : undefined
     focusEntry = ''
-    if (position) restorePosition = undefined
+    if (view.value !== 'chart') restorePosition = undefined
     await nextTick()
-    if (sequence !== loadSequence) return
+    if (!isCurrent() || !active) return
 
     if (target) {
       const row = entryRows().find(element => element.dataset.entryId === target)
@@ -358,17 +441,16 @@ async function loadEntries(append: boolean = false): Promise<void> {
       window.scrollTo({ top })
     }
   } catch (error) {
-    if (sequence !== loadSequence) {
-      return
-    }
-
-    summary.value = null
+    if (!isCurrent()) return
 
     if (error instanceof ApiError && error.status === 404) {
-      await router.replace({ name: 'setup' })
+      summary.value = null
+      summaryPath.value = ''
+      if (active) await router.replace({ name: 'setup' })
       return
     }
 
+    if (silent && summaryMatchesQuery.value) return
     errorMessage.value = getApiErrorMessage(error, '账本加载失败，请重试。')
   } finally {
     if (sequence === loadSequence) {
@@ -476,7 +558,7 @@ function openEntry(entryId?: string): void {
         </div>
       </header>
       <template v-if="view === 'calendar'">
-        <p v-if="statsError" class="state-inline">{{ statsError }} <button type="button" @click="loadStats">重试</button></p>
+        <p v-if="statsError" class="state-inline">{{ statsError }} <button type="button" @click="loadStats()">重试</button></p>
         <LedgerCalendar :month="anchor" :selected="selectedDate" :today="today" :direction="periodDirection"
           :points="stats?.points ?? []" @select="selectedDate = $event" />
       </template>
@@ -540,13 +622,19 @@ function openEntry(entryId?: string): void {
     <LoadingState v-if="isLoading && !summary" variant="card" label="正在读取记录" />
     <LoadingState v-if="isLoading && !summary" variant="list" :rows="3" label="正在读取记录列表" />
 
-    <section v-else-if="errorMessage" class="state">
+    <section v-if="errorMessage" class="state">
       <p>{{ errorMessage }}</p>
       <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadEntries()">重新加载</LoadingButton>
     </section>
 
-    <template v-else>
-      <section v-for="group in groupedEntries" :key="group.date" class="day-group">
+    <template v-if="summary || (!isLoading && !errorMessage)">
+      <section
+        v-for="group in groupedEntries"
+        :key="group.date"
+        class="day-group"
+        :class="{ 'is-refreshing': isLoading && !summaryMatchesQuery }"
+        :aria-busy="isLoading && !summaryMatchesQuery"
+      >
         <header class="day-header">
           <span>{{ formatBusinessDateWithWeekday(group.date) }}</span>
           <span class="day-totals">
@@ -579,9 +667,9 @@ function openEntry(entryId?: string): void {
         </div>
       </section>
 
-      <p v-if="view === 'calendar' && !groupedEntries.length" class="day-header">{{ formatBusinessDateWithWeekday(selectedDate) }}</p>
+      <p v-if="view === 'calendar' && !isLoading && !errorMessage && !groupedEntries.length" class="day-header">{{ formatBusinessDateWithWeekday(selectedDate) }}</p>
       <EmptyState
-        v-if="!groupedEntries.length"
+        v-if="!isLoading && !errorMessage && !groupedEntries.length"
         :title="hasFilters ? '没有符合条件的记录' : view === 'calendar' ? '这天还没有账单' : '这个周期还没有记录'"
         :description="hasFilters ? '清除筛选，查看这段时间的全部收支。' : '记下第一笔收入或支出，让日常收支更清楚。'"
         :action-label="hasFilters ? '清除筛选' : '记一笔'"
@@ -592,6 +680,7 @@ function openEntry(entryId?: string): void {
     v-if="summary && summary.entries.length < summary.totalCount"
     class="secondary-button"
     :loading="isLoading"
+    :disabled="!summaryMatchesQuery"
     loading-label="加载中…"
     @click="loadEntries(true)"
   >加载更多（已显示 {{ summary.entries.length }} / {{ summary.totalCount }}）</LoadingButton>
@@ -601,7 +690,7 @@ function openEntry(entryId?: string): void {
       <LoadingState v-if="statsLoading && !stats" variant="chart" compact label="正在读取图表" />
       <section v-else-if="statsError && !stats" class="state">
         <p>{{ statsError }}</p>
-        <LoadingButton class="secondary-button" :loading="statsLoading" loading-label="加载中…" @click="loadStats">重新加载</LoadingButton>
+        <LoadingButton class="secondary-button" :loading="statsLoading" loading-label="加载中…" @click="loadStats()">重新加载</LoadingButton>
       </section>
 
       <LedgerStatsPanel
@@ -636,6 +725,7 @@ function openEntry(entryId?: string): void {
   --ledger-accent: var(--color-brand);
   background: var(--color-bg-page);
 }
+.day-group.is-refreshing { opacity: 0.72; }
 .ledger-heading, .calendar-heading { display: flex; align-items: center; gap: 8px; }
 .ledger-heading { justify-content: space-between; margin-bottom: 14px; }
 .ledger-heading .period-nav strong { font-size: var(--text-title3); }

@@ -170,3 +170,56 @@ test('a write timeout reports a retryable error and releases the active write co
     vi.useRealTimers()
   }
 })
+
+test('an entry write invalidates persisted cash but retains the fund and category reads', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ amount: 100 }))
+  const paths = ['/api/ledger/cash', '/api/ledger/funds', '/api/ledger/categories']
+  await Promise.all(paths.map(path => apiRequest(path)))
+  expect(Object.keys(localStorage)).toEqual(expect.arrayContaining(paths.map(path => `lifeup.api.cache.v1:${path}`)))
+
+  await apiRequest('/api/ledger/entries', { method: 'POST' })
+  expect(localStorage.getItem('lifeup.api.cache.v1:/api/ledger/cash')).toBeNull()
+  await Promise.all(paths.map(path => apiRequest(path)))
+  expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([...paths, '/api/ledger/entries', paths[0]])
+})
+
+test('aborting a shared read only cancels the subscriber with the signal', async () => {
+  let resolve!: (response: Response) => void
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(r => { resolve = r }))
+  const controller = new AbortController()
+  const cancelled = apiRequest('/api/test/shared', { signal: controller.signal })
+  const active = apiRequest('/api/test/shared')
+  controller.abort()
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+  resolve(Response.json({ amount: 100 }))
+  await expect(active).resolves.toEqual({ amount: 100 })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+test('a scoped quote write drops only matching in-flight reads and persisted snapshots', async () => {
+  const stockPath = '/api/ledger/stocks'
+  const fundsPath = '/api/ledger/funds'
+  const categoryPath = '/api/ledger/categories'
+  let resolveStocks!: (response: Response) => void
+  let resolveFunds!: (response: Response) => void
+  const fetchMock = vi.spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(() => new Promise(resolve => { resolveStocks = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveFunds = resolve }))
+    .mockImplementation(async () => Response.json({ version: 2 }))
+
+  const oldStocks = apiRequest(stockPath)
+  const funds = apiRequest(fundsPath)
+  await apiRequest(categoryPath)
+  await apiRequest('/api/ledger/quotes/refresh', { method: 'POST', body: '{"scope":"stocks"}' })
+  const freshStocks = apiRequest(stockPath)
+  const sharedFunds = apiRequest(fundsPath)
+  resolveStocks(Response.json({ version: 1 }))
+  resolveFunds(Response.json({ version: 1 }))
+  await Promise.all([oldStocks, funds])
+
+  await expect(freshStocks).resolves.toEqual({ version: 2 })
+  await expect(sharedFunds).resolves.toEqual({ version: 1 })
+  expect(JSON.parse(localStorage.getItem(`lifeup.api.cache.v1:${stockPath}`)!).data).toEqual({ version: 2 })
+  expect(localStorage.getItem(`lifeup.api.cache.v1:${categoryPath}`)).not.toBeNull()
+  expect(fetchMock.mock.calls.filter(([path]) => path === fundsPath)).toHaveLength(1)
+})

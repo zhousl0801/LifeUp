@@ -1,3 +1,6 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { useHomePreferencesStore } from '../stores/homePreferences'
+import { useLedgerStore } from '../stores/ledger'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, test, vi } from 'vitest'
 import StocksView from './StocksView.vue'
@@ -101,6 +104,9 @@ const overview = {
 const { messages, clear } = useMessages()
 
 beforeEach(() => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useHomePreferencesStore(pinia).amountsMasked = false
   clear()
   vi.clearAllMocks()
   mocks.ledger.mockResolvedValue({ startDate: today, fundNotHeld: false, providentFundNotHeld: false, goldNotHeld: false, stockNotHeld: false })
@@ -492,4 +498,19 @@ test('asks before discarding an edited stock trade and keeps fields when continu
   await flushPromises()
   expect(shares.isConnected).toBe(false)
   view.unmount()
+})
+
+test('uses the shared ledger start date and skips a second overview when quotes are unchanged', async () => {
+  const ledger = useLedgerStore()
+  await ledger.load()
+  mocks.ledger.mockClear()
+  const view = mount(StocksView)
+  try {
+    await flushPromises()
+    expect(mocks.ledger).not.toHaveBeenCalled()
+    expect(mocks.refresh).toHaveBeenCalledTimes(1)
+    expect(mocks.overview).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+  }
 })

@@ -2,14 +2,18 @@
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { ApiError, readOnlyRequest } from '../api/client'
 
-const emit = defineEmits<{ ready: [] }>()
+const props = defineProps<{ hasData: () => boolean }>()
+const emit = defineEmits<{ ready: []; visible: [] }>()
 const state = shallowRef<'checking' | 'waiting' | 'unavailable'>('checking')
+const hidden = shallowRef(true)
 const waitingDelayMs = 650
 const retryDelayMs = 4_000
 const connectionDeadlineMs = 120_000
 
 let connection: AbortController | undefined
 let waitingTimer: number | undefined
+let delayElapsed = false
+let probeFailed = false
 let retryTimer: number | undefined
 let deadlineTimer: number | undefined
 
@@ -21,9 +25,18 @@ function stopChecking(): void {
   connection = undefined
 }
 
+function showWaiting(): void {
+  if (!delayElapsed || !probeFailed || state.value !== 'checking') return
+  state.value = 'waiting'
+  hidden.value = props.hasData()
+  if (!hidden.value) emit('visible')
+}
+
 function showUnavailable(): void {
   stopChecking()
   state.value = 'unavailable'
+  hidden.value = props.hasData()
+  if (!hidden.value) emit('visible')
 }
 
 async function checkService(signal: AbortSignal): Promise<void> {
@@ -48,6 +61,8 @@ async function checkService(signal: AbortSignal): Promise<void> {
     }
   }
 
+  probeFailed = true
+  showWaiting()
   retryTimer = window.setTimeout(() => void checkService(signal), retryDelayMs)
 }
 
@@ -56,7 +71,10 @@ function connect(): void {
 
   connection = new AbortController()
   if (state.value === 'checking') {
-    waitingTimer = window.setTimeout(() => { state.value = 'waiting' }, waitingDelayMs)
+    waitingTimer = window.setTimeout(() => {
+      delayElapsed = true
+      showWaiting()
+    }, waitingDelayMs)
   } else {
     state.value = 'waiting'
   }
@@ -70,7 +88,7 @@ onBeforeUnmount(stopChecking)
 
 <template>
   <Transition name="content-fade">
-    <main v-if="state !== 'checking'" class="page service-startup">
+    <main v-if="!hidden && state !== 'checking'" class="page service-startup">
       <Transition name="content-fade" mode="out-in">
         <div :key="state" class="startup-status">
           <div role="status">
@@ -91,6 +109,11 @@ onBeforeUnmount(stopChecking)
 
 <style scoped>
 .service-startup {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100%;
+  background: var(--color-bg-page);
   display: grid;
   place-items: center;
   text-align: center;

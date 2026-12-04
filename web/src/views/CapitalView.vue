@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onActivated, onMounted, ref, shallowRef } from 'vue'
 import { storeToRefs } from 'pinia'
 import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
@@ -14,7 +14,7 @@ import GlassTrack from '../components/GlassTrack.vue'
 import GoalTabs from '../components/GoalTabs.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import LoadingState from '../components/LoadingState.vue'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { fetchCapital, previewCapital, saveCapital } from '../api/capital'
 import { fetchEntryStats } from '../api/entries'
 import { fetchMonthChange, fetchMonthlyBudget } from '../api/ledger'
@@ -32,7 +32,9 @@ import {
 } from '../utils/format'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 
-const overview = ref<CapitalOverview | null>(null)
+defineOptions({ name: 'CapitalView' })
+
+const overview = ref<CapitalOverview | null>(readCachedSnapshot<CapitalOverview>('/api/ledger/capital') ?? null)
 const previewOverview = ref<CapitalOverview | null>(null)
 const isLoading = ref(false)
 const errorMessage = ref('')
@@ -128,6 +130,11 @@ const ariaSummary = computed(() => {
 })
 
 onMounted(load)
+let hasActivated = false
+onActivated(() => {
+  if (hasActivated && !isLoading.value && !isReadCacheFresh('/api/ledger/capital')) void load()
+  hasActivated = true
+})
 
 async function load(): Promise<void> {
   isLoading.value = true
@@ -139,7 +146,8 @@ async function load(): Promise<void> {
     previewOverview.value = null
   } catch (error) {
     notInitialized.value = error instanceof ApiError && error.status === 404
-    errorMessage.value = getApiErrorMessage(error, '资本目标加载失败，请重试。')
+    if (notInitialized.value) overview.value = null
+    if (!overview.value) errorMessage.value = getApiErrorMessage(error, '资本目标加载失败，请重试。')
   } finally {
     isLoading.value = false
   }

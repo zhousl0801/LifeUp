@@ -635,3 +635,36 @@ test('mounts the baseline chart while trend is loading and reuses cached trend o
   expect(returned.get('.chart-readout').text()).toContain('¥365,000.00')
   returned.unmount()
 })
+
+test('a new store renders the persisted overview and chart while both requests are pending', async () => {
+  const start = shift(today, -30)
+  const ledgerKey = 'lifeup.api.cache.v1:/api/ledger'
+  const trendKey = 'lifeup.api.cache.v1:/api/ledger/trend?range=week'
+  const at = Date.now() - 60_000
+  localStorage.setItem(ledgerKey, JSON.stringify({ at, data: overview(start) }))
+  localStorage.setItem(trendKey, JSON.stringify({
+    at, data: { ...trend(start), range: 'week', points: [point(today, { totalAssets: 360000 })] }
+  }))
+  let resolveLedger!: (data: ReturnType<typeof overview>) => void
+  let resolveTrend!: (data: AssetTrend) => void
+  mocks.ledger.mockImplementationOnce(() => new Promise(resolve => { resolveLedger = resolve }))
+  mocks.trend.mockImplementationOnce(() => new Promise(resolve => { resolveTrend = resolve }))
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    expect(view.find('.chart-stub').exists()).toBe(true)
+    expect(view.get('.chart-readout').text()).not.toContain('正在读取')
+    expect(mocks.ledger).toHaveBeenCalledTimes(1)
+    expect(mocks.trend).toHaveBeenCalledWith('week')
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.get('.chart-readout').text()).toContain('¥360,000.00')
+    resolveLedger(overview(start))
+    resolveTrend({ ...trend(start), range: 'week', points: [point(today, { totalAssets: 365000 })] })
+    await flushPromises()
+    expect(view.get('.chart-readout').text()).toContain('¥365,000.00')
+  } finally {
+    view.unmount()
+    localStorage.removeItem(ledgerKey)
+    localStorage.removeItem(trendKey)
+  }
+})

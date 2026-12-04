@@ -3,7 +3,9 @@ import { navigateBack } from '../utils/navigation'
 import Decimal from 'decimal.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
+import { useLedgerStore } from '../stores/ledger'
+import { claimQuoteRefresh } from '../utils/quoteRefresh'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
 import { buyStock, fetchStockOverview, fetchStockQuote, refreshStockQuote, refreshStockQuotes, saveStockHolding, searchStocks, sellStock } from '../api/stocks'
@@ -63,7 +65,7 @@ type SheetKind = 'buy' | 'sell' | 'holding' | 'detail'
 const router = useRouter()
 const today = todayInBusinessTimeZone()
 const { amountsMasked, maskMoney, maskSignedMoney, maskPercent } = useAmountPrivacy()
-const overview = ref<StockOverview | null>(null)
+const overview = ref<StockOverview | null>(readCachedSnapshot<StockOverview>('/api/ledger/stocks') ?? null)
 const referenceQuote = ref<{ price: number; date: string; publiclyQuoted: boolean } | null>(null)
 let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined
 const isLoading = ref(false)
@@ -86,7 +88,8 @@ const visibleFormError = computed(() => {
 const isSaving = ref(false)
 const quoteLoading = ref(false)
 const quoteError = ref('')
-const ledgerStartDate = ref<string | null>(null)
+const ledgerStore = useLedgerStore()
+const ledgerStartDate = computed(() => ledgerStore.overview?.startDate ?? null)
 const editSession = ref(0)
 const tradeDirty = ref(false)
 const tradePrivateFields = reactive({ shares: false, price: false })
@@ -327,12 +330,11 @@ const visibleReferenceQuote = computed(() => {
 let unmounted = false
 let searchSequence = 0
 
-onMounted(async () => {
-  await loadOverview()
-  if (unmounted) return
-  await loadLedgerStartDate()
-  if (unmounted) return
-  await refreshOnEnter()
+onMounted(() => {
+  if (!ledgerStore.overview) void ledgerStore.load()
+  void loadOverview().then(data => {
+    if (data && !unmounted) void refreshOnEnter()
+  })
 })
 
 onBeforeUnmount(() => {
@@ -361,17 +363,9 @@ watch(searchQuery, (value) => {
   }, 260)
 })
 
-async function loadLedgerStartDate(): Promise<void> {
-  try {
-    ledgerStartDate.value = (await fetchLedger()).startDate
-  } catch {
-    ledgerStartDate.value = null
-  }
-}
-
-async function loadOverview(): Promise<StockOverview | null> {
+async function loadOverview(silent = false): Promise<StockOverview | null> {
   const sequence = ++overviewSequence
-  isLoading.value = true
+  isLoading.value = !silent && !overview.value
   errorMessage.value = ''
 
   try {
@@ -388,6 +382,7 @@ async function loadOverview(): Promise<StockOverview | null> {
       return null
     }
 
+    if (silent || overview.value) return null
     errorMessage.value = getApiErrorMessage(error, '股票数据加载失败，请重试。')
     return null
   } finally {
@@ -396,19 +391,18 @@ async function loadOverview(): Promise<StockOverview | null> {
 }
 
 async function refreshOnEnter(): Promise<void> {
-  if (!overview.value || activePositions.value.length === 0 || isRefreshing.value) {
+  if (!overview.value || activePositions.value.length === 0 || isRefreshing.value
+    || !claimQuoteRefresh(router, 'stocks')) {
     return
   }
 
   isRefreshing.value = true
 
   try {
-    try {
-      await refreshStockQuotes()
-    } catch {
-      // 失败原因由持仓的行情状态记录，下面重新读取以展示缓存值。
-    }
-    await loadOverview()
+    const result = await refreshStockQuotes()
+    if (!unmounted && result?.updated > 0) await loadOverview(true)
+  } catch {
+    // Keep the current portfolio available during background failures.
   } finally {
     isRefreshing.value = false
   }
@@ -902,7 +896,7 @@ function goBack(): void {
 
     <section v-else-if="errorMessage && !overview" class="state">
       <p>{{ errorMessage }}</p>
-      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview">重新加载</LoadingButton>
+      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview()">重新加载</LoadingButton>
     </section>
 
     <template v-else-if="overview">

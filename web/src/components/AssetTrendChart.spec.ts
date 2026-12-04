@@ -21,7 +21,7 @@ test('selecting a trend date reports the current point without changing its fina
   }
   const trend: AssetTrend = { range: 'month', from: point.date, to: point.date, points: [point], notes: [] }
   const view = mount(AssetTrendChart, { props: { trend } })
-  await flushPromises()
+  await vi.waitFor(() => expect(chart.on).toHaveBeenCalled())
   const select = chart.on.mock.calls[0]![1] as (event: unknown) => void
 
   select({ axesInfo: [{ axisDim: 'x', axisIndex: 0, value: 0 }] })
@@ -46,7 +46,7 @@ test('renders baseline dots while loading and transitions to the line when data 
   const view = mount(AssetTrendChart, {
     props: { trend: null, placeholderRange: 'week', placeholderEndDate: '2026-10-07', variant: 'hero' }
   })
-  await flushPromises()
+  await vi.waitFor(() => expect(chart.setOption).toHaveBeenCalled())
 
   expect(chart.setOption).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -79,4 +79,35 @@ test('renders baseline dots while loading and transitions to the line when data 
   select({ axesInfo: [{ axisDim: 'x', axisIndex: 0, value: 0 }] })
   expect(view.emitted('select')?.[0]).toEqual([point])
   view.unmount()
+})
+
+test('defers the chart runtime until the placeholder enters the viewport', async () => {
+  runtime.load.mockClear()
+  runtime.load.mockResolvedValue({ init: () => chart })
+  let onIntersection!: (entries: Array<Pick<IntersectionObserverEntry, 'isIntersecting'>>) => void
+  const observe = vi.fn()
+  const disconnect = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: typeof onIntersection) { onIntersection = callback }
+    observe = observe
+    disconnect = disconnect
+  })
+
+  const view = mount(AssetTrendChart, { props: { trend: null, variant: 'hero' } })
+  try {
+    await flushPromises()
+    expect(observe).toHaveBeenCalledWith(view.get('.trend-chart').element)
+    expect(view.get('.trend-chart').attributes('aria-busy')).toBe('true')
+    onIntersection([{ isIntersecting: false }])
+    expect(runtime.load).not.toHaveBeenCalled()
+
+    onIntersection([{ isIntersecting: true }])
+    await flushPromises()
+    expect(runtime.load).toHaveBeenCalledOnce()
+    expect(disconnect).toHaveBeenCalledOnce()
+    expect(view.get('.trend-chart').attributes('aria-busy')).toBe('false')
+  } finally {
+    view.unmount()
+    vi.unstubAllGlobals()
+  }
 })
