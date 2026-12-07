@@ -53,8 +53,9 @@ body {
 .status-bar-scrim[data-surface='home'],
 body:has(.home-hero) .status-bar-scrim:not([data-surface]) {
   --scrim-base: var(--color-hero-bg);
-  /* 首页 hero 顶部有光晕渐变，色条只盖安全区，避免与光晕产生色带。 */
-  height: max(env(safe-area-inset-top), 8px);
+  /* 首页 hero 顶部有光晕渐变，色条只盖安全区（含 8px 保底供 WebKit 采样），
+   * .home-hero 顶部通过平滑渐变与色条衔接，避免硬切色带。 */
+  height: var(--app-home-scrim-height);
 }
 
 .status-bar-scrim[data-surface='entry'],
