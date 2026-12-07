@@ -7,11 +7,11 @@
 | 分类 | 文档 / 资料 | 状态 / 用途 |
 | --- | --- | --- |
 | 产品设计 | [产品设计文档（V1.4）](product/LifeUp-产品设计文档-V1.1.md) | 唯一业务依据：五类资产口径、4+1 导航、首页双列卡片与脱敏、账单预算日历、两级分类、股票、资本目标、工资档案与验收场景 |
-| UI 视觉规范 | [Midnight Mint 视觉规范（v2.1）](design/MidnightMint设计规范-2026-11-04.md) | 现行双主题（Daylight Prism 亮色 / Obsidian Mint 暗色）、5 色语义微彩、4+1 导航、1+2+2 流光资产卡与 iOS Inset Grouped 表单规范 |
+| UI 视觉规范 | [LifeUp 设计语言](design/DESIGN.md) | 现行亮暗双主题、组件样式与交互约定 |
 | UI 基础规范 | [UI 基础规范](design/UI基础规范-2026-10-28.md) | 字号、间距圆角、触控尺寸、BottomSheet、PWA 安全区遮罩与异步 loading 约束 |
-| UI 色彩变量 | [CSS 色彩变量](design/ui-color-tokens.css) | 前端直接引入的 Midnight Mint v2.1 色彩 Token 源文件 |
+| UI 色彩变量 | [CSS 色彩变量](design/ui-color-tokens.css) | 运行时颜色 Token 的文档副本 |
 | UI 设计索引 | [UI 设计资料索引](design/README.md) | 规范总览、现行设计稿与早期归档线框/截图说明 |
-| 交互原型 | [高保真交互原型说明](../prototype/README.md) | Midnight Mint v2.1 静态交互原型本机启动方式与覆盖范围 |
+| 交互原型 | [高保真交互原型说明](../prototype/README.md) | 历史版 Midnight Mint v2.1 静态交互原型本机启动方式与覆盖范围 |
 | 技术架构 | [应用形态与技术选型 V1.0](architecture/LifeUp-应用形态与技术选型-V1.0.md) | PWA、Vue 3、ASP.NET Core 10、PostgreSQL 与后续 AI 扩展边界 |
 | 前期研究 | [资产管理产品对比调研](research/资产管理APP对比调研-2026-10-19.md) | 竞品参考与取舍依据（证据时点 2026-10-19） |
 
@@ -74,5 +74,5 @@
 ## 阅读与维护约定
 
 - 业务范围与财务口径以[产品设计文档（V1.4）](product/LifeUp-产品设计文档-V1.1.md)为准，核心覆盖 **现金、基金、股票、公积金、贵金属** 五类资产。
-- 现行视觉与交互以[Midnight Mint 视觉规范（v2.1）](design/MidnightMint设计规范-2026-11-04.md)、[CSS 色彩变量](design/ui-color-tokens.css)与[高保真交互原型](../prototype/README.md)为准；早期线框与 v1 瓷白规范仅作历史归档。
+- 现行视觉与交互以[LifeUp 设计语言](design/DESIGN.md)为准。历史规范见[设计资料索引](design/README.md)。
 - 文档、图片与原型统一使用仓库内相对链接。开发记录按日期归档，记录当日实际实现与验证结果，不替代现行产品设计。

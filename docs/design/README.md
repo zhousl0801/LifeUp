@@ -1,15 +1,15 @@
 # UI 设计资料
 
-视觉方向：**Midnight Mint v2.1（午夜薄荷金融风）**，支持 **Daylight Prism（亮色冷瓷白 + 晴空极光紫 Hero）** 与 **Obsidian Mint（暗色冷曜石黑 + 星夜靛紫 Hero）** 双主题，应用内提供「跟随系统 / 亮色 / 暗色」三态切换。本阶段聚焦手机端竖屏体验，电脑浏览器居中呈现手机画幅，独立桌面布局留待后续评估。
+LifeUp 采用 Binance 风格的亮暗双主题，移动端竖屏优先，桌面居中呈现手机画幅。
 
 ## 现行设计规范与原型
 
 | 资料 | 状态 | 说明 |
 | --- | --- | --- |
-| [Midnight Mint 视觉规范](MidnightMint设计规范-2026-11-04.md) | 现行（v2.1） | 双主题色彩、5 色语义微彩、4+1 悬浮导航、1+2+2 双列流光资产卡、iOS Inset Grouped 表单与组件规则 |
-| [CSS 色彩变量](ui-color-tokens.css) | 现行（v2.1） | 前端直接引入的唯一色彩 Token 源文件（亮色 Daylight Prism + 暗色 Obsidian Mint） |
-| [UI 基础规范](UI基础规范-2026-10-28.md) | 现行（已同步） | 字号层级、间距圆角、触控目标、BottomSheet、PWA 安全区遮罩与异步 loading 约束 |
-| [高保真交互原型说明](../../prototype/README.md) | 现行（v2.1） | 基于 Midnight Mint v2.1 的静态交互原型，覆盖五类资产、双列流光卡、账单预算日历、目标页与我的页 |
+| [LifeUp 设计语言](DESIGN.md) | 现行 | 主题色彩、组件样式、资产卡、底栏与交互约定 |
+| [CSS 色彩变量](ui-color-tokens.css) | 现行 | 运行时颜色 Token 的文档副本 |
+| [UI 基础规范](UI基础规范-2026-10-28.md) | 基础参考 | 视觉样式以设计语言为准。涵盖字号层级、间距圆角、触控目标、BottomSheet、PWA 安全区遮罩与异步 loading 约束 |
+| [高保真交互原型说明](../../prototype/README.md) | 历史参考（v2.1） | 基于 Midnight Mint v2.1 的静态交互原型，覆盖五类资产、双列流光卡、账单预算日历、目标页与我的页 |
 | [产品设计文档](../product/LifeUp-产品设计文档-V1.1.md) | 现行（V1.4） | 业务范围、页面结构、金额口径、状态流转与验收场景的唯一业务依据 |
 
 ## 功能专题设计规格
@@ -24,7 +24,7 @@
 
 ## 设计稿与参考截图
 
-### 现行模块视觉参考
+### 模块历史截图
 
 - [资本积累页 · 玻璃轨道](screenshots/capital-goal-glass-2026-11-12.png)
 - [资本积累页 · 新增记录态参考](screenshots/capital-goal-glass-record-2026-11-12.png)
@@ -33,6 +33,7 @@
 
 | 归档资料 | 说明 |
 | --- | --- |
+| [Midnight Mint 视觉规范](MidnightMint设计规范-2026-11-04.md) | Binance 风格上线前的视觉规范 |
 | [UI 配色规范（v1.0 瓷白归档）](UI配色规范.md) | 早期瓷白 + 克莱因蓝配色历史稿，对应 Token 已从 `ui-color-tokens.css` 移除 |
 | [早期整合线框](wireframes/index.html) | V1.0 评审用静态线框（含多参考混搭底色与四类资产旧结构），保留作设计演进追溯 |
 | 早期 V1 手机截图 | [首页上半](screenshots/asset-home-v1-mobile.png)、[首页下半](screenshots/asset-home-v1-mobile-bottom.png)、[账本](screenshots/asset-ledger-v1-mobile.png)、[投资](screenshots/asset-invest-v1-mobile.png)（早期瓷白主题截图） |
@@ -41,5 +42,5 @@
 ## 使用约定
 
 - **业务结构与口径**以 [产品设计文档](../product/LifeUp-产品设计文档-V1.1.md) 和对应功能专题设计规格为准。
-- **现行视觉与交互**以 [Midnight Mint 视觉规范](MidnightMint设计规范-2026-11-04.md)、[CSS 色彩变量](ui-color-tokens.css) 及 [高保真交互原型](../../prototype/README.md) 为准。
+- **现行视觉与交互**以 [LifeUp 设计语言](DESIGN.md) 和[运行时颜色 Token](../../web/src/styles/color-tokens.css)为准。
 - 本地查看交互原型请在仓库根目录启动静态服务并访问 `/prototype/`；不要从早期归档截图扩展房产、负债、多现金账户等产品边界外功能。
