@@ -43,7 +43,7 @@ const displaySlices = computed(() => {
       category: '其余分类',
       amount: restAmount,
       share: Number(restShare.toFixed(2)),
-      color: '#94A3B8'
+      color: '#707A8A'
     }
   ]
 })

@@ -26,14 +26,14 @@ import MoneyAmount from './MoneyAmount.vue'
 const { amountsMasked, maskMoney } = useAmountPrivacy()
 
 const palette = [
-  '#4F46E5',
-  '#0EA5E9',
-  '#10B981',
-  '#F59E0B',
-  '#EC4899',
-  '#8B5CF6',
-  '#14B8A6',
-  '#F97316'
+  '#D9A507',
+  '#3197C5',
+  '#0A9E65',
+  '#BD740B',
+  '#D4536B',
+  '#8274C5',
+  '#528D9B',
+  '#707A8A'
 ]
 
 const props = defineProps<{
@@ -717,7 +717,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   gap: 2px;
   padding: 3px;
   margin-bottom: 16px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
@@ -726,9 +726,9 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   top: 3px;
   bottom: 3px;
   left: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: 0 2px 8px var(--color-shadow);
+  box-shadow: var(--shadow-card);
   transform-origin: left center;
   pointer-events: none;
 }
@@ -742,7 +742,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   z-index: 1;
   min-height: 36px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-footnote);
@@ -754,7 +754,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-weight: 700;
-  box-shadow: 0 2px 8px var(--color-shadow);
+  box-shadow: var(--shadow-card);
 }
 
 .mode-tabs.has-pill button.active {
@@ -778,19 +778,19 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
 
 .delta-pill {
   padding: 3px 9px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   font-size: 0.72rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .delta-pill.tone-up-warn {
-  background: var(--color-danger-soft, rgba(217, 74, 74, 0.12));
+  background: var(--color-error-bg);
   color: var(--color-danger);
 }
 
 .delta-pill.tone-down-good {
-  background: var(--color-success-soft, rgba(13, 148, 136, 0.12));
+  background: var(--color-success-bg);
   color: var(--color-finance-income);
 }
 
@@ -850,7 +850,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   gap: 3px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -912,7 +912,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   grid-auto-columns: 1fr;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
@@ -921,9 +921,9 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   top: 2px;
   bottom: 2px;
   left: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: 0 1px 4px var(--color-shadow);
+  box-shadow: var(--shadow-card);
   transform-origin: left center;
   pointer-events: none;
 }
@@ -938,7 +938,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   min-height: 30px;
   padding: 0 11px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
@@ -950,7 +950,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-weight: 700;
-  box-shadow: 0 1px 4px var(--color-shadow);
+  box-shadow: var(--shadow-card);
 }
 
 .mini-switch.has-pill button.active {
@@ -967,7 +967,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   margin-top: 10px;
   padding: 10px 14px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   font-size: var(--text-caption);
@@ -999,7 +999,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   width: 100%;
   padding: 12px 4px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -1113,7 +1113,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
 .sub-list {
   margin: 0 0 10px 44px;
   padding: 6px 10px;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 

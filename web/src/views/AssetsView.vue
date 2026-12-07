@@ -268,7 +268,7 @@ function goHome(): void {
   margin-left: auto;
   padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-brand);
   font-size: 0.875rem;
@@ -336,7 +336,7 @@ function goHome(): void {
   min-height: var(--touch-target);
   padding: 0 12px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-brand-soft);
   color: var(--color-brand);
   font-size: var(--text-footnote);
@@ -355,8 +355,8 @@ function goHome(): void {
   margin: 0 0 16px;
   padding: var(--card-padding);
   border-radius: var(--radius-card);
-  background: var(--color-hero-glow), linear-gradient(180deg, var(--color-hero-bg) 0%, var(--color-hero-bg-end) 100%);
-  box-shadow: var(--shadow-hero);
+  border: 1px solid var(--color-hero-border);
+  background: var(--color-hero-card-bg);
   color: var(--color-hero-text);
 }
 
@@ -379,7 +379,7 @@ function goHome(): void {
 
 .tag {
   padding: 2px 8px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-surface);
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
@@ -445,7 +445,7 @@ function goHome(): void {
   flex: 0 0 auto;
   min-height: 40px;
   padding: 0 16px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-size: var(--text-footnote);

@@ -838,7 +838,7 @@ async function submitReconcile(): Promise<void> {
   margin-left: auto;
   padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-brand);
   font-size: 0.875rem;
@@ -875,7 +875,7 @@ async function submitReconcile(): Promise<void> {
   min-height: 28px;
   padding: 0 4px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-hero-text);
   font-size: var(--text-caption);
@@ -963,7 +963,7 @@ async function submitReconcile(): Promise<void> {
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-card);
 }
@@ -1031,7 +1031,7 @@ async function submitReconcile(): Promise<void> {
   min-height: 38px;
   padding: 0 14px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
@@ -1056,7 +1056,7 @@ async function submitReconcile(): Promise<void> {
 }
 
 .filter-tabs button.active {
-  background: var(--color-brand);
+  background: var(--color-btn-primary-bg);
   color: var(--color-on-brand);
   font-weight: 600;
 }
@@ -1151,11 +1151,11 @@ async function submitReconcile(): Promise<void> {
 }
 
 :global(html[data-color-scheme='light']) .activity-mark.mark-income {
-  color: #087358;
+  color: var(--color-tint-emerald-fg);
 }
 
 :global(html[data-color-scheme='light']) .activity-mark.mark-adjustment {
-  color: #9a4b08;
+  color: var(--color-tint-amber-fg);
 }
 
 .activity-copy {
@@ -1271,7 +1271,7 @@ async function submitReconcile(): Promise<void> {
 .reconcile-match {
   padding: 4px 10px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-size: var(--text-caption);
@@ -1299,7 +1299,7 @@ async function submitReconcile(): Promise<void> {
   min-height: 28px;
   padding: 2px 10px;
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-caption);

@@ -14,6 +14,7 @@ async function createTestRouter(path: string) {
       { path: '/plans', name: 'plans', component: Empty },
       { path: '/', name: 'home', component: Empty },
       { path: '/ledger', name: 'ledger', component: Empty },
+      { path: '/entry', name: 'entry', component: Empty },
       { path: '/mine', name: 'mine', component: Empty },
       { path: '/salary', name: 'salary', component: Empty }
     ]
@@ -24,6 +25,17 @@ async function createTestRouter(path: string) {
 
   return router
 }
+
+test('places the entry action in the center of the five navigation links', async () => {
+  const router = await createTestRouter('/')
+  const view = mount(AppNav, { global: { plugins: [router] } })
+
+  expect(view.findAll('nav a').map((link) => link.attributes('href')))
+    .toEqual(['/ledger', '/', '/entry', '/capital', '/mine'])
+  expect(view.get('a.nav-add').attributes('aria-label')).toBe('记一笔')
+  expect(view.find('.nav-pill').exists()).toBe(false)
+  view.unmount()
+})
 
 test('renders FIRE instead of 计划 and highlights it on both routes', async () => {
   const router = await createTestRouter('/capital')

@@ -11,7 +11,7 @@ body {
   overflow-x: clip;
   background: var(--color-bg-page);
   color: var(--color-text-primary);
-  font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans", "Noto Sans SC", sans-serif;
   font-size: var(--text-body);
   line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
@@ -53,8 +53,6 @@ body {
 .status-bar-scrim[data-surface='home'],
 body:has(.home-hero) .status-bar-scrim:not([data-surface]) {
   --scrim-base: var(--color-hero-bg);
-  /* 首页 hero 顶部有光晕渐变，色条只盖安全区（含 8px 保底供 WebKit 采样），
-   * .home-hero 顶部通过平滑渐变与色条衔接，避免硬切色带。 */
   height: var(--app-home-scrim-height);
 }
 
@@ -65,7 +63,7 @@ body:has(.entry-screen) .status-bar-scrim:not([data-surface]) {
 
 .status-bar-scrim[data-sheet-open='true'],
 body:has(.sheet-backdrop) .status-bar-scrim:not([data-sheet-open]) {
-  --scrim-bg: color-mix(in srgb, #120f24 48%, var(--scrim-base));
+  --scrim-bg: color-mix(in srgb, #000000 48%, var(--scrim-base));
 }
 
 :root[data-color-scheme='dark'] .status-bar-scrim[data-sheet-open='true'],
@@ -110,7 +108,7 @@ summary:focus-visible {
 }
 
 .page.with-nav {
-  padding-bottom: calc(97px + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--nav-height) + var(--space-4) + env(safe-area-inset-bottom));
 }
 
 .page > .asset-page-header {
@@ -146,7 +144,7 @@ summary:focus-visible {
   height: 19px;
   margin-right: 9px;
   border-radius: var(--radius-pill);
-  background: linear-gradient(180deg, var(--color-accent-mint), var(--color-brand));
+  background: var(--color-btn-primary-bg);
   vertical-align: -3px;
 }
 
@@ -164,7 +162,7 @@ summary:focus-visible {
   font-size: var(--text-caption);
 }
 
-/* Hero 内的财务数字使用适合深色背景的文字色。 */
+/* Hero 内的财务数字使用对应主题的文字色。 */
 :is(.home-hero, .cash-hero, .funds-hero, .stock-hero, .gold-hero, .provident-hero, .investment-hero, .hero) {
   --color-finance-gain: var(--color-finance-gain-on-hero);
   --color-finance-loss: var(--color-finance-loss-on-hero);
@@ -199,177 +197,38 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
-/* ========== 内透琉璃全胶囊按钮系统（Dissolve Glossy × Midnight Mint） ========== */
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-) {
-  --glossy-light: 1;
-  --glossy-glow-blur: 7px;
-  --glossy-glow-spread: 2px;
-  position: relative;
-  border: 0;
-  border-radius: var(--radius-pill);
+:is(.primary-button, .secondary-button, .danger-button, .confirm-button, .action-primary, .action-secondary, .icon-button) {
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   user-select: none;
-  -webkit-user-select: none;
   transition:
     transform var(--motion-press-out) var(--ease-settle),
     background-color var(--motion-feedback) var(--ease-move),
-    box-shadow var(--motion-feedback) var(--ease-move),
     color var(--motion-feedback) var(--ease-move);
 }
 
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-) > * {
-  position: relative;
-}
-
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-)::before,
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-)::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-)::before {
-  padding: 1px;
-  background: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, var(--glossy-stroke, 0.44)),
-    rgba(255, 255, 255, 0)
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-)::after {
-  box-shadow: inset 0 0 var(--glossy-glow-blur) var(--glossy-glow-spread)
-    rgba(255, 255, 255, var(--glossy-glow, 0.24));
-  opacity: var(--glossy-light);
-  transition: opacity var(--motion-feedback) var(--ease-move);
-}
-
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-):active:not(:disabled) {
-  --glossy-light: 0.52;
+:is(.primary-button, .secondary-button, .danger-button, .confirm-button, .action-primary, .action-secondary, .icon-button):active:not(:disabled) {
   transform: scale(0.97);
-  transition-duration: var(--motion-press-in), var(--motion-press-in), var(--motion-press-in), var(--motion-press-in);
-  transition-timing-function: var(--ease-exit), var(--ease-move), var(--ease-move), var(--ease-move);
+  transition-duration: var(--motion-press-in);
 }
 
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-)[aria-busy='true'] {
-  --glossy-light: 0.72;
-}
-
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-):disabled:not([aria-busy='true']) {
+:is(.primary-button, .secondary-button, .danger-button, .confirm-button, .action-primary, .action-secondary, .icon-button):disabled:not([aria-busy='true']) {
+  border-color: var(--color-border-disabled);
   background: var(--color-bg-disabled);
   color: var(--color-text-disabled);
-  box-shadow: none;
 }
 
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-):disabled:not([aria-busy='true'])::before,
-:is(
-  .primary-button,
-  .secondary-button,
-  .danger-button,
-  .confirm-button,
-  .action-primary,
-  .action-secondary,
-  .icon-button
-):disabled:not([aria-busy='true'])::after {
-  opacity: 0;
+.secondary-button,
+.action-secondary,
+.icon-button {
+  border-color: var(--color-border-subtle);
 }
 
 .secondary-button {
-  --glossy-stroke: var(--color-btn-secondary-stroke);
-  --glossy-glow: var(--color-btn-secondary-glow);
-  --glossy-glow-blur: 5px;
-  --glossy-glow-spread: 1px;
   min-height: var(--touch-target);
   padding: 0 18px;
   background: var(--color-btn-secondary-bg);
   color: var(--color-btn-secondary-fg);
-  box-shadow:
-    0 2px 6px var(--color-btn-secondary-shadow),
-    0 0 0 1px var(--color-btn-secondary-ring);
   font-size: 0.875rem;
   font-weight: 600;
 }
@@ -382,13 +241,8 @@ summary:focus-visible {
 .primary-button,
 .confirm-button,
 .action-primary {
-  --glossy-stroke: var(--color-btn-primary-stroke);
-  --glossy-glow: var(--color-btn-primary-glow);
   background: var(--color-btn-primary-bg);
   color: var(--color-btn-primary-fg);
-  box-shadow:
-    0 4px 10px var(--color-btn-primary-shadow),
-    0 0 0 1px var(--color-btn-primary-ring);
   letter-spacing: -0.013em;
 }
 
@@ -408,9 +262,6 @@ summary:focus-visible {
 
 :is(.primary-button, .confirm-button, .action-primary):hover:not(:disabled) {
   background: var(--color-btn-primary-bg-hover);
-  box-shadow:
-    0 6px 14px var(--color-btn-primary-shadow),
-    0 0 0 1px var(--color-btn-primary-bg-hover);
 }
 
 :is(.primary-button, .confirm-button, .action-primary):active:not(:disabled) {
@@ -418,15 +269,8 @@ summary:focus-visible {
 }
 
 .action-secondary {
-  --glossy-stroke: var(--color-btn-soft-stroke);
-  --glossy-glow: var(--color-btn-soft-glow);
-  --glossy-glow-blur: 5px;
-  --glossy-glow-spread: 1px;
   background: var(--color-btn-soft-bg);
   color: var(--color-btn-soft-fg);
-  box-shadow:
-    0 2px 6px var(--color-btn-soft-shadow),
-    0 0 0 1px var(--color-btn-soft-ring);
 }
 
 .action-secondary:hover:not(:disabled) {
@@ -435,13 +279,8 @@ summary:focus-visible {
 
 .danger-button,
 .confirm-button.danger {
-  --glossy-stroke: var(--color-btn-danger-stroke);
-  --glossy-glow: var(--color-btn-danger-glow);
   background: var(--color-btn-danger-bg);
   color: var(--color-btn-danger-fg);
-  box-shadow:
-    0 4px 10px var(--color-btn-danger-shadow),
-    0 0 0 1px var(--color-btn-danger-ring);
 }
 
 .danger-button {
@@ -453,9 +292,6 @@ summary:focus-visible {
 
 :is(.danger-button, .confirm-button.danger):hover:not(:disabled) {
   background: var(--color-btn-danger-bg-hover);
-  box-shadow:
-    0 6px 14px var(--color-btn-danger-shadow),
-    0 0 0 1px var(--color-btn-danger-bg-hover);
 }
 
 :is(.danger-button, .confirm-button.danger):active:not(:disabled) {
@@ -463,7 +299,7 @@ summary:focus-visible {
 }
 
 .text-link {
-  color: var(--color-brand);
+  color: var(--color-text-link);
   font-size: var(--text-footnote);
   text-decoration: none;
 }
@@ -492,10 +328,6 @@ summary:focus-visible {
 }
 
 .icon-button {
-  --glossy-stroke: var(--color-btn-secondary-stroke);
-  --glossy-glow: var(--color-btn-secondary-glow);
-  --glossy-glow-blur: 5px;
-  --glossy-glow-spread: 1px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -503,20 +335,13 @@ summary:focus-visible {
   width: var(--touch-target);
   height: var(--touch-target);
   padding: 0;
-  border-radius: 50%;
   background: var(--color-btn-secondary-bg);
   color: var(--color-btn-secondary-fg);
-  box-shadow:
-    0 2px 6px var(--color-btn-secondary-shadow),
-    0 0 0 1px var(--color-btn-secondary-ring);
 }
 
 .icon-button:hover:not(:disabled) {
   background: var(--color-btn-soft-bg);
   color: var(--color-brand);
-  box-shadow:
-    0 3px 8px var(--color-btn-soft-shadow),
-    0 0 0 1px var(--color-btn-soft-ring);
 }
 
 .ui-disclosure > summary {
@@ -1012,18 +837,14 @@ summary:focus-visible {
   .entry-screen {
     min-height: calc(100dvh - 48px);
     margin: 24px auto;
-    border-radius: 28px;
-    box-shadow: 0 24px 64px var(--color-shadow-strong);
+    border-radius: var(--radius-card);
+    background-color: var(--color-bg-page);
+    box-shadow: var(--shadow-card);
     overflow: hidden;
   }
 
   .entry-screen {
     height: calc(100dvh - 48px);
-  }
-
-  .app-nav {
-    bottom: 24px;
-    border-radius: 0 0 28px 28px;
   }
 }
 
@@ -1092,7 +913,7 @@ summary:focus-visible {
   background: linear-gradient(
     100deg,
     transparent 18%,
-    color-mix(in srgb, var(--color-accent-mint) 28%, transparent) 46%,
+    color-mix(in srgb, var(--color-btn-primary-bg) 28%, transparent) 46%,
     color-mix(in srgb, var(--color-brand) 20%, transparent) 54%,
     transparent 82%
   );
@@ -1167,7 +988,7 @@ summary:focus-visible {
   height: 18px;
   flex: 0 0 auto;
   border-radius: 50%;
-  background: conic-gradient(from 90deg, transparent 0 42%, var(--color-accent-mint) 72%, var(--color-brand));
+  background: conic-gradient(from 90deg, transparent 0 42%, var(--color-btn-primary-bg) 72%, var(--color-brand));
   mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
   animation: loading-orbit var(--motion-busy-cycle) var(--ease-linear) infinite;
 }
@@ -1186,6 +1007,7 @@ summary:focus-visible {
 }
 
 .money-amount {
+  font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1283,27 +1105,6 @@ summary:focus-visible {
   .row-action {
     border: 1px solid ButtonText;
     box-shadow: none;
-  }
-
-  :is(
-    .primary-button,
-    .secondary-button,
-    .danger-button,
-    .confirm-button,
-    .action-primary,
-    .action-secondary,
-    .icon-button
-  )::before,
-  :is(
-    .primary-button,
-    .secondary-button,
-    .danger-button,
-    .confirm-button,
-    .action-primary,
-    .action-secondary,
-    .icon-button
-  )::after {
-    display: none;
   }
 
   .nav-item.active,

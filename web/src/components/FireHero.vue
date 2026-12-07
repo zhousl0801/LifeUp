@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { CapitalCurrent, CapitalProjection, FireOverview, FireTrackMode } from '../types/capital'
 import { formatCapitalAmount, formatMonthLabel } from '../utils/capital'
-import { formatSignedMoney } from '../utils/format'
+import { amountTone, formatSignedMoney } from '../utils/format'
 import AmountVisibilityButton from './AmountVisibilityButton.vue'
 import GlassTrack from './GlassTrack.vue'
 import LoadingButton from './LoadingButton.vue'
@@ -101,14 +101,14 @@ function money(value: number, compact = false): string {
 
     <div class="fire-cashflow-well">
       <div class="cashflow-row">
-        <span>被动月薪 <b class="mint">{{ money(fire.currentPassiveMonthlyCashflow) }}</b> / {{ money(active.monthlyExpense) }}</span>
+        <span>被动月薪 <b class="fire-highlight">{{ money(fire.currentPassiveMonthlyCashflow) }}</b> / {{ money(active.monthlyExpense) }}</span>
         <span v-if="active.status === 'noTarget'">待设基准</span>
-        <b v-else-if="active.monthlyCashflowGap === 0" class="mint">已全覆盖</b>
+        <b v-else-if="active.monthlyCashflowGap === 0" class="fire-highlight">已全覆盖</b>
         <span v-else>月缺口 <b>{{ money(active.monthlyCashflowGap) }}</b></span>
       </div>
       <div class="cashflow-row">
         <span>{{ coverageLabel }} {{ money(current.total, true) }} / 目标 {{ active.status === 'noTarget' ? '—' : money(active.targetCapital, true) }}</span>
-        <span v-if="fire.coast.achievable && fire.coast.thresholdCapital != null" :class="{ mint: fire.coast.reached }">
+        <span v-if="fire.coast.achievable && fire.coast.thresholdCapital != null" :class="{ 'fire-highlight': fire.coast.reached }">
           Coast {{ fire.coast.reached ? '已达' : money(fire.coast.thresholdCapital, true) }}
         </span>
       </div>
@@ -131,11 +131,11 @@ function money(value: number, compact = false): string {
     <div class="fire-metrics">
       <div>
         <span>综合储蓄率</span>
-        <b :class="{ mint: fire.savingsRatePercent >= 30 }">{{ fire.savingsRatePercent.toFixed(1) }}%</b>
+        <b :class="{ 'fire-highlight': fire.savingsRatePercent >= 30 }">{{ fire.savingsRatePercent.toFixed(1) }}%</b>
       </div>
       <div>
         <span>月均积累</span>
-        <b :class="projection.monthlyNetAccumulation < 0 ? 'negative' : 'mint'">
+        <b :class="amountsMasked ? '' : amountTone(projection.monthlyNetAccumulation)">
           {{ amountsMasked ? '••••' : formatSignedMoney(projection.monthlyNetAccumulation) }}
         </b>
       </div>
@@ -152,8 +152,8 @@ function money(value: number, compact = false): string {
   position: relative;
   padding: var(--card-padding);
   border-radius: var(--radius-card);
-  background: var(--color-hero-glow), linear-gradient(150deg, var(--color-hero-bg), var(--color-hero-bg-end));
-  box-shadow: var(--shadow-hero);
+  border: 1px solid var(--color-hero-border);
+  background: var(--color-hero-card-bg);
   color: var(--color-hero-text);
   font-variant-numeric: tabular-nums;
 }
@@ -178,9 +178,9 @@ function money(value: number, compact = false): string {
 
 .mode-switch,
 .swr-chip {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-pill);
-  background: rgba(12, 10, 40, 0.22);
+  border: 1px solid var(--color-hero-border);
+  border-radius: var(--radius-control);
+  background: var(--color-hero-chip);
 }
 
 .mode-switch {
@@ -204,7 +204,7 @@ function money(value: number, compact = false): string {
 
 .mode-chip {
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-hero-text-secondary);
   transition:
@@ -215,7 +215,6 @@ function money(value: number, compact = false): string {
 .mode-chip[aria-pressed='true'] {
   background: var(--color-hero-active);
   color: var(--color-hero-active-text);
-  box-shadow: 0 2px 8px rgba(15, 10, 45, 0.22);
 }
 
 .freedom {
@@ -243,7 +242,7 @@ function money(value: number, compact = false): string {
 
 .freedom h2 span {
   margin-left: 2px;
-  color: var(--color-accent-mint);
+  color: var(--color-text-link);
   font-size: 0.65em;
 }
 
@@ -260,18 +259,18 @@ function money(value: number, compact = false): string {
 
 .coast-chip {
   padding: 3px 7px;
-  border: 1px solid rgba(124, 231, 177, 0.3);
+  border: 1px solid var(--color-hero-border);
   border-radius: var(--radius-tag);
-  background: rgba(124, 231, 177, 0.12);
-  color: var(--color-accent-mint);
+  background: var(--color-brand-soft);
+  color: var(--color-text-link);
   font-size: var(--text-caption);
 }
 
 .fire-cashflow-well {
   padding: 12px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 16px;
-  background: rgba(12, 10, 40, 0.22);
+  border: 1px solid var(--color-hero-border);
+  border-radius: var(--radius-card);
+  background: var(--color-hero-chip);
 }
 
 .cashflow-row {
@@ -286,7 +285,7 @@ function money(value: number, compact = false): string {
 .cashflow-row + .cashflow-row {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.10);
+  border-top: 1px solid var(--color-hero-border);
 }
 
 .cashflow-row b {
@@ -301,7 +300,7 @@ function money(value: number, compact = false): string {
 }
 
 .fire-metrics div + div {
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  border-left: 1px solid var(--color-hero-border);
 }
 
 .fire-metrics span,
@@ -320,12 +319,8 @@ function money(value: number, compact = false): string {
   overflow-wrap: anywhere;
 }
 
-.mint,
-.cashflow-row .mint {
-  color: var(--color-accent-mint);
-}
-
-.negative {
-  color: var(--color-finance-gain-on-hero);
+.fire-highlight,
+.cashflow-row .fire-highlight {
+  color: var(--color-text-link);
 }
 </style>

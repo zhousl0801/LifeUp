@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import AppIcon from './AppIcon.vue'
 import LoadingButton from './LoadingButton.vue'
@@ -117,7 +117,6 @@ const barSegments = computed(() => rows.value
 const changePrefix = computed(() => props.changeScope === 'day' ? '较昨日' : '较上月')
 const wholeYuan = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 
-const gradientId = useId()
 
 const barLabel = computed(() => {
   const parts = rows.value
@@ -190,33 +189,8 @@ function changeTone(row: DistributionRow): string {
         :key="row.key"
         class="distribution-card"
         :class="`card-${row.key}`"
-        :style="amountsMasked ? undefined : { '--share': `${Math.min(100, Math.max(0, row.percent ?? 0))}%` }"
         :aria-label="`${row.label}资产`"
       >
-        <svg
-          v-if="!amountsMasked && row.configured && !row.notHeld && row.percent !== null && row.percent > 0"
-          class="card-glow"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient :id="`${gradientId}-${row.key}`" gradientUnits="userSpaceOnUse" x1="-38" x2="3" y1="0" y2="0">
-              <stop offset="0" style="stop-color: var(--card-color); stop-opacity: 0" />
-              <stop offset=".67" style="stop-color: var(--card-color); stop-opacity: var(--card-glow-soft)" />
-              <stop offset=".92" style="stop-color: var(--card-color); stop-opacity: var(--card-glow-strong)" />
-              <stop offset="1" style="stop-color: var(--card-highlight)" />
-            </linearGradient>
-          </defs>
-          <g class="card-glow-edge">
-            <path
-              class="card-glow-wave"
-              :fill="`url(#${gradientId}-${row.key})`"
-              d="M-110 0H0 C-2 12 -1 25 0 33 S1 44 2.7 49 Q4 53 1 56 Q0 58 1.5 61 Q3 65 1 69 C-2 74 -2 86 0 100 H-110Z"
-            />
-          </g>
-        </svg>
-
         <div class="card-content">
           <div class="card-heading">
             <h3><AppIcon :name="row.icon" />{{ row.label }}</h3>
@@ -369,64 +343,18 @@ function changeTone(row: DistributionRow): string {
 }
 
 .distribution-card {
-  --card-color: #2be7a8;
-  --card-highlight: #b5ffdf;
-  --card-accent: var(--card-highlight);
-  --card-link: var(--card-highlight);
-  --card-share: var(--card-highlight);
-  --card-halo: 0 26px 46px -26px color-mix(in srgb, var(--card-color) 55%, transparent);
-  --card-glow-soft: var(--color-asset-glow-soft);
-  --card-glow-strong: var(--color-asset-glow-strong);
-  --card-text-shadow: 0 1px 7px #10111a, 0 1px 3px #10111a;
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
+  min-width: 0;
   border: 1px solid var(--color-asset-card-border);
   border-radius: var(--radius-card);
-  background: linear-gradient(180deg, var(--color-asset-card-bg), var(--color-asset-card-bg-end));
+  background: var(--color-asset-card-bg);
   color: var(--color-asset-card-text);
-  box-shadow: var(--card-halo), var(--color-asset-card-shadow);
 }
 
-.card-fund { --card-color: #a477ff; --card-highlight: #e7cdff; }
-.card-stock { --card-color: #fd507e; --card-highlight: #ffb191; }
-.card-providentFund { --card-color: #21c7ff; --card-highlight: #b5f3ff; }
-.card-gold { --card-color: #ffae38; --card-highlight: #fff2a1; }
-
-/* 浅色主题：白卡分层，分类色退到图标、占比、链接与流光。
- * 选择器整体放进 :global()，否则 scoped 编译会丢掉后代部分。 */
-:global(html[data-color-scheme='light'] .distribution-card) {
-  --card-link: var(--card-accent);
-  --card-share: var(--card-accent);
-  --card-halo: 0 0 transparent;
-  --card-text-shadow: none;
-}
-
-:global(html[data-color-scheme='light'] .card-cash) { --card-accent: var(--color-asset-accent-cash); }
-:global(html[data-color-scheme='light'] .card-fund) { --card-accent: var(--color-asset-accent-fund); }
-:global(html[data-color-scheme='light'] .card-stock) { --card-accent: var(--color-asset-accent-stock); }
-:global(html[data-color-scheme='light'] .card-providentFund) { --card-accent: var(--color-asset-accent-provident); }
-:global(html[data-color-scheme='light'] .card-gold) { --card-accent: var(--color-asset-accent-gold); }
-
-.card-glow {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.card-glow-edge {
-  transform-box: view-box;
-  transform: translateX(var(--share));
-  transition: transform var(--motion-data) var(--ease-move);
-}
-
-.card-glow-wave {
-  transform-box: view-box;
-  transform-origin: center;
-  transform: scaleY(1.2);
-}
+.card-cash { --card-accent: var(--color-asset-accent-cash); }
+.card-fund { --card-accent: var(--color-asset-accent-fund); }
+.card-stock { --card-accent: var(--color-asset-accent-stock); }
+.card-providentFund { --card-accent: var(--color-asset-accent-provident); }
+.card-gold { --card-accent: var(--color-asset-accent-gold); }
 
 .card-content {
   position: relative;
@@ -436,8 +364,6 @@ function changeTone(row: DistributionRow): string {
   box-sizing: border-box;
   height: 100%;
   padding: 13px 13px 10px;
-  background: var(--color-asset-card-veil);
-  text-shadow: var(--card-text-shadow);
 }
 
 .distribution-card:first-child .card-content {
@@ -491,7 +417,7 @@ function changeTone(row: DistributionRow): string {
 }
 
 .card-share strong {
-  color: var(--card-share);
+  color: var(--card-accent);
   font-size: 1.0625rem;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -506,6 +432,7 @@ function changeTone(row: DistributionRow): string {
 }
 
 .card-balance {
+  font-family: var(--font-numeric);
   font-size: clamp(1.0625rem, 4.4vw, 1.25rem);
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
@@ -545,7 +472,7 @@ function changeTone(row: DistributionRow): string {
   gap: 1px;
   margin-inline-start: auto;
   min-height: 32px;
-  color: var(--card-link);
+  color: var(--card-accent);
   font-size: .75rem;
   text-decoration: none;
   white-space: nowrap;
@@ -571,14 +498,6 @@ function changeTone(row: DistributionRow): string {
 .card-link:focus-visible {
   outline: 2px solid var(--card-accent);
   outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .card-glow-edge { transition: none; }
-}
-
-@media (forced-colors: active) {
-  .card-glow { display: none; }
 }
 
 .ratio-bar {

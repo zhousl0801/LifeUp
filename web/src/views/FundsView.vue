@@ -2745,50 +2745,19 @@ function goBack(): void {
 }
 
 .holding-action-row button {
-  --glossy-light: 1;
   position: relative;
   min-height: 34px;
   padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
   background: var(--color-btn-soft-bg);
   color: var(--color-btn-soft-fg);
-  box-shadow:
-    0 2px 5px var(--color-btn-soft-shadow),
-    0 0 0 1px var(--color-btn-soft-ring);
   font-size: var(--text-caption);
   font-weight: 600;
   white-space: nowrap;
   transition:
     transform var(--motion-press-out) var(--ease-move),
     background-color var(--motion-feedback) var(--ease-move);
-}
-
-.holding-action-row button::before,
-.holding-action-row button::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.holding-action-row button::before {
-  padding: 1px;
-  background: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, var(--color-btn-soft-stroke)),
-    rgba(255, 255, 255, 0)
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-.holding-action-row button::after {
-  box-shadow: inset 0 0 4px 1px rgba(255, 255, 255, var(--color-btn-soft-glow));
-  opacity: var(--glossy-light);
-  transition: opacity var(--motion-feedback) var(--ease-move);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2798,7 +2767,6 @@ function goBack(): void {
 }
 
 .holding-action-row button:active:not(:disabled) {
-  --glossy-light: 0.56;
   background: var(--color-btn-soft-bg-hover);
   transform: scale(0.97);
   transition-duration: var(--motion-press-in);

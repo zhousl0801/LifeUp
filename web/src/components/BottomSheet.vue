@@ -615,7 +615,8 @@ async function endDrag(event: PointerEvent): Promise<void> {
   padding: 0 var(--page-gutter) calc(20px + env(safe-area-inset-bottom));
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   background: var(--color-bg-page);
-  box-shadow: 0 -8px 30px var(--color-shadow);
+  border: 1px solid var(--color-border-subtle);
+  border-bottom: 0;
   outline: none;
   transform: translate3d(0, var(--sheet-drag-y, 0px), 0);
   transition:
@@ -720,7 +721,7 @@ async function endDrag(event: PointerEvent): Promise<void> {
   margin: -2px 0 0;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
@@ -769,6 +770,7 @@ async function endDrag(event: PointerEvent): Promise<void> {
 
   .sheet {
     padding-top: 20px;
+    border: 0;
     border-radius: var(--radius-sheet);
     box-shadow: var(--shadow-float);
   }

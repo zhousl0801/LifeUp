@@ -78,19 +78,19 @@ test('initialization reads a stored explicit choice', () => {
 test('syncs theme-color with the opaque status bar scrim color', () => {
   const meta = document.createElement('meta')
   meta.name = 'theme-color'
-  meta.content = '#F4F6FA'
+  meta.content = '#FAFAFA'
   const scrim = document.createElement('div')
   scrim.className = 'status-bar-scrim'
-  scrim.style.backgroundColor = 'rgb(59, 56, 184)'
+  scrim.style.backgroundColor = 'rgb(255, 255, 255)'
   document.head.append(meta)
   document.body.append(scrim)
 
   syncStatusBarColor()
-  expect(meta.content).toBe('rgb(59, 56, 184)')
+  expect(meta.content).toBe('rgb(255, 255, 255)')
 
   scrim.style.backgroundColor = 'transparent'
   syncStatusBarColor()
-  expect(meta.content).toBe('rgb(59, 56, 184)')
+  expect(meta.content).toBe('rgb(255, 255, 255)')
 
   meta.remove()
   scrim.remove()

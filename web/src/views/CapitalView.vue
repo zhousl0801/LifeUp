@@ -303,9 +303,6 @@ function signedLabel(value: number | null | undefined): string {
   return amountsMasked.value ? '••••' : formatSignedMoney(value)
 }
 
-function netTone(value: number): string {
-  return value < 0 ? 'is-negative' : 'is-mint'
-}
 </script>
 
 <template>
@@ -368,7 +365,7 @@ function netTone(value: number): string {
         <div class="hero-stats">
           <div class="stat">
             <span>月均积累</span>
-            <b :class="netTone(display.projection.monthlyNetAccumulation)">
+            <b :class="amountsMasked ? '' : amountTone(display.projection.monthlyNetAccumulation)">
               {{ signedLabel(display.projection.monthlyNetAccumulation) }}
             </b>
           </div>
@@ -577,21 +574,9 @@ function netTone(value: number): string {
   overflow: hidden;
   padding: 20px;
   border-radius: var(--radius-card);
-  background: var(--color-hero-glow), linear-gradient(150deg, var(--color-hero-bg), var(--color-hero-bg-end));
-  box-shadow: var(--shadow-hero);
+  border: 1px solid var(--color-hero-border);
+  background: var(--color-hero-card-bg);
   color: var(--color-hero-text);
-}
-
-.hero::after {
-  position: absolute;
-  top: -90px;
-  right: -70px;
-  width: 220px;
-  height: 220px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.07);
-  content: "";
-  pointer-events: none;
 }
 
 .hero-top {
@@ -611,9 +596,9 @@ function netTone(value: number): string {
 .fire-return {
   min-height: var(--touch-target);
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-pill);
-  background: rgba(12, 10, 40, 0.22);
+  border: 1px solid var(--color-hero-border);
+  border-radius: var(--radius-control);
+  background: var(--color-hero-chip);
   color: inherit;
   font-size: var(--text-caption);
   font-weight: 600;
@@ -658,7 +643,7 @@ function netTone(value: number): string {
 }
 
 .hero-gap b {
-  color: var(--color-hero-line);
+  color: var(--color-text-link);
   font-weight: 700;
 }
 
@@ -696,18 +681,10 @@ function netTone(value: number): string {
   line-height: 1.1;
 }
 
-.stat b.is-mint {
-  color: var(--color-hero-line);
-}
-
-.stat b.is-negative {
-  color: var(--color-finance-gain-on-hero);
-}
-
 .divider {
   width: 1px;
   height: 34px;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--color-hero-border);
 }
 
 .eta-line {
@@ -751,17 +728,21 @@ function netTone(value: number): string {
   margin-top: 14px;
   padding: 10px 16px;
   border: 0;
-  border-radius: 20px;
-  background: var(--color-brand);
-  box-shadow: 0 12px 28px rgba(72, 64, 194, 0.22);
-  color: var(--color-on-brand);
+  border-radius: var(--radius-control);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
   text-align: left;
   transition:
     background-color var(--motion-feedback) var(--ease-move),
     transform var(--motion-press-out) var(--ease-settle);
 }
 
+.set-goal:hover {
+  background: var(--color-btn-primary-bg-hover);
+}
+
 .set-goal:active {
+  background: var(--color-btn-primary-bg-active);
   transform: scale(0.98);
   transition-duration: var(--motion-press-in);
 }
@@ -772,7 +753,7 @@ function netTone(value: number): string {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.16);
+  background: color-mix(in srgb, currentColor 9%, transparent);
   place-items: center;
 }
 
@@ -808,7 +789,7 @@ function netTone(value: number): string {
   height: 10px;
   margin-left: auto;
   border-radius: 50%;
-  background: var(--color-accent-mint);
+  background: var(--color-btn-primary-fg);
 }
 
 @media (prefers-reduced-motion: reduce) {

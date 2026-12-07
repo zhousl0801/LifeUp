@@ -636,29 +636,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.home-page {
-  padding-bottom: calc(97px + env(safe-area-inset-bottom));
-}
-
 .home-hero {
   margin: calc(max(20px, var(--app-safe-top)) * -1) calc(var(--page-gutter) * -1) 14px;
   padding: max(36px, var(--app-safe-top)) var(--page-gutter) 20px;
-  border-radius: 0 0 28px 28px;
-  background:
-    linear-gradient(
-      180deg,
-      var(--color-hero-bg) 0%,
-      var(--color-hero-bg) var(--app-home-scrim-height),
-      color-mix(in srgb, var(--color-hero-bg) 0%, transparent) calc(var(--app-home-scrim-height) + 44px)
-    ),
-    var(--color-hero-glow),
-    linear-gradient(
-      180deg,
-      var(--color-hero-bg) 0%,
-      var(--color-hero-bg) var(--app-home-scrim-height),
-      var(--color-hero-bg-end) 100%
-    );
-  box-shadow: var(--shadow-hero);
+  border-bottom: 1px solid var(--color-hero-border);
+  background: var(--color-hero-bg);
   color: var(--color-hero-text);
 }
 
@@ -720,7 +702,7 @@ onBeforeUnmount(() => {
   min-height: 42px;
   padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-surface);
   color: var(--color-hero-text);
   font-size: var(--text-footnote);
@@ -743,7 +725,7 @@ onBeforeUnmount(() => {
 
 .tag {
   padding: 2px 7px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-chip);
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
@@ -757,6 +739,7 @@ onBeforeUnmount(() => {
   color: var(--color-hero-text);
   font-size: clamp(2.75rem, 13.5vw, 3.5rem);
   font-weight: 700;
+  font-family: var(--font-numeric);
   letter-spacing: -0.05em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -793,7 +776,7 @@ onBeforeUnmount(() => {
   min-height: 38px;
   padding: 7px 12px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-chip);
   color: var(--color-hero-text-secondary);
   font-size: var(--text-footnote);
@@ -845,7 +828,7 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-chip);
 }
 
@@ -854,7 +837,7 @@ onBeforeUnmount(() => {
   top: 3px;
   bottom: 3px;
   left: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-active);
   transform-origin: left center;
   pointer-events: none;
@@ -870,7 +853,7 @@ onBeforeUnmount(() => {
   min-height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
@@ -976,7 +959,7 @@ onBeforeUnmount(() => {
 .progress {
   overflow: hidden;
   height: 5px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-track);
 }
 
@@ -984,7 +967,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-line);
   transform-origin: left center;
   transition: transform var(--motion-data) var(--ease-move);
@@ -997,7 +980,7 @@ onBeforeUnmount(() => {
   gap: 2px;
   margin-top: 12px;
   padding: 4px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-chip);
 }
 
@@ -1006,7 +989,7 @@ onBeforeUnmount(() => {
   top: 4px;
   bottom: 4px;
   left: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-active);
   transform-origin: left center;
   pointer-events: none;
@@ -1022,7 +1005,7 @@ onBeforeUnmount(() => {
   min-height: 38px;
   padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
@@ -1051,7 +1034,7 @@ onBeforeUnmount(() => {
   padding: var(--card-padding);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-card);
+  border: 1px solid var(--color-border-subtle);
 }
 
 .month-flow-values {
@@ -1110,7 +1093,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   height: 16px;
   margin: 14px 0 12px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
@@ -1129,7 +1112,7 @@ onBeforeUnmount(() => {
 
 .month-flow-track[data-dominant] .month-flow-segment {
   height: 6px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
 }
 
 .month-flow-track[data-dominant='income'] .income,

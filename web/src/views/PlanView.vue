@@ -2237,8 +2237,8 @@ function goBack(): void {
 
 .primary-small {
   border-color: var(--color-brand);
-  background: var(--color-brand);
-  color: var(--color-text-inverse);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
 }
 
 .subtle-skip {

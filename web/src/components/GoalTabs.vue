@@ -39,7 +39,7 @@ const { ready: pillReady, animated: pillAnimated, indicatorStyle } = useSlidingI
   margin-bottom: 14px;
   padding: 4px;
   border: 1px solid var(--color-surface-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
@@ -48,7 +48,7 @@ const { ready: pillReady, animated: pillAnimated, indicatorStyle } = useSlidingI
   top: 4px;
   bottom: 4px;
   left: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--goal-pill-bg);
   box-shadow: var(--shadow-card);
   transform-origin: left center;
@@ -66,7 +66,7 @@ const { ready: pillReady, animated: pillAnimated, indicatorStyle } = useSlidingI
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   color: var(--color-text-secondary);
   font-size: 14px;
   font-weight: 500;

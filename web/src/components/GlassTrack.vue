@@ -409,24 +409,8 @@ onBeforeUnmount(() => {
   left: 0;
   overflow: hidden;
   height: 16px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(180, 170, 255, 0.10));
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.28),
-    inset 0 -2px 3px rgba(20, 14, 50, 0.32),
-    0 2px 12px rgba(20, 14, 50, 0.22),
-    0 0 0 1px rgba(255, 255, 255, 0.04);
-}
-
-.glass-slot::before {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  left: 2px;
-  height: 1px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.50);
-  content: "";
+  border-radius: var(--radius-tag);
+  background: var(--color-hero-track);
 }
 
 .glass-fill {
@@ -435,22 +419,10 @@ onBeforeUnmount(() => {
   bottom: 0;
   left: 0;
   width: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #6FE3B4 0%, #8FE8D6 45%, #C8F0FF 100%);
-  box-shadow: 0 0 18px rgba(126, 231, 210, 0.55), 0 0 4px rgba(255, 255, 255, 0.35);
+  border-radius: var(--radius-tag);
+  background: var(--color-btn-primary-bg);
   transform-origin: left center;
   transform: scaleX(var(--progress-ratio, 0));
-}
-
-.glass-fill::after {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  left: 2px;
-  height: 1px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.85);
-  content: "";
 }
 
 .glass-cursor {
@@ -461,10 +433,10 @@ onBeforeUnmount(() => {
   width: 4px;
   height: 28px;
   transform: translate3d(-50%, 0, 0);
-  border-radius: 999px;
-  background: #FFFFFF;
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.85), 0 0 4px #FFFFFF;
-  transition: box-shadow var(--motion-data) var(--ease-move);
+  border-radius: var(--radius-tag);
+  background: var(--color-hero-text);
+  outline: 1px solid var(--color-bg-surface);
+  transition: background-color var(--motion-data) var(--ease-move);
 }
 
 .glass.is-gpu-track .glass-cursor {
@@ -473,7 +445,7 @@ onBeforeUnmount(() => {
 }
 
 .glass-cursor.is-bright {
-  box-shadow: 0 0 18px rgba(255, 255, 255, 0.95), 0 0 6px #FFFFFF;
+  background: var(--color-btn-primary-bg-active);
 }
 
 .glass-label {
@@ -483,11 +455,10 @@ onBeforeUnmount(() => {
   z-index: 4;
   padding: 5px 9px;
   transform: translate3d(-50%, 0, 0);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  background: rgba(42, 34, 112, 0.92);
-  box-shadow: 0 6px 18px rgba(20, 14, 50, 0.28);
-  color: #FFFFFF;
+  border: 1px solid var(--color-hero-border);
+  border-radius: var(--radius-tag);
+  background: var(--color-bg-popover);
+  color: var(--color-hero-text);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -525,12 +496,15 @@ onBeforeUnmount(() => {
   transform: translate(-50%, -50%);
   border: 0;
   background: none;
-  color: #FFFFFF;
+  color: var(--color-on-brand);
   font-size: 14px;
   line-height: 1;
-  text-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
   cursor: pointer;
   place-items: center;
+}
+
+.fire-star.is-upcoming {
+  color: var(--color-hero-text);
 }
 
 .glass-star.is-new {
@@ -549,15 +523,14 @@ onBeforeUnmount(() => {
   width: 12px;
   height: 12px;
   transform: translate(-50%, -50%) rotate(45deg);
-  border: 1.5px solid #FFFFFF;
+  border: 1.5px solid var(--color-hero-text-secondary);
+  background: var(--color-bg-surface);
   border-radius: 2px;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
 }
 
 .glass-goal.is-reached {
-  border-color: #7CE7B1;
-  background: #7CE7B1;
-  box-shadow: 0 0 12px rgba(124, 231, 177, 0.7);
+  border-color: var(--color-on-brand);
+  background: var(--color-btn-primary-bg);
 }
 
 .glass-year {
@@ -578,12 +551,11 @@ onBeforeUnmount(() => {
   top: 17px;
   left: var(--progress);
   z-index: 3;
-  width: 18px;
+  width: 6px;
   height: 16px;
   transform: translate3d(-50%, 0, 0);
-  border-radius: 999px;
-  background: radial-gradient(ellipse at center, #FFFFFF 0%, #BDEBFF 35%, rgba(189, 235, 255, 0) 72%);
-  filter: blur(0.4px);
+  border-radius: var(--radius-tag);
+  background: var(--color-btn-primary-bg-active);
   pointer-events: none;
 }
 
@@ -611,9 +583,8 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   transform: translateX(-50%);
   border: 1px solid var(--color-surface-border);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--color-bg-popover);
-  box-shadow: var(--shadow-float);
   color: var(--color-text-primary);
   font-size: 12px;
   white-space: nowrap;
@@ -642,11 +613,20 @@ onBeforeUnmount(() => {
 
 .fire-star.is-upcoming {
   opacity: 0.72;
-  text-shadow: 0 1px 2px rgba(12, 10, 40, 0.8);
 }
 
 .fire-star.is-reached {
-  text-shadow: 0 0 9px var(--color-accent-mint), 0 0 4px #fff;
+  color: var(--color-on-brand);
+}
+
+.fire-star.is-reached::before {
+  position: absolute;
+  z-index: -1;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-btn-primary-bg);
+  content: "";
 }
 
 .is-fire .glass-year {

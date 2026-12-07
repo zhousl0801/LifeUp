@@ -36,7 +36,7 @@ const stubs = {
   RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }
 }
 
-test('shows every asset card and keeps each balance, fill and link tied to its asset', () => {
+test('renders flat asset cards with each balance, proportion and detail link', () => {
   const view = mount(AssetDistribution, {
     props: {
       overview: { ...overview, stock: { ...overview.stock, notHeld: true } },
@@ -62,9 +62,12 @@ test('shows every asset card and keeps each balance, fill and link tied to its a
   const provident = view.get('[aria-label="公积金资产"]')
   expect(provident.text()).toContain('28.6%')
   expect(provident.get('a').attributes('href')).toBe('/provident')
-  const gradients = view.findAll('.card-glow linearGradient').map(gradient => gradient.attributes('id'))
-  expect(gradients).toHaveLength(3)
-  expect(new Set(gradients).size).toBe(gradients.length)
+  const gold = view.get('[aria-label="贵金属资产"]')
+  expect(gold.get('.card-balance').text()).toBe('¥500.00')
+  expect(gold.get('.card-share strong').text()).toBe('14.3%')
+  expect(gold.get('a').attributes('href')).toBe('/gold')
+  expect(view.findAll('.asset-cards > .distribution-card')).toHaveLength(4)
+  expect(view.find('.card-glow').exists()).toBe(false)
   view.unmount()
 })
 

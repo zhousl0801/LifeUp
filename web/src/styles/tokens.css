@@ -1,6 +1,5 @@
 /* LifeUp · 基础设计 token
  * 颜色 token 由 docs/design/ui-color-tokens.css 提供；本文件负责排版、间距、圆角、阴影与动效。
- * Midnight Mint：大圆角、无描边卡片、数字优先。
  */
 :root {
   /* 顶部安全区：内容与状态栏之间额外留白，避开 iOS 26 状态栏下方的渐进模糊带；
@@ -36,20 +35,20 @@
   /* 页面与组件尺寸。 */
   --page-gutter: 20px;
   --card-padding: 20px;
-  --nav-height: 72px;
+  --nav-height: 57px;
   --touch-target: 44px;
 
-  /* 圆角：控件 14、卡片 24、浮层 30，标签 10。 */
-  --radius-control: 14px;
-  --radius-card: 24px;
-  --radius-sheet: 30px;
-  --radius-tag: 10px;
+  --font-numeric: "IBM Plex Sans", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
+
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-sheet: 16px;
+  --radius-tag: 4px;
   --radius-pill: 999px;
 
-  /* 阴影：卡片轻（带 1px 表面微光描边）、浮层中、Hero 重（带顶缘高光）。 */
-  --shadow-card: 0 0 0 1px var(--color-surface-border), 0 12px 32px var(--color-shadow);
-  --shadow-float: 0 0 0 1px var(--color-surface-border), 0 18px 40px var(--color-shadow-strong);
-  --shadow-hero: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 24px 48px var(--color-shadow-hero);
+  --shadow-card: 0 0 0 1px var(--color-surface-border);
+  --shadow-float: 0 0 0 1px var(--color-border-subtle), 0 8px 24px var(--color-shadow-strong);
+  --shadow-hero: none;
 
   /* 统一动效语言：快、轻、克制、无过冲、可打断。 */
   --motion-none: 0ms;

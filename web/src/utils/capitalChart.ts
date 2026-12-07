@@ -193,18 +193,18 @@ export function buildCashflowChartOption(
         smooth: true,
         symbol: 'none',
         data: passive,
-        lineStyle: { color: theme.mint, width: 2.4 },
+        lineStyle: { color: theme.brand, width: 2.4 },
         areaStyle: {
           color: {
             type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-            colorStops: [{ offset: 0, color: theme.mintArea }, { offset: 1, color: 'transparent' }]
+            colorStops: [{ offset: 0, color: theme.areaStrong }, { offset: 1, color: 'transparent' }]
           }
         },
         markPoint: crossover < 0 ? undefined : {
           silent: true,
           symbol: 'circle',
           symbolSize: 10,
-          itemStyle: { color: theme.mint, shadowColor: theme.mint, shadowBlur: 12 },
+          itemStyle: { color: theme.brand },
           label: {
             show: true, formatter: 'FIRE 自由点', position: 'top',
             align: crossover === 0 ? 'left' : crossover === months.length - 1 ? 'right' : 'center',

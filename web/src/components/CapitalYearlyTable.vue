@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { CapitalYearRow } from '../types/capital'
 import { formatMonthLabel } from '../utils/capital'
-import { MaskedMoney, formatMoney, formatSignedMoney } from '../utils/format'
+import { MaskedMoney, amountTone, formatMoney, formatSignedMoney } from '../utils/format'
 
 const props = defineProps<{
   years: CapitalYearRow[]
@@ -79,7 +79,7 @@ function signed(value: number): string {
             {{ amount(row.yearEndCapital) }}
             <span v-if="row.isGoalYear" class="badge">达成</span>
           </span>
-          <span class="delta">{{ row.isGoalYear && row.total === 0 ? '—' : signed(row.total) }}</span>
+          <span class="delta" :class="amountsMasked ? '' : amountTone(row.total)">{{ row.isGoalYear && row.total === 0 ? '—' : signed(row.total) }}</span>
           <span class="chev" :class="{ open: isExpanded(row.year) }" aria-hidden="true">⌄</span>
         </button>
 
@@ -154,7 +154,7 @@ function signed(value: number): string {
   border-top: 0;
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
-  box-shadow: inset 3px 0 0 var(--color-accent-mint-strong);
+  box-shadow: inset 3px 0 0 var(--color-brand);
 }
 
 .row-main {
@@ -197,7 +197,7 @@ function signed(value: number): string {
 }
 
 .delta {
-  color: var(--color-finance-gain);
+  color: var(--color-text-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -210,8 +210,8 @@ function signed(value: number): string {
   margin-left: 6px;
   padding: 2px 7px;
   border-radius: var(--radius-pill);
-  background: var(--color-accent-mint);
-  color: var(--color-on-accent-mint);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-on-brand);
   font-size: 10px;
   font-weight: 600;
 }

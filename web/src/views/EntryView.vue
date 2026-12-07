@@ -1474,14 +1474,11 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
 
 .entry-save,
 .entry-save-again {
-  --glossy-light: 1;
-  --glossy-glow-blur: 7px;
-  --glossy-glow-spread: 2px;
   position: relative;
   min-height: var(--touch-target);
   padding-inline: 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   font-weight: 700;
   letter-spacing: -0.013em;
   user-select: none;
@@ -1489,87 +1486,36 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
   transition:
     transform var(--motion-press-out) var(--ease-settle),
     background-color var(--motion-feedback) var(--ease-move),
-    box-shadow var(--motion-feedback) var(--ease-move),
     color var(--motion-feedback) var(--ease-move);
 }
 
-.entry-save > *,
-.entry-save-again > * {
-  position: relative;
-}
-
-.entry-save::before,
-.entry-save::after,
-.entry-save-again::before,
-.entry-save-again::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.entry-save::before,
-.entry-save-again::before {
-  padding: 1px;
-  background: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, var(--glossy-stroke)),
-    rgba(255, 255, 255, 0)
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-.entry-save::after,
-.entry-save-again::after {
-  box-shadow: inset 0 0 var(--glossy-glow-blur) var(--glossy-glow-spread)
-    rgba(255, 255, 255, var(--glossy-glow));
-  opacity: var(--glossy-light);
-  transition: opacity var(--motion-feedback) var(--ease-move);
-}
-
 .entry-save {
-  --glossy-stroke: var(--color-btn-ink-stroke);
-  --glossy-glow: var(--color-btn-ink-glow);
-  background: var(--color-btn-ink-bg);
-  color: var(--color-btn-ink-fg);
-  box-shadow:
-    0 4px 10px var(--color-btn-ink-shadow),
-    0 0 0 1px var(--color-btn-ink-ring);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
 }
 
 .entry-save:hover:not(:disabled) {
-  background: var(--color-btn-ink-bg-hover);
+  background: var(--color-btn-primary-bg-hover);
 }
 
 .entry-save-again {
-  --glossy-stroke: var(--color-btn-secondary-stroke);
-  --glossy-glow: var(--color-btn-secondary-glow);
-  --glossy-glow-blur: 5px;
-  --glossy-glow-spread: 1px;
+  border-color: var(--color-border-subtle);
   background: var(--color-btn-secondary-bg);
   color: var(--color-btn-secondary-fg);
-  box-shadow:
-    0 2px 6px var(--color-btn-secondary-shadow),
-    0 0 0 1px var(--color-btn-secondary-ring);
 }
 
 .entry-save-again:hover:not(:disabled) {
   background: var(--color-btn-secondary-bg-hover);
 }
 
-.entry-save:active:not(:disabled),
-.entry-save-again:active:not(:disabled) {
-  --glossy-light: 0.52;
-  transform: scale(0.97);
-  transition-duration: var(--motion-press-in);
+.entry-save:active:not(:disabled) {
+  background: var(--color-btn-primary-bg-active);
 }
 
-.entry-save[aria-busy='true'],
-.entry-save-again[aria-busy='true'] {
-  --glossy-light: 0.72;
+.entry-save:active:not(:disabled),
+.entry-save-again:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 .entry-save:disabled:not([aria-busy]),
@@ -1577,13 +1523,6 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
   background: var(--color-bg-disabled);
   color: var(--color-text-disabled);
   box-shadow: none;
-}
-
-.entry-save:disabled:not([aria-busy])::before,
-.entry-save:disabled:not([aria-busy])::after,
-.entry-save-again:disabled:not([aria-busy])::before,
-.entry-save-again:disabled:not([aria-busy])::after {
-  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

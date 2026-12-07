@@ -1356,9 +1356,7 @@ function goBack(): void {
   font-size: var(--text-footnote);
   font-weight: 600;
   text-decoration: none;
-  box-shadow:
-    0 2px 6px var(--color-btn-soft-shadow),
-    0 0 0 1px var(--color-btn-soft-ring);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
   transition:
     background-color var(--motion-feedback) var(--ease-move),
     transform var(--motion-press-out) var(--ease-settle);
