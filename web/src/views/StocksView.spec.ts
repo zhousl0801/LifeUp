@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useHomePreferencesStore } from '../stores/homePreferences'
 import { useLedgerStore } from '../stores/ledger'
 import { flushPromises, mount } from '@vue/test-utils'
+import { RouterLink } from 'vue-router'
 import { beforeEach, expect, test, vi } from 'vitest'
 import StocksView from './StocksView.vue'
 import { todayInBusinessTimeZone } from '../utils/format'
@@ -349,7 +350,10 @@ test('closed positions are hidden from the main page while the PnL entry stays i
   expect(view.text()).toContain('持有 1 只')
   expect(view.find('.closed-block').exists()).toBe(false)
   expect(view.text()).not.toContain('平安银行')
-  expect(view.get('.pnl-entry-button').text()).toBe('盈亏')
+  const pnlEntry = view.get('.pnl-entry-button')
+  expect(pnlEntry.attributes('aria-label')).toBe('股票盈亏')
+  expect(pnlEntry.get('svg.app-icon').attributes('aria-hidden')).toBe('true')
+  expect(view.getComponent(RouterLink).props('to')).toEqual({ name: 'stock-pnl' })
   expect(view.findAll('.market-group .position-row')).toHaveLength(1)
   view.unmount()
 })

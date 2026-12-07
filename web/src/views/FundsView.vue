@@ -2206,7 +2206,7 @@ function goBack(): void {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-3);
 }
 
 .funds-hero {

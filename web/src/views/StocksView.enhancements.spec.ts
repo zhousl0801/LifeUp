@@ -631,7 +631,7 @@ test('holding correction distinguishes erased shares from explicit zero', async 
 test('a closed holding stays hidden on the main page even when amounts are masked', async () => {
   await openPage([position, { ...fund, shares: 0, value: 0, realizedProfit: 932.12 }])
   expect(view.find('.closed-block').exists()).toBe(false)
-  expect(view.get('.pnl-entry-button').text()).toBe('盈亏')
+  expect(view.get('.pnl-entry-button').attributes('aria-label')).toBe('股票盈亏')
   preferences.amountsMasked = true
   await flushPromises()
   expect(view.find('.closed-block').exists()).toBe(false)

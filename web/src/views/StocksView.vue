@@ -11,6 +11,7 @@ import { toast } from '../composables/useMessage'
 import { buyStock, fetchStockOverview, fetchStockQuote, refreshStockQuote, refreshStockQuotes, saveStockHolding, searchStocks, sellStock } from '../api/stocks'
 import { fetchLedger, updateAssetCoverage } from '../api/ledger'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
+import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
 import MoneyAmount from '../components/MoneyAmount.vue'
 import BackButton from '../components/BackButton.vue'
@@ -886,7 +887,9 @@ function goBack(): void {
         <h1>股票</h1>
       </div>
       <div class="stock-header-actions">
-        <RouterLink :to="{ name: 'stock-pnl' }" class="pnl-entry-button">盈亏</RouterLink>
+        <RouterLink :to="{ name: 'stock-pnl' }" class="pnl-entry-button" aria-label="股票盈亏" title="股票盈亏">
+          <AppIcon name="chart" />
+        </RouterLink>
         <QuoteRefreshButton :refreshing="isRefreshing" :disabled="!activePositions.length" @refresh="refreshQuotes" />
       </div>
     </header>
@@ -1340,7 +1343,7 @@ function goBack(): void {
 .stock-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   margin-inline-start: auto;
 }
 
@@ -1348,18 +1351,22 @@ function goBack(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--touch-target);
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 0;
   background: var(--color-btn-soft-bg);
   color: var(--color-btn-soft-fg);
-  font-size: var(--text-footnote);
-  font-weight: 600;
   text-decoration: none;
-  box-shadow: 0 0 0 1px var(--color-border-subtle);
   transition:
     background-color var(--motion-feedback) var(--ease-move),
     transform var(--motion-press-out) var(--ease-settle);
+}
+
+.pnl-entry-button .app-icon {
+  width: 20px;
+  height: 20px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1371,6 +1378,16 @@ function goBack(): void {
 .pnl-entry-button:active {
   transform: scale(0.95);
   transition-duration: var(--motion-press-in);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pnl-entry-button {
+    transition: background-color var(--motion-reduced-fade) var(--ease-linear);
+  }
+
+  .pnl-entry-button:active {
+    transform: none;
+  }
 }
 
 .stock-actions {
