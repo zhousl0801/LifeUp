@@ -8,12 +8,13 @@ vi.mock('./components/UpdateBanner.vue', () => ({
   default: { render: () => null }
 }))
 
-function mountApp(activeTab = ref<'home' | 'mine'>('home'), startHome = () => {}) {
+function mountApp(activeTab = ref<'home' | 'mine'>('home'), startHome = () => {}, attachTo?: HTMLElement) {
   const pages = {
     home: { name: 'HomeView', setup: () => { startHome() }, template: '<div data-test="page" />' },
     mine: { name: 'MineView', template: '<div data-test="mine" />' }
   }
   return mount(App, {
+    attachTo,
     global: { stubs: { RouterView: {
       template: '<slot :Component="component" :route="{ name }" />',
       setup: () => ({
@@ -138,5 +139,27 @@ test('retains the original tab instance across a tab switch', async () => {
     expect(setupHome).toHaveBeenCalledTimes(1)
   } finally {
     app.unmount()
+  }
+})
+
+test('updates theme-color from the status bar probe as soon as the app mounts', () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => healthyResponse()))
+  const meta = document.createElement('meta')
+  meta.name = 'theme-color'
+  meta.content = '#EDF0EB'
+  const style = document.createElement('style')
+  style.textContent = '.status-bar-scrim-probe { background-color: rgb(255, 255, 255); }'
+  const host = document.createElement('div')
+  document.head.append(meta, style)
+  document.body.append(host)
+
+  const app = mountApp(undefined, undefined, host)
+  try {
+    expect(meta.content).toBe('rgb(255, 255, 255)')
+  } finally {
+    app.unmount()
+    host.remove()
+    style.remove()
+    meta.remove()
   }
 })

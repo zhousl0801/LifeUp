@@ -303,11 +303,20 @@ function focusables(): HTMLElement[] {
     return []
   }
 
-  return [...sheet.value.querySelectorAll<HTMLElement>(
+  const nodes = [...sheet.value.querySelectorAll<HTMLElement>(
     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
   )].filter((element) =>
     element.getAttribute('aria-hidden') !== 'true'
     && (element.offsetWidth > 0 || element.offsetHeight > 0 || element.getClientRects().length > 0)
+  )
+
+  // A named native radio group contributes its checked input to the tab order.
+  const checkedRadios = nodes.filter((element): element is HTMLInputElement =>
+    element instanceof HTMLInputElement && element.type === 'radio' && element.checked
+  )
+  return nodes.filter((element) =>
+    !(element instanceof HTMLInputElement && element.type === 'radio' && element.name && !element.checked)
+    || !checkedRadios.some((radio) => radio.name === element.name && radio.form === element.form)
   )
 }
 

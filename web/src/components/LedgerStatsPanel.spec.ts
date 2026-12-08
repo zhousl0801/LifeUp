@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { beforeEach, expect, test, vi } from 'vitest'
 import LedgerStatsPanel from './LedgerStatsPanel.vue'
+import { initializeTheme, setThemeMode, setThemePreset } from '../utils/theme'
+import { themePresets } from '../utils/themePresets'
 import type { EntryStats } from '../types/entry'
 
 const mocks = vi.hoisted(() => ({
   fetchEntryPeriod: vi.fn(),
-  fetchMonthlyBudget: vi.fn()
+  fetchMonthlyBudget: vi.fn(),
+  loadChartRuntime: vi.fn((): Promise<unknown> => new Promise(() => {}))
 }))
 
 vi.mock('../api/entries', () => ({
@@ -19,7 +23,7 @@ vi.mock('../api/ledger', () => ({
 }))
 
 vi.mock('../utils/chartRuntime', () => ({
-  loadChartRuntime: vi.fn(() => new Promise(() => {}))
+  loadChartRuntime: mocks.loadChartRuntime
 }))
 
 const sampleStats: EntryStats = {
@@ -139,4 +143,56 @@ test('renders comparison badge, expands first-level group, and opens detail shee
   }))
   expect(document.body.textContent).toContain('聚餐')
   wrapper.unmount()
+})
+
+test('updates the mounted donut and ranking in one render with the new palette and preserves selection', async () => {
+  const donut = { on: vi.fn(), setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }
+  const trend = { on: vi.fn(), setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }
+  mocks.loadChartRuntime.mockResolvedValue({
+    init: (element: HTMLElement) => element.classList.contains('donut-canvas') ? donut : trend
+  })
+  setThemePreset('binance')
+  setThemeMode('light')
+  const stats = {
+    ...sampleStats,
+    expenseCategories: Array.from({ length: 7 }, (_, index) => ({
+      category: `分类 ${index + 1}`, amount: 14 - index, count: 1, share: 14, previousAmount: 0
+    }))
+  }
+  const wrapper = mount(LedgerStatsPanel, {
+    global: { plugins: [createPinia()] },
+    props: {
+      stats, loading: false, period: 'month', anchor: stats.anchor, today: stats.anchor,
+      periodLabel: '11月', mode: 'expense', byGroup: false,
+      categories: [], categoryIconsByKind: new Map()
+    }
+  })
+  try {
+    await flushPromises()
+    await wrapper.get('.donut-legend button').trigger('click')
+    expect(wrapper.get('.donut-center').text()).toContain('分类 1')
+    donut.setOption.mockClear()
+    trend.setOption.mockClear()
+
+    setThemePreset('wise')
+    setThemeMode('dark')
+    await flushPromises()
+
+    const { series, remainder } = themePresets.wise.categoryPalette.dark
+    expect(donut.setOption).toHaveBeenCalledOnce()
+    expect(trend.setOption).toHaveBeenCalledOnce()
+    const slices = donut.setOption.mock.calls[0]![0].series[0].data
+    expect(slices).toHaveLength(6)
+    expect(slices[0]).toEqual({ name: '分类 1', value: 14, itemStyle: { color: series[0], opacity: 1 } })
+    expect(slices[1]).toMatchObject({ itemStyle: { color: series[1], opacity: 0.35 } })
+    expect(slices.at(-1)).toEqual({ name: '其余分类', value: 17, itemStyle: { color: remainder, opacity: 0.35 } })
+    expect(wrapper.get<HTMLElement>('.rank-icon').element.style.getPropertyValue('--cat-color')).toBe(series[0])
+    expect(wrapper.get('.donut-center').text()).toContain('分类 1')
+  } finally {
+    wrapper.unmount()
+    mocks.loadChartRuntime.mockReset()
+    mocks.loadChartRuntime.mockImplementation(() => new Promise(() => {}))
+    localStorage.clear()
+    initializeTheme()
+  }
 })

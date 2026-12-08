@@ -720,13 +720,13 @@ function clearTargetGoal(): void {
 }
 
 .form > .field:not(.field + *) {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
 }
 
 .form > .field:not(:has(+ .field)) {
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+  border-bottom-left-radius: var(--radius-sheet);
+  border-bottom-right-radius: var(--radius-sheet);
   border-bottom: 0;
 }
 
@@ -874,10 +874,14 @@ function clearTargetGoal(): void {
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
   color: var(--color-text-secondary);
   font-size: 12px;
+}
+
+:global([data-theme="binance"]) .derived {
+  border-radius: 14px;
 }
 
 .derived > div {
@@ -955,8 +959,12 @@ function clearTargetGoal(): void {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 8%, var(--color-bg-surface));
+}
+
+:global([data-theme="binance"]) .follow-banner {
+  border-radius: 14px;
 }
 
 .follow-banner > div {

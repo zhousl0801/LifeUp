@@ -78,6 +78,6 @@ async function load(): Promise<void> {
 
 .cash-adjustment-link > .form-field {
   border-bottom: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-sheet);
 }
 </style>

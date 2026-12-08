@@ -1057,7 +1057,7 @@ async function submitReconcile(): Promise<void> {
 
 .filter-tabs button.active {
   background: var(--color-btn-primary-bg);
-  color: var(--color-on-brand);
+  color: var(--color-btn-primary-fg);
   font-weight: 600;
 }
 
@@ -1213,7 +1213,7 @@ async function submitReconcile(): Promise<void> {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: var(--radius-sheet);
   background: var(--color-bg-surface);
 }
 
@@ -1254,7 +1254,7 @@ async function submitReconcile(): Promise<void> {
   gap: 12px;
   margin-bottom: var(--space-3);
   padding: 10px var(--space-4);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
@@ -1330,8 +1330,8 @@ async function submitReconcile(): Promise<void> {
 }
 
 .reconcile-fields > .field:first-of-type {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
 }
 
 .field > span {
@@ -1371,8 +1371,8 @@ async function submitReconcile(): Promise<void> {
   gap: 12px;
   min-height: 50px;
   padding: 11px var(--space-4);
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+  border-bottom-left-radius: var(--radius-sheet);
+  border-bottom-right-radius: var(--radius-sheet);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font-size: 0.875rem;

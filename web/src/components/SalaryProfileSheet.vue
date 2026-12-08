@@ -325,8 +325,8 @@ function confirmDisableProfile(): void {
 }
 
 .salary-form > .salary-field:first-child {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
 }
 
 .salary-field label {
@@ -397,8 +397,8 @@ function confirmDisableProfile(): void {
 }
 
 .salary-form > .salary-pair:has(+ .salary-preview) > .salary-field:last-child {
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+  border-bottom-left-radius: var(--radius-sheet);
+  border-bottom-right-radius: var(--radius-sheet);
   border-bottom: 0;
 }
 
@@ -423,8 +423,12 @@ function confirmDisableProfile(): void {
   gap: 8px;
   margin-top: var(--space-3);
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
+}
+
+:global([data-theme="binance"]) .salary-preview {
+  border-radius: 14px;
 }
 
 .salary-preview > div {

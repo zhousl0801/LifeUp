@@ -1,31 +1,11 @@
-/* LifeUp · Binance 色彩 Token
- * 亮色为默认值，暗色通过 data-color-scheme 切换。
+/* LifeUp · 主题色彩 Token
+ * 公共语义与辅助配色使用零优先级。风格与亮暗配色可以独立覆写。
  */
-[data-theme="binance"] {
-  color-scheme: light;
-
-  /* 品牌前景、界面与控件。 */
-  --color-brand: #B78500;
-  --color-brand-hover: #9A6F00;
-  --color-brand-active: #805B00;
-  --color-brand-soft: #FFF8D9;
-  --color-brand-soft-hover: #FFF0B5;
-  --color-on-brand: #181A20;
-  --color-bg-page: #FAFAFA;
-  --color-bg-canvas: #F0F1F2;
-  --color-bg-surface: #FFFFFF;
-  --color-bg-subtle: #F5F5F5;
-  --color-bg-hover: #F0F1F2;
+:where(:root[data-theme]) {
   --color-bg-selected: var(--color-brand-soft);
   --color-surface-border: var(--color-border-subtle);
-  --color-text-primary: #181A20;
-  --color-text-secondary: #535D6A;
-  --color-text-placeholder: #707A8A;
   --color-text-link: var(--color-brand-hover);
   --color-icon-default: var(--color-text-secondary);
-  --color-border-subtle: #EAECEF;
-  --color-border-default: #D5D8DD;
-  --color-border-control: #929AA5;
   --color-border-hover: var(--color-text-secondary);
   --color-border-focus: var(--color-brand);
   --color-focus-ring: var(--color-brand);
@@ -34,12 +14,6 @@
   --color-text-disabled: var(--color-text-placeholder);
   --color-border-disabled: var(--color-border-default);
   --color-bg-readonly: var(--color-bg-subtle);
-
-  /* 实心按钮色跨主题共用，链接和选中项使用独立的前景色。 */
-  --color-btn-primary-bg: #FCD535;
-  --color-btn-primary-bg-hover: #F0B90B;
-  --color-btn-primary-bg-active: #D9A507;
-  --color-btn-primary-fg: var(--color-on-brand);
   --color-btn-secondary-bg: var(--color-bg-surface);
   --color-btn-secondary-bg-hover: var(--color-bg-hover);
   --color-btn-secondary-fg: var(--color-text-primary);
@@ -50,8 +24,6 @@
   --color-btn-danger-bg-hover: var(--color-danger-hover);
   --color-btn-danger-bg-active: var(--color-danger-active);
   --color-btn-danger-fg: var(--color-on-danger);
-
-  /* 分类色用于图标、标签与图表。 */
   --color-tint-amber-bg: #FFF1D7;
   --color-tint-amber-fg: #895100;
   --color-tint-sky-bg: #E5F4FC;
@@ -62,11 +34,9 @@
   --color-tint-rose-fg: #AB3152;
   --color-tint-violet-bg: #F0EBFA;
   --color-tint-violet-fg: #69439A;
-
-  /* 首页通栏与内页卡片式 Hero。 */
+  --color-hero-glow: none;
   --color-hero-bg: var(--color-bg-surface);
   --color-hero-card-bg: var(--color-bg-surface);
-  --color-hero-glow: none;
   --color-hero-surface: var(--color-bg-subtle);
   --color-hero-surface-strong: var(--color-bg-hover);
   --color-hero-track: var(--color-border-subtle);
@@ -77,15 +47,12 @@
   --color-hero-border: var(--color-border-subtle);
   --color-hero-active: var(--color-brand-soft);
   --color-hero-active-text: var(--color-text-link);
-  --color-hero-line: #F0B90B;
   --color-hero-note-bg: var(--color-brand-soft);
   --color-hero-note-text: var(--color-text-link);
   --color-hero-note-error-bg: var(--color-error-bg);
   --color-hero-note-error-text: var(--color-error);
   --color-accent-cyan: var(--color-tint-sky-fg);
   --color-accent-orange: var(--color-tint-amber-fg);
-
-  /* 状态与财务方向。 */
   --color-info: var(--color-tint-sky-fg);
   --color-info-bg: var(--color-tint-sky-bg);
   --color-success: var(--color-tint-emerald-fg);
@@ -98,13 +65,8 @@
   --color-danger-hover: #9D1B33;
   --color-danger-active: #85172C;
   --color-on-danger: #FFFFFF;
-
-  --color-finance-gain: #D9304E;
-  --color-finance-loss: #0A9E65;
   --color-finance-gain-on-hero: var(--color-finance-gain);
   --color-finance-loss-on-hero: var(--color-finance-loss);
-  --color-finance-gain-bg: rgba(217, 48, 78, 0.10);
-  --color-finance-loss-bg: rgba(10, 158, 101, 0.10);
   --color-finance-flat: var(--color-text-secondary);
   --color-finance-income: var(--color-success);
   --color-finance-expense: var(--color-text-primary);
@@ -113,9 +75,7 @@
   --color-finance-transfer: var(--color-text-link);
   --color-finance-net-change: var(--color-text-primary);
   --color-finance-liability: var(--color-text-primary);
-
-  /* 图表趋势与资产分类。 */
-  --color-chart-cash: #0A9E65;
+  --color-chart-cash: var(--color-finance-loss);
   --color-chart-investment: #8274C5;
   --color-chart-property: #3197C5;
   --color-chart-receivable: #BD740B;
@@ -129,7 +89,6 @@
   --color-chart-track: var(--color-bg-hover);
   --color-chart-separator: var(--color-bg-surface);
   --color-chart-reference: var(--color-text-secondary);
-
   --color-asset-card-bg: var(--color-bg-surface);
   --color-asset-card-border: var(--color-border-subtle);
   --color-asset-card-text: var(--color-text-primary);
@@ -139,8 +98,6 @@
   --color-asset-accent-stock: var(--color-tint-rose-fg);
   --color-asset-accent-provident: var(--color-tint-sky-fg);
   --color-asset-accent-gold: var(--color-tint-amber-fg);
-
-  /* 浮层与临时状态。 */
   --color-bg-popover: var(--color-bg-surface);
   --color-bg-tooltip: var(--color-bg-popover);
   --color-text-tooltip: var(--color-text-primary);
@@ -151,6 +108,65 @@
   --color-skeleton-highlight: var(--color-bg-surface);
   --color-text-selection-bg: var(--color-brand-soft-hover);
   --color-text-selection-fg: var(--color-text-primary);
+}
+
+:where(:root[data-theme][data-color-scheme="dark"]) {
+  --color-tint-amber-bg: #352A19;
+  --color-tint-amber-fg: #EEAD58;
+  --color-tint-sky-bg: #182F40;
+  --color-tint-sky-fg: #77C9F0;
+  --color-tint-emerald-bg: #153329;
+  --color-tint-emerald-fg: #51D69E;
+  --color-tint-rose-bg: #38242D;
+  --color-tint-rose-fg: #F28F9F;
+  --color-tint-violet-bg: #2A263A;
+  --color-tint-violet-fg: #BEA9E5;
+  --color-error: #FF8495;
+  --color-error-bg: #40252C;
+  --color-danger-hover: #FF9AA7;
+  --color-danger-active: #F77588;
+  --color-on-danger: #181A20;
+  --color-chart-investment: #BEA9E5;
+  --color-chart-property: #77C9F0;
+  --color-chart-receivable: #EEAD58;
+  --color-chart-stock: #F28F9F;
+  --color-chart-liability: #C988A1;
+  --color-overlay: rgba(0, 0, 0, 0.62);
+  --color-shadow: rgba(0, 0, 0, 0.26);
+  --color-shadow-strong: rgba(0, 0, 0, 0.44);
+  --color-text-link: var(--color-brand);
+}
+
+[data-theme="binance"] {
+  color-scheme: light;
+
+  --color-brand: #B78500;
+  --color-brand-hover: #9A6F00;
+  --color-brand-active: #805B00;
+  --color-brand-soft: #FFF8D9;
+  --color-brand-soft-hover: #FFF0B5;
+  --color-on-brand: #181A20;
+  --color-bg-page: #FAFAFA;
+  --color-bg-canvas: #F0F1F2;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #F5F5F5;
+  --color-bg-hover: #F0F1F2;
+  --color-text-primary: #181A20;
+  --color-text-secondary: #535D6A;
+  --color-text-placeholder: #707A8A;
+  --color-border-subtle: #EAECEF;
+  --color-border-default: #D5D8DD;
+  --color-border-control: #929AA5;
+  --color-btn-primary-bg: #FCD535;
+  --color-btn-primary-bg-hover: #F0B90B;
+  --color-btn-primary-bg-active: #D9A507;
+  --color-btn-primary-fg: var(--color-on-brand);
+  --color-hero-line: #F0B90B;
+  --color-finance-gain: #D9304E;
+  --color-finance-loss: #0A9E65;
+  --color-finance-gain-bg: rgba(217, 48, 78, 0.10);
+  --color-finance-loss-bg: rgba(10, 158, 101, 0.10);
+  --color-chart-cash: #0A9E65;
 }
 
 [data-theme="binance"][data-color-scheme="dark"] {
@@ -174,44 +190,325 @@
   --color-border-default: #3B424D;
   --color-border-control: #707A8A;
   --color-focus-gap: var(--color-bg-page);
-
-  --color-tint-amber-bg: #352A19;
-  --color-tint-amber-fg: #EEAD58;
-  --color-tint-sky-bg: #182F40;
-  --color-tint-sky-fg: #77C9F0;
-  --color-tint-emerald-bg: #153329;
-  --color-tint-emerald-fg: #51D69E;
-  --color-tint-rose-bg: #38242D;
-  --color-tint-rose-fg: #F28F9F;
-  --color-tint-violet-bg: #2A263A;
-  --color-tint-violet-fg: #BEA9E5;
-
   --color-hero-bg: var(--color-bg-page);
   --color-hero-surface-strong: var(--color-border-default);
   --color-hero-track: var(--color-border-default);
   --color-hero-line: #FCD535;
   --color-hero-text-muted: var(--color-text-secondary);
-
-  --color-error: #FF8495;
-  --color-error-bg: #40252C;
-  --color-danger-hover: #FF9AA7;
-  --color-danger-active: #F77588;
-  --color-on-danger: #181A20;
-
   --color-finance-gain: #F6465D;
   --color-finance-loss: #0ECB81;
   --color-finance-gain-bg: rgba(246, 70, 93, 0.14);
   --color-finance-loss-bg: rgba(14, 203, 129, 0.14);
-
   --color-chart-cash: var(--color-finance-loss);
-  --color-chart-investment: #BEA9E5;
-  --color-chart-property: #77C9F0;
-  --color-chart-receivable: #EEAD58;
-  --color-chart-stock: #F28F9F;
-  --color-chart-liability: #C988A1;
-
   --color-bg-popover: var(--color-bg-subtle);
-  --color-overlay: rgba(0, 0, 0, 0.62);
-  --color-shadow: rgba(0, 0, 0, 0.26);
-  --color-shadow-strong: rgba(0, 0, 0, 0.44);
+}
+
+[data-theme="claude"] {
+  color-scheme: light;
+
+  --color-bg-page: #F5F0E8;
+  --color-bg-canvas: #EAE2D5;
+  --color-bg-surface: #FAF9F5;
+  --color-bg-subtle: #EFE9DE;
+  --color-bg-hover: #E8E0D2;
+  --color-border-subtle: #E4DCD1;
+  --color-border-default: #D1C7B9;
+  --color-border-control: #8F8679;
+  --color-text-primary: #141413;
+  --color-text-secondary: #57554F;
+  --color-text-placeholder: #76736B;
+  --color-brand: #A14F35;
+  --color-brand-hover: #8A412A;
+  --color-brand-active: #733521;
+  --color-brand-soft: #F5E9E2;
+  --color-brand-soft-hover: #EEDBD0;
+  --color-on-brand: #FFFFFF;
+  --color-btn-primary-bg: #B2583C;
+  --color-btn-primary-bg-hover: #9C4A31;
+  --color-btn-primary-bg-active: #863D27;
+  --color-btn-primary-fg: #FFFFFF;
+  --color-hero-line: #CC785C;
+  --color-finance-gain: #C63A48;
+  --color-finance-loss: #1B8258;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 10%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 10%, transparent);
+}
+
+[data-theme="claude"][data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --color-bg-page: #181715;
+  --color-bg-canvas: #121110;
+  --color-bg-surface: #23211E;
+  --color-bg-subtle: #2D2B27;
+  --color-bg-hover: #34312C;
+  --color-border-subtle: #33302B;
+  --color-border-default: #45413A;
+  --color-border-control: #78736A;
+  --color-text-primary: #FAF9F5;
+  --color-text-secondary: #B0ACA4;
+  --color-text-placeholder: #858178;
+  --color-brand: #E08E72;
+  --color-brand-hover: #EAA087;
+  --color-brand-active: #D17C60;
+  --color-brand-soft: #38261F;
+  --color-brand-soft-hover: #463027;
+  --color-on-brand: #181715;
+  --color-btn-primary-bg: #D98468;
+  --color-btn-primary-bg-hover: #E3947A;
+  --color-btn-primary-bg-active: #C77358;
+  --color-btn-primary-fg: #181715;
+  --color-hero-line: #E08E72;
+  --color-finance-gain: #F06A76;
+  --color-finance-loss: #38B884;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 14%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 14%, transparent);
+}
+
+[data-theme="apple"] {
+  color-scheme: light;
+
+  --color-bg-page: #F5F5F7;
+  --color-bg-canvas: #EAEAEF;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #EFEFF4;
+  --color-bg-hover: #E5E5EA;
+  --color-border-subtle: #E5E5EA;
+  --color-border-default: #D1D1D6;
+  --color-border-control: #8E8E93;
+  --color-text-primary: #1D1D1F;
+  --color-text-secondary: #58585E;
+  --color-text-placeholder: #76767C;
+  --color-brand: #0066CC;
+  --color-brand-hover: #0055B3;
+  --color-brand-active: #004494;
+  --color-brand-soft: #E8F2FC;
+  --color-brand-soft-hover: #D6E7FA;
+  --color-on-brand: #FFFFFF;
+  --color-btn-primary-bg: #0071E3;
+  --color-btn-primary-bg-hover: #0060C2;
+  --color-btn-primary-bg-active: #004FA3;
+  --color-btn-primary-fg: #FFFFFF;
+  --color-hero-line: #0071E3;
+  --color-finance-gain: #D9304E;
+  --color-finance-loss: #0A9E65;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 10%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 10%, transparent);
+}
+
+[data-theme="apple"][data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --color-bg-page: #000000;
+  --color-bg-canvas: #000000;
+  --color-bg-surface: #1C1C1E;
+  --color-bg-subtle: #2C2C2E;
+  --color-bg-hover: #363639;
+  --color-border-subtle: #2C2C2E;
+  --color-border-default: #3A3A3C;
+  --color-border-control: #6E6E73;
+  --color-text-primary: #F5F5F7;
+  --color-text-secondary: #A1A1A6;
+  --color-text-placeholder: #7C7C82;
+  --color-brand: #47A3FF;
+  --color-brand-hover: #66B3FF;
+  --color-brand-active: #2997FF;
+  --color-brand-soft: #142A42;
+  --color-brand-soft-hover: #1B3857;
+  --color-on-brand: #FFFFFF;
+  --color-btn-primary-bg: #0071E3;
+  --color-btn-primary-bg-hover: #1482F0;
+  --color-btn-primary-bg-active: #0060C2;
+  --color-btn-primary-fg: #FFFFFF;
+  --color-hero-line: #2997FF;
+  --color-finance-gain: #FF455F;
+  --color-finance-loss: #30D158;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 14%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 14%, transparent);
+}
+
+[data-theme="ysl"] {
+  color-scheme: light;
+
+  --color-bg-page: #F8F7F5;
+  --color-bg-canvas: #ECEAE5;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #F2F0EC;
+  --color-bg-hover: #EAE7E1;
+  --color-border-subtle: #DDDAD5;
+  --color-border-default: #C4C0B9;
+  --color-border-control: #787570;
+  --color-text-primary: #000000;
+  --color-text-secondary: #595755;
+  --color-text-placeholder: #74726F;
+  --color-brand: #000000;
+  --color-brand-hover: #262626;
+  --color-brand-active: #404040;
+  --color-brand-soft: #EFECE8;
+  --color-brand-soft-hover: #E3DFD9;
+  --color-on-brand: #FFFFFF;
+  --color-btn-primary-bg: #000000;
+  --color-btn-primary-bg-hover: #242424;
+  --color-btn-primary-bg-active: #3B3B3B;
+  --color-btn-primary-fg: #FFFFFF;
+  --color-hero-line: #111111;
+  --color-finance-gain: #C42B3B;
+  --color-finance-loss: #117E55;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 10%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 10%, transparent);
+}
+
+[data-theme="ysl"][data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --color-bg-page: #000000;
+  --color-bg-canvas: #000000;
+  --color-bg-surface: #141414;
+  --color-bg-subtle: #202020;
+  --color-bg-hover: #2A2A2A;
+  --color-border-subtle: #2A2A2A;
+  --color-border-default: #3D3D3D;
+  --color-border-control: #7A7875;
+  --color-text-primary: #FFFFFF;
+  --color-text-secondary: #A3A19E;
+  --color-text-placeholder: #7D7B78;
+  --color-brand: #FFFFFF;
+  --color-brand-hover: #E3E1DE;
+  --color-brand-active: #CFCBC6;
+  --color-brand-soft: #262626;
+  --color-brand-soft-hover: #333333;
+  --color-on-brand: #000000;
+  --color-btn-primary-bg: #FFFFFF;
+  --color-btn-primary-bg-hover: #E6E4E1;
+  --color-btn-primary-bg-active: #D1CECA;
+  --color-btn-primary-fg: #000000;
+  --color-hero-line: #F2F2F2;
+  --color-finance-gain: #F25566;
+  --color-finance-loss: #2BC48A;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 14%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 14%, transparent);
+}
+
+[data-theme="wise"] {
+  color-scheme: light;
+
+  --color-bg-page: #EDF0EB;
+  --color-bg-canvas: #E1E5DE;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #F3F5F1;
+  --color-bg-hover: #E8ECE5;
+  --color-border-subtle: #DCE1D8;
+  --color-border-default: #C3CBC0;
+  --color-border-control: #788175;
+  --color-text-primary: #0E0F0C;
+  --color-text-secondary: #454745;
+  --color-text-placeholder: #666A65;
+  --color-brand: #163300;
+  --color-brand-hover: #224D00;
+  --color-brand-active: #0F2400;
+  --color-brand-soft: #E2F6D5;
+  --color-brand-soft-hover: #D2F0BE;
+  --color-on-brand: #FFFFFF;
+  --color-btn-primary-bg: #9FE870;
+  --color-btn-primary-bg-hover: #8DDD5B;
+  --color-btn-primary-bg-active: #7CD049;
+  --color-btn-primary-fg: #163300;
+  --color-hero-line: #1D6B36;
+  --color-finance-gain: #D03238;
+  --color-finance-loss: #0D8A6A;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 10%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 10%, transparent);
+}
+
+[data-theme="wise"][data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --color-bg-page: #0D120C;
+  --color-bg-canvas: #080B07;
+  --color-bg-surface: #161E14;
+  --color-bg-subtle: #212C1E;
+  --color-bg-hover: #2A3726;
+  --color-border-subtle: #293726;
+  --color-border-default: #3A4C36;
+  --color-border-control: #6F7E6B;
+  --color-text-primary: #F0F3EE;
+  --color-text-secondary: #9FA99B;
+  --color-text-placeholder: #768072;
+  --color-brand: #9FE870;
+  --color-brand-hover: #B2EF8A;
+  --color-brand-active: #85DB50;
+  --color-brand-soft: #1F3615;
+  --color-brand-soft-hover: #29471C;
+  --color-on-brand: #0E0F0C;
+  --color-btn-primary-bg: #9FE870;
+  --color-btn-primary-bg-hover: #B2EF8A;
+  --color-btn-primary-bg-active: #85DB50;
+  --color-btn-primary-fg: #0E0F0C;
+  --color-hero-line: #9FE870;
+  --color-finance-gain: #F25C66;
+  --color-finance-loss: #2AD1A3;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 14%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 14%, transparent);
+}
+
+[data-theme="linear"] {
+  color-scheme: light;
+
+  --color-bg-page: #F7F8F9;
+  --color-bg-canvas: #ECEEF1;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #F1F2F4;
+  --color-bg-hover: #E8EAEE;
+  --color-border-subtle: #E3E5E8;
+  --color-border-default: #CFD3D9;
+  --color-border-control: #848A94;
+  --color-text-primary: #111214;
+  --color-text-secondary: #525760;
+  --color-text-placeholder: #70757F;
+  --color-brand: #525EC8;
+  --color-brand-hover: #434EB8;
+  --color-brand-active: #3640A3;
+  --color-brand-soft: #ECEEFA;
+  --color-brand-soft-hover: #DFE2F6;
+  --color-on-brand: #FFFFFF;
+  --color-btn-primary-bg: #525EC8;
+  --color-btn-primary-bg-hover: #4550B8;
+  --color-btn-primary-bg-active: #3943A3;
+  --color-btn-primary-fg: #FFFFFF;
+  --color-hero-line: #5E6AD2;
+  --color-finance-gain: #D9304E;
+  --color-finance-loss: #0F9460;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 10%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 10%, transparent);
+}
+
+[data-theme="linear"][data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --color-bg-page: #08090A;
+  --color-bg-canvas: #010102;
+  --color-bg-surface: #121316;
+  --color-bg-subtle: #1A1B1F;
+  --color-bg-hover: #22242A;
+  --color-border-subtle: #23252A;
+  --color-border-default: #34363E;
+  --color-border-control: #6C707A;
+  --color-text-primary: #F7F8F8;
+  --color-text-secondary: #959AA4;
+  --color-text-placeholder: #6D717A;
+  --color-brand: #8B96FF;
+  --color-brand-hover: #A1AAFF;
+  --color-brand-active: #7380F5;
+  --color-brand-soft: #1E213B;
+  --color-brand-soft-hover: #282C4E;
+  --color-on-brand: #FFFFFF;
+  --color-btn-primary-bg: #5E6AD2;
+  --color-btn-primary-bg-hover: #6E7AE0;
+  --color-btn-primary-bg-active: #4F5AC0;
+  --color-btn-primary-fg: #FFFFFF;
+  --color-hero-line: #8B96FF;
+  --color-finance-gain: #F64E66;
+  --color-finance-loss: #27B877;
+  --color-finance-gain-bg: color-mix(in srgb, var(--color-finance-gain) 14%, transparent);
+  --color-finance-loss-bg: color-mix(in srgb, var(--color-finance-loss) 14%, transparent);
 }

@@ -7,17 +7,37 @@
     <meta name="theme-color" content="#FAFAFA" />
     <script>
       (() => {
-        try {
-          const stored = localStorage.getItem('lifeup.theme')
-          const mode = stored === 'light' || stored === 'dark' ? stored : 'system'
-          const dark = mode === 'dark'
-            || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-          document.documentElement.dataset.colorScheme = dark ? 'dark' : 'light'
-          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-          document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0B0E11' : '#FAFAFA')
-        } catch {
-          // 主题脚本失败时保持 HTML 默认的浅色主题。
+        // Keep these first-paint values in sync with themePresets.ts and color-tokens.css.
+        const pageColors = {
+          binance: { light: '#FAFAFA', dark: '#0B0E11' },
+          claude: { light: '#F5F0E8', dark: '#181715' },
+          apple: { light: '#F5F5F7', dark: '#000000' },
+          ysl: { light: '#F8F7F5', dark: '#000000' },
+          wise: { light: '#EDF0EB', dark: '#0D120C' },
+          linear: { light: '#F7F8F9', dark: '#08090A' }
         }
+
+        function readPreference(key) {
+          try {
+            return localStorage.getItem(key)
+          } catch {
+            return null
+          }
+        }
+
+        const mode = readPreference('lifeup.theme')
+        const storedPreset = readPreference('lifeup.themePreset')
+        const preset = Object.hasOwn(pageColors, storedPreset) ? storedPreset : 'binance'
+        const scheme = mode === 'light' || mode === 'dark'
+          ? mode
+          : window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        const pageColor = pageColors[preset][scheme]
+        const root = document.documentElement
+        root.dataset.theme = preset
+        root.dataset.colorScheme = scheme
+        root.style.colorScheme = scheme
+        root.style.backgroundColor = pageColor
+        document.querySelector('meta[name="theme-color"]').content = pageColor
       })()
     </script>
     <meta name="description" content="LifeUp：个人资产观察与日常记账。" />

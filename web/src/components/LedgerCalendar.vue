@@ -116,7 +116,7 @@ button {
   gap: 1px;
   padding: 2px 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: transparent;
   color: var(--color-text-primary);
   font-weight: 600;

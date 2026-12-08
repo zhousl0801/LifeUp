@@ -639,7 +639,7 @@ function goBack(): void {
 }
 
 .summary-line {
-  border-radius: 16px;
+  border-radius: var(--radius-sheet);
   flex-wrap: wrap;
 }
 
@@ -753,7 +753,7 @@ function goBack(): void {
   flex-direction: column;
   gap: 0;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: var(--radius-sheet);
   background: var(--color-bg-surface);
 }
 

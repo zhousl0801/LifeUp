@@ -83,7 +83,6 @@ useEChart(container, buildOption, {
     props.currentTotal,
     props.currentMonth
   ],
-  flush: 'post',
   resizeOnUpdate: true
 })
 </script>

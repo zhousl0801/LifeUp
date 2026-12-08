@@ -1,11 +1,17 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
+  activePreset,
   initializeTheme,
   resolvedTheme,
   setThemeMode,
+  setThemePreset,
   syncStatusBarColor,
-  themeStorageKey
+  themePreset,
+  themePresetStorageKey,
+  themeStorageKey,
+  useTheme
 } from './theme'
+import { themePresets } from './themePresets'
 
 let systemChangeHandler: ((event: { matches: boolean }) => void) | null = null
 const media = {
@@ -94,4 +100,61 @@ test('syncs theme-color with the opaque status bar scrim color', () => {
 
   meta.remove()
   scrim.remove()
+})
+
+test('persists all six presets independently of appearance mode and applies page chrome', () => {
+  const meta = document.createElement('meta')
+  meta.name = 'theme-color'
+  meta.media = '(prefers-color-scheme: light)'
+  document.head.append(meta)
+  try {
+    setThemeMode('dark')
+    for (const preset of Object.values(themePresets)) {
+      document.documentElement.style.backgroundColor = 'white'
+      setThemePreset(preset.id)
+
+      expect(themePreset.value).toBe(preset.id)
+      expect(activePreset.value).toBe(preset)
+      expect(localStorage.getItem(themePresetStorageKey)).toBe(preset.id)
+      expect(localStorage.getItem(themeStorageKey)).toBe('dark')
+      expect(document.documentElement.dataset.theme).toBe(preset.id)
+      expect(document.documentElement.dataset.colorScheme).toBe('dark')
+      expect(document.documentElement.style.backgroundColor).toBe('')
+      expect(meta.content).toBe(preset.pageBg.dark)
+      expect(meta.hasAttribute('media')).toBe(false)
+    }
+
+    setThemeMode('light')
+    expect(themePreset.value).toBe('linear')
+    expect(meta.content).toBe(themePresets.linear.pageBg.light)
+    initializeTheme()
+    expect(useTheme().preset.value).toBe('linear')
+  } finally {
+    meta.remove()
+  }
+})
+
+test('unknown stored presets fall back to Binance without changing the stored mode', () => {
+  localStorage.setItem(themePresetStorageKey, 'constructor')
+  localStorage.setItem(themeStorageKey, 'dark')
+  initializeTheme()
+
+  expect(themePreset.value).toBe('binance')
+  expect(document.documentElement.dataset.theme).toBe('binance')
+  expect(resolvedTheme.value).toBe('dark')
+})
+
+test('system appearance changes keep the chosen preset and update theme-color', () => {
+  const meta = document.createElement('meta')
+  meta.name = 'theme-color'
+  document.head.append(meta)
+  try {
+    setThemePreset('wise')
+    expect(meta.content).toBe(themePresets.wise.pageBg.light)
+    systemChangeHandler?.({ matches: true })
+    expect(document.documentElement.dataset.theme).toBe('wise')
+    expect(meta.content).toBe(themePresets.wise.pageBg.dark)
+  } finally {
+    meta.remove()
+  }
 })

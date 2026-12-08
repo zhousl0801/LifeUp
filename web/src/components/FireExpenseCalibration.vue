@@ -104,7 +104,7 @@ function money(value: number): string {
 
 <style scoped>
 .calibration {
-  border-radius: 16px;
+  border-radius: var(--radius-sheet);
   background: var(--color-bg-surface);
 }
 

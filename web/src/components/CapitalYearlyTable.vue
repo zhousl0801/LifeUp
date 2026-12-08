@@ -211,7 +211,7 @@ function signed(value: number): string {
   padding: 2px 7px;
   border-radius: var(--radius-pill);
   background: var(--color-btn-primary-bg);
-  color: var(--color-on-brand);
+  color: var(--color-btn-primary-fg);
   font-size: 10px;
   font-weight: 600;
 }

@@ -458,13 +458,13 @@ summary:focus-visible {
 }
 
 .form-stack > :is(.form-field, .form-row):not(:is(.form-field, .form-row) + *) {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
 }
 
 .form-stack > :is(.form-field, .form-row):not(:has(+ :is(.form-field, .form-row))) {
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+  border-bottom-left-radius: var(--radius-sheet);
+  border-bottom-right-radius: var(--radius-sheet);
   border-bottom-color: transparent;
 }
 
@@ -613,7 +613,7 @@ summary:focus-visible {
 .form-error {
   margin: 0;
   padding: 9px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--color-error-bg);
   color: var(--color-error);
   font-size: var(--text-footnote);
@@ -639,8 +639,12 @@ summary:focus-visible {
   flex-direction: column;
   gap: 0;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
+}
+
+[data-theme="binance"] .sheet-summary {
+  border-radius: 14px;
 }
 
 .summary-line {
@@ -657,7 +661,7 @@ summary:focus-visible {
 }
 
 .summary-line:only-child {
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
   border-bottom: 0;
 }
@@ -935,7 +939,7 @@ summary:focus-visible {
 .loading-line.amount {
   width: 68%;
   height: 34px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
 }
 
 .loading-line.inline {
@@ -945,6 +949,10 @@ summary:focus-visible {
 .loading-amount {
   width: 72%;
   height: 58px;
+  border-radius: var(--radius-sheet);
+}
+
+[data-theme="binance"] .loading-amount {
   border-radius: 18px;
 }
 

@@ -1,12 +1,19 @@
 import { computed, readonly, ref } from 'vue'
+import { isThemePreset, themePresets, type ThemePreset } from './themePresets'
+
+export type { ThemePreset } from './themePresets'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
 
 export const themeStorageKey = 'lifeup.theme'
+export const themePresetStorageKey = 'lifeup.themePreset'
 
 const darkMediaQuery = '(prefers-color-scheme: dark)'
 const mode = ref<ThemeMode>(readStoredMode())
+const preset = ref<ThemePreset>(readStoredPreset())
+export const themePreset = readonly(preset)
+export const activePreset = computed(() => themePresets[preset.value])
 const systemPrefersDark = ref(prefersDark())
 export const resolvedTheme = computed<ResolvedTheme>(() =>
   mode.value === 'system' ? (systemPrefersDark.value ? 'dark' : 'light') : mode.value)
@@ -14,22 +21,30 @@ export const resolvedTheme = computed<ResolvedTheme>(() =>
 let mediaQuery: MediaQueryList | null = null
 let listenerRegistered = false
 
-function readStoredMode(): ThemeMode {
-  if (typeof window === 'undefined') {
-    return 'system'
-  }
-
+function readPreference(key: string): string | null {
   try {
-    const stored = window.localStorage.getItem(themeStorageKey)
-
-    if (stored === 'light' || stored === 'dark' || stored === 'system') {
-      return stored
-    }
+    return typeof window === 'undefined' ? null : window.localStorage.getItem(key)
   } catch {
-    // 浏览器存储不可用时按跟随系统处理。
+    return null
   }
+}
 
-  return 'system'
+function readStoredMode(): ThemeMode {
+  const stored = readPreference(themeStorageKey)
+  return stored === 'light' || stored === 'dark' ? stored : 'system'
+}
+
+function readStoredPreset(): ThemePreset {
+  const stored = readPreference(themePresetStorageKey)
+  return isThemePreset(stored) ? stored : 'binance'
+}
+
+function savePreference(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    // 浏览器存储不可用时仍应用本次选择。
+  }
 }
 
 function prefersDark(): boolean {
@@ -47,11 +62,12 @@ function applyTheme(): void {
 
   const resolved = resolvedTheme.value
   const root = document.documentElement
+  root.dataset.theme = preset.value
   root.dataset.colorScheme = resolved
   root.style.colorScheme = resolved
 
-  const themeColor = resolved === 'dark' ? '#0B0E11' : '#FAFAFA'
-  setThemeColorMeta(themeColor)
+  root.style.backgroundColor = ''
+  setThemeColorMeta(activePreset.value.pageBg[resolved])
   syncStatusBarColor()
 }
 
@@ -88,6 +104,7 @@ export function syncStatusBarColor(): void {
 
 export function initializeTheme(): void {
   mode.value = readStoredMode()
+  preset.value = readStoredPreset()
 
   if (typeof window !== 'undefined' && !listenerRegistered) {
     listenerRegistered = true
@@ -114,19 +131,23 @@ export function setThemeMode(next: ThemeMode): void {
     systemPrefersDark.value = prefersDark()
   }
 
-  try {
-    window.localStorage.setItem(themeStorageKey, next)
-  } catch {
-    // 存储失败时仍然应用本次选择，只是刷新后回到跟随系统。
-  }
+  savePreference(themeStorageKey, next)
+  applyTheme()
+}
 
+export function setThemePreset(next: ThemePreset): void {
+  preset.value = isThemePreset(next) ? next : 'binance'
+  savePreference(themePresetStorageKey, preset.value)
   applyTheme()
 }
 
 export function useTheme() {
   return {
     mode: readonly(mode),
+    preset: themePreset,
+    activePreset,
     resolvedTheme,
-    setThemeMode
+    setThemeMode,
+    setThemePreset
   }
 }

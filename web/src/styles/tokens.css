@@ -1,5 +1,5 @@
 /* LifeUp · 基础设计 token
- * 颜色 token 由 docs/design/ui-color-tokens.css 提供；本文件负责排版、间距、圆角、阴影与动效。
+ * 颜色 token 由同目录的 color-tokens.css 提供；本文件负责排版、间距、圆角、阴影与动效。
  */
 :root {
   /* 顶部安全区：内容与状态栏之间额外留白，避开 iOS 26 状态栏下方的渐进模糊带；
@@ -40,10 +40,6 @@
 
   --font-numeric: "IBM Plex Sans", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
 
-  --radius-control: 8px;
-  --radius-card: 12px;
-  --radius-sheet: 16px;
-  --radius-tag: 4px;
   --radius-pill: 999px;
 
   --shadow-card: 0 0 0 1px var(--color-surface-border);
@@ -93,4 +89,46 @@
 :root[data-color-scheme='dark'] {
   --goal-pill-bg: var(--color-brand-soft);
   --goal-pill-fg: var(--color-text-primary);
+}
+
+[data-theme="binance"] {
+  --radius-tag: 4px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-sheet: 16px;
+}
+
+[data-theme="claude"] {
+  --radius-tag: 4px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-sheet: 18px;
+}
+
+[data-theme="apple"] {
+  --radius-tag: 6px;
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --radius-sheet: 20px;
+}
+
+[data-theme="ysl"] {
+  --radius-tag: 0px;
+  --radius-control: 0px;
+  --radius-card: 0px;
+  --radius-sheet: 0px;
+}
+
+[data-theme="wise"] {
+  --radius-tag: 6px;
+  --radius-control: 12px;
+  --radius-card: 16px;
+  --radius-sheet: 20px;
+}
+
+[data-theme="linear"] {
+  --radius-tag: 4px;
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-sheet: 14px;
 }

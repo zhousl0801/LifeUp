@@ -8,6 +8,7 @@ import ConfirmSheet from '../components/ConfirmSheet.vue'
 import DefaultAvatar from '../components/DefaultAvatar.vue'
 import { fileToAvatar, loadProfile, normalizeProfileName, saveProfile, type UserProfile } from '../utils/profile'
 import { useTheme, type ThemeMode } from '../utils/theme'
+import { themePresets } from '../utils/themePresets'
 
 defineOptions({ name: 'MineView' })
 
@@ -28,14 +29,17 @@ const { discardOpen, requestClose, resolveDiscard } = useUnsavedSheet(
   () => { profileSheetOpen.value = false }
 )
 const themeSheetOpen = ref(false)
-const { mode, setThemeMode } = useTheme()
-const themeOptions: { value: ThemeMode; label: string; description: string }[] = [
-  { value: 'system', label: '跟随系统', description: '随设备的亮色 / 暗色外观自动切换' },
-  { value: 'light', label: '亮色', description: '始终使用浅色界面' },
-  { value: 'dark', label: '暗色', description: '始终使用深色界面' }
-]
-const themeLabel = computed(() =>
-  themeOptions.find((option) => option.value === mode.value)?.label ?? '跟随系统')
+const { mode, preset, activePreset, resolvedTheme, setThemeMode, setThemePreset } = useTheme()
+const modeLabels: Record<ThemeMode, string> = {
+  system: '跟随系统',
+  light: '亮色',
+  dark: '暗色'
+}
+const themeOptions = computed(() => Object.values(themePresets).map((option) => ({
+  ...option,
+  preview: option.swatches[resolvedTheme.value]
+})))
+const themeLabel = computed(() => `${activePreset.value.label} · ${modeLabels[mode.value]}`)
 const displayName = computed(() => profile.value.name || 'LifeUp')
 
 function openProfileSheet(): void {
@@ -87,10 +91,6 @@ function saveProfileChanges(): void {
   profile.value = next
   profileSheetOpen.value = false
 }
-
-function chooseTheme(value: ThemeMode): void {
-  setThemeMode(value)
-}
 </script>
 
 <template>
@@ -123,7 +123,7 @@ function chooseTheme(value: ThemeMode): void {
     <div class="list-box">
       <button type="button" class="list-row" @click="themeSheetOpen = true">
         <span>主题配色</span>
-        <b>{{ themeLabel }} ›</b>
+        <b class="theme-row-value">{{ themeLabel }} <span aria-hidden="true">›</span></b>
       </button>
     </div>
 
@@ -172,30 +172,69 @@ function chooseTheme(value: ThemeMode): void {
     <BottomSheet
       :open="themeSheetOpen"
       title="主题配色"
-      subtitle="选择亮色、暗色，或跟随设备外观"
       @close="themeSheetOpen = false"
     >
-      <div class="theme-options" role="radiogroup" aria-label="主题配色">
-        <button
-          v-for="option in themeOptions"
-          :key="option.value"
-          type="button"
-          role="radio"
-          class="theme-option"
-          :class="{ active: mode === option.value }"
-          :aria-checked="mode === option.value"
-          @click="chooseTheme(option.value)"
-        >
-          <span class="theme-option-copy">
-            <strong>{{ option.label }}</strong>
-            <small>{{ option.description }}</small>
-          </span>
-          <span class="theme-check" :class="{ checked: mode === option.value }">
-            <AppIcon v-if="mode === option.value" name="check" />
-          </span>
-        </button>
-      </div>
-      <p class="theme-note">主题选择只保存在当前设备，不会改变账本数据。</p>
+      <fieldset class="theme-group">
+        <legend>外观模式</legend>
+        <div class="theme-mode-track">
+          <div v-for="(label, value) in modeLabels" :key="value" class="theme-choice">
+            <input
+              :id="`theme-mode-${value}`"
+              class="theme-radio"
+              type="radio"
+              name="theme-mode"
+              :value="value"
+              :checked="mode === value"
+              @change="setThemeMode(value)"
+            />
+            <label :for="`theme-mode-${value}`" class="theme-mode-label">{{ label }}</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="theme-group">
+        <legend>主题风格</legend>
+        <div class="theme-grid">
+          <div v-for="option in themeOptions" :key="option.id" class="theme-choice">
+            <input
+              :id="`theme-preset-${option.id}`"
+              class="theme-radio"
+              type="radio"
+              name="theme-preset"
+              :value="option.id"
+              :checked="preset === option.id"
+              :aria-labelledby="`theme-name-${option.id}`"
+              :aria-description="option.description"
+              @change="setThemePreset(option.id)"
+            />
+            <label :for="`theme-preset-${option.id}`" class="theme-card">
+              <span
+                class="theme-preview"
+                aria-hidden="true"
+                :style="{
+                  '--preview-page': option.preview.page,
+                  '--preview-surface': option.preview.surface,
+                  '--preview-button': option.preview.button,
+                  '--preview-brand': option.preview.brand,
+                  '--preview-border': option.preview.border
+                }"
+              >
+                <span class="theme-preview-surface">
+                  <span class="theme-preview-brand" />
+                  <span class="theme-preview-button" />
+                </span>
+              </span>
+              <span :id="`theme-name-${option.id}`" class="theme-card-name">{{ option.label }}</span>
+              <span class="theme-card-english">{{ option.englishLabel }}</span>
+              <span class="theme-card-tag">{{ option.tag }}</span>
+              <span v-if="preset === option.id" class="theme-check" aria-hidden="true">
+                <AppIcon name="check" />
+              </span>
+            </label>
+          </div>
+        </div>
+      </fieldset>
+      <p class="theme-note">主题选择保存在当前设备。</p>
     </BottomSheet>
 
     <ConfirmSheet
@@ -400,103 +439,190 @@ function chooseTheme(value: ThemeMode): void {
   width: 100%;
 }
 
-.theme-options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.theme-option {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--color-bg-subtle);
-  color: var(--color-text-primary);
-  text-align: left;
-  transition:
-    background-color var(--motion-feedback) var(--ease-move),
-    color var(--motion-feedback) var(--ease-move),
-    transform var(--motion-press-out) var(--ease-settle);
-}
-
-.theme-option:active {
-  transform: scale(0.985);
-  transition-duration: var(--motion-press-in);
-}
-
-.theme-option.active {
-  background: var(--color-brand-soft);
-  color: var(--color-brand);
-}
-
-.theme-option-copy {
-  flex: 1;
+.list-row .theme-row-value {
   min-width: 0;
+  text-align: right;
 }
 
-.theme-option-copy strong {
-  display: block;
-  font-size: 0.875rem;
+.theme-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.theme-group legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-subhead);
   font-weight: 600;
 }
 
-.theme-option-copy small {
-  display: block;
-  margin-top: 3px;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.5;
+.theme-mode-track,
+.theme-grid {
+  display: grid;
+  gap: var(--space-2);
 }
 
-.theme-check {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1.5px solid var(--color-border-default);
-  border-radius: 50%;
-  color: var(--color-on-brand);
+.theme-mode-track {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+}
+
+.theme-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.theme-choice {
+  position: relative;
+  min-width: 0;
+}
+
+.theme-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  clip-path: inset(50%);
+}
+
+.theme-mode-label,
+.theme-card {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: var(--touch-target);
+  cursor: pointer;
+  overflow-wrap: anywhere;
   transition:
     background-color var(--motion-feedback) var(--ease-move),
     border-color var(--motion-feedback) var(--ease-move);
 }
 
-.theme-check.checked {
-  border-color: var(--color-brand);
-  background: var(--color-brand);
+.theme-mode-label {
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+  border-radius: var(--radius-control);
+  color: var(--color-text-secondary);
+  font-size: var(--text-footnote);
+  text-align: center;
+}
+
+.theme-radio:checked + .theme-mode-label {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+
+.theme-card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+}
+
+.theme-radio:checked + .theme-card {
+  border-color: var(--color-border-focus);
+  background: var(--color-brand-soft);
+}
+
+.theme-radio:focus-visible + label {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .theme-radio:not(:checked) + label:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.theme-preview {
+  display: grid;
+  justify-self: stretch;
+  padding: var(--space-2);
+  margin-bottom: var(--space-1);
+  border: 1px solid var(--preview-border);
+  border-radius: var(--radius-control);
+  background: var(--preview-page);
+}
+
+.theme-preview-surface {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--preview-border);
+  border-radius: var(--radius-tag);
+  background: var(--preview-surface);
+}
+
+.theme-preview-brand {
+  width: 36%;
+  height: 3px;
+  background: var(--preview-brand);
+}
+
+.theme-preview-button {
+  width: 26%;
+  height: var(--space-3);
+  border-radius: var(--radius-tag);
+  background: var(--preview-button);
+}
+
+.theme-card-name {
+  font-size: var(--text-subhead);
+  font-weight: 600;
+}
+
+.theme-card-english,
+.theme-card-tag,
+.theme-note {
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+}
+
+.theme-card-tag {
+  padding: 1px var(--space-1);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-tag);
+}
+
+.theme-check {
+  position: absolute;
+  inset: var(--space-1) var(--space-1) auto auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-tag);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
 }
 
 .theme-check .app-icon {
   width: 14px;
   height: 14px;
-  animation: theme-check-pop var(--motion-feedback) var(--ease-enter);
-}
-
-@keyframes theme-check-pop {
-  from { opacity: 0; transform: scale(0.75); }
-  to { opacity: 1; transform: scale(1); }
 }
 
 .theme-note {
   margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.6;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .theme-option:active {
-    transform: none;
-  }
-
-  .theme-check .app-icon {
-    animation: motion-feedback-in var(--motion-reduced-fade) var(--ease-linear);
+  .theme-mode-label,
+  .theme-card {
+    transition: none;
   }
 }
-
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
+import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { isReadCacheFresh, readCachedSnapshot } from './api/client'
 import AppMessage from './components/AppMessage.vue'
 import ServiceStartup from './components/ServiceStartup.vue'
@@ -87,8 +87,9 @@ onBeforeUnmount(() => {
   clearEnterTargets()
 })
 
-// 服务就绪后或顶部色条表面/浮层状态变化后同步状态栏颜色，通过无过渡探针立即获取目标终色。
-watch([currentSurface, hasOpenSheet], syncStatusBarColor, { flush: 'post', immediate: true })
+// 顶部色条挂载后读取无过渡探针，表面或浮层状态变化时再同步。
+onMounted(syncStatusBarColor)
+watch([currentSurface, hasOpenSheet], syncStatusBarColor, { flush: 'post' })
 </script>
 
 <template>

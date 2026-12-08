@@ -2,13 +2,12 @@ import { nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch, type Ref
 import type { ECharts } from 'echarts/core'
 import type { EChartsOption } from 'echarts'
 import { loadChartRuntime } from '../utils/chartRuntime'
-import { resolvedTheme } from '../utils/theme'
+import { resolvedTheme, themePreset } from '../utils/theme'
 import { useReducedMotion } from './useReducedMotion'
 
 export interface UseEChartOptions {
   watchSources?: WatchSource | WatchSource[]
   deep?: boolean
-  flush?: 'pre' | 'post' | 'sync'
   resizeOnUpdate?: boolean
   deferUntilVisible?: boolean
   setOptionOpts?: { notMerge?: boolean; replaceMerge?: string | string[] }
@@ -83,20 +82,18 @@ export function useEChart(
 
   onActivated(() => { void nextTick(resize) })
 
-  if (options.watchSources) {
-    watch(
-      options.watchSources,
-      () => {
-        if (options.resizeOnUpdate) {
-          resize()
-        }
-        render()
-      },
-      { deep: options.deep, flush: options.flush }
-    )
-  }
+  const dataSources = Array.isArray(options.watchSources)
+    ? options.watchSources
+    : options.watchSources ? [options.watchSources] : []
 
-  watch([resolvedTheme, reducedMotion], () => render())
+  // Parent components can pass theme-dependent data as props. Wait for those props
+  // before rendering so one theme change cannot draw once with the previous palette.
+  watch([themePreset, resolvedTheme, reducedMotion, ...dataSources], () => {
+    if (options.resizeOnUpdate) {
+      resize()
+    }
+    render()
+  }, { deep: options.deep, flush: 'post' })
 
   onBeforeUnmount(() => {
     disposed = true

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, test, vi } from 'vitest'
 import AssetTrendChart from './AssetTrendChart.vue'
+import { initializeTheme, setThemeMode, setThemePreset } from '../utils/theme'
 import type { AssetTrend } from '../types/trend'
 
 const chart = vi.hoisted(() => ({
@@ -66,12 +67,20 @@ test('renders baseline dots while loading and transitions to the line when data 
     goldValue: 0, goldPendingArrival: 0, isComplete: true,
     hasCash: true, hasProvident: false, hasFunds: false, hasGold: false
   }
+  chart.setOption.mockClear()
+  setThemePreset('linear')
+  setThemeMode('dark')
   await view.setProps({ trend: { range: 'week', from: point.date, to: point.date, points: [point], notes: [] } })
 
+  expect(chart.setOption).toHaveBeenCalledOnce()
   expect(chart.setOption).toHaveBeenLastCalledWith(
     expect.objectContaining({
       yAxis: expect.objectContaining({ scale: true }),
-      series: [expect.objectContaining({ data: [2000], showSymbol: false })]
+      series: [expect.objectContaining({
+        data: [2000],
+        showSymbol: false,
+        lineStyle: expect.objectContaining({ color: '#8B96FF' })
+      })]
     }),
     { notMerge: false, replaceMerge: ['yAxis'] }
   )
@@ -79,6 +88,8 @@ test('renders baseline dots while loading and transitions to the line when data 
   select({ axesInfo: [{ axisDim: 'x', axisIndex: 0, value: 0 }] })
   expect(view.emitted('select')?.[0]).toEqual([point])
   view.unmount()
+  localStorage.clear()
+  initializeTheme()
 })
 
 test('defers the chart runtime until the placeholder enters the viewport', async () => {

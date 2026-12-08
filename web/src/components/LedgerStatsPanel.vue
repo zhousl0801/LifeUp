@@ -13,6 +13,7 @@ import type {
   EntryStatsPoint,
   LedgerEntry
 } from '../types/entry'
+import { activePreset, resolvedTheme } from '../utils/theme'
 import { groupEntryStats } from '../utils/entryStatsGroups'
 import { formatBusinessDateWithWeekday, formatMoney, sumAmounts } from '../utils/format'
 import BottomSheet from './BottomSheet.vue'
@@ -24,17 +25,6 @@ import LoadingState from './LoadingState.vue'
 import MoneyAmount from './MoneyAmount.vue'
 
 const { amountsMasked, maskMoney } = useAmountPrivacy()
-
-const palette = [
-  '#D9A507',
-  '#3197C5',
-  '#0A9E65',
-  '#BD740B',
-  '#D4536B',
-  '#8274C5',
-  '#528D9B',
-  '#707A8A'
-]
 
 const props = defineProps<{
   stats: EntryStats
@@ -127,17 +117,18 @@ const statsCategories = computed<EntryStatsCategory[]>(() => {
     : groupEntryStats(leafCategories.value, props.categories, categoryKind.value)
 })
 
-const categoryColors = computed(() => new Map(
-  statsCategories.value.map((item, index) => [item.category, palette[index % palette.length]!])
-))
-
-const donutSlices = computed<DonutSlice[]>(() =>
-  statsCategories.value.map((item) => ({
+const categoryPalette = computed(() => activePreset.value.categoryPalette[resolvedTheme.value])
+const donutSlices = computed<DonutSlice[]>(() => {
+  const { series } = categoryPalette.value
+  return statsCategories.value.map((item, index) => ({
     category: item.category,
     amount: item.amount,
     share: item.share,
-    color: categoryColors.value.get(item.category) ?? palette[0]!
+    color: series[index % series.length]!
   }))
+})
+const categoryColors = computed(() =>
+  new Map(donutSlices.value.map(({ category, color }) => [category, color]))
 )
 
 const childrenByGroup = computed(() => {

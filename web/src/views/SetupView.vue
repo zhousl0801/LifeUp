@@ -204,13 +204,13 @@ function clearErrors(): void {
 }
 
 .setup-form > .field:first-of-type {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
 }
 
 .setup-form > .field:last-of-type {
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+  border-bottom-left-radius: var(--radius-sheet);
+  border-bottom-right-radius: var(--radius-sheet);
   border-bottom: 0;
 }
 
@@ -224,7 +224,7 @@ function clearErrors(): void {
 .past-dates-fields {
   margin-top: 8px;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: var(--radius-sheet);
 }
 
 .past-dates[open] > .past-dates-fields {

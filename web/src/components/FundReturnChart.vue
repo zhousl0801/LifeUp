@@ -127,7 +127,6 @@ function axisInterval(): number {
 
 useEChart(container, buildOption, {
   watchSources: () => [props.points, props.points.length, props.range, amountsMasked.value],
-  flush: 'post',
   resizeOnUpdate: true
 })
 </script>

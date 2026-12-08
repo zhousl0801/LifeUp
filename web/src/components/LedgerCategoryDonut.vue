@@ -6,6 +6,7 @@ import { useEChart } from '../composables/useEChart'
 import { isReducedMotion } from '../composables/useReducedMotion'
 import { formatMoney } from '../utils/format'
 import { chartTheme } from '../utils/chartTheme'
+import { activePreset, resolvedTheme } from '../utils/theme'
 
 export interface DonutSlice {
   category: string
@@ -43,7 +44,7 @@ const displaySlices = computed(() => {
       category: '其余分类',
       amount: restAmount,
       share: Number(restShare.toFixed(2)),
-      color: '#707A8A'
+      color: activePreset.value.categoryPalette[resolvedTheme.value].remainder
     }
   ]
 })
@@ -214,12 +215,16 @@ useEChart(container, buildOption, {
   width: 100%;
   padding: 5px 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   font-size: var(--text-caption);
   text-align: left;
   transition: background var(--motion-fast) ease;
+}
+
+:global([data-theme="binance"]) .legend-item {
+  border-radius: 10px;
 }
 
 .legend-item:hover:not(:disabled),

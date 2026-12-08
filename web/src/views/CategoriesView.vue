@@ -661,8 +661,8 @@ onBeforeUnmount(() => {
   min-height: 50px; padding: 11px var(--space-4); background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle); color: var(--color-text-primary); font-size: 0.875rem; font-weight: 500;
 }
-.category-form > label:first-of-type { border-top-left-radius: 16px; border-top-right-radius: 16px; }
-.category-form > label:last-of-type { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; border-bottom: 0; }
+.category-form > label:first-of-type { border-top-left-radius: var(--radius-sheet); border-top-right-radius: var(--radius-sheet); }
+.category-form > label:last-of-type { border-bottom-left-radius: var(--radius-sheet); border-bottom-right-radius: var(--radius-sheet); border-bottom: 0; }
 .category-form .enabled { display: flex; align-items: center; justify-content: space-between; flex-direction: row-reverse; }
 .category-form .enabled input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--color-brand); }
 .category-form input:not([type='checkbox']), .category-form select {

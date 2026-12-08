@@ -1775,7 +1775,7 @@ function goBack(): void {
 }
 
 .search-block > .form-field {
-  border-radius: 16px;
+  border-radius: var(--radius-sheet);
   border-bottom: 0;
 }
 
