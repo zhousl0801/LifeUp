@@ -8,9 +8,9 @@ import { isReducedMotion } from './composables/useReducedMotion'
 import { clearRouteMotion, useRouteMotion } from './utils/routeMotion'
 import { syncStatusBarColor } from './utils/theme'
 
-const startupComplete = shallowRef(false)
+const startupSettled = shallowRef(false)
 const routeVersion = shallowRef(0)
-let startupVisible = false
+const startupVisible = shallowRef(false)
 
 function hasStartupData(routeName: unknown): boolean {
   const name = String(routeName)
@@ -19,13 +19,17 @@ function hasStartupData(routeName: unknown): boolean {
 }
 
 function showStartup(): void {
-  startupVisible = true
+  startupVisible.value = true
 }
 
 function serviceConnected(): void {
-  startupComplete.value = true
-  if (startupVisible) routeVersion.value++
+  if (startupVisible.value) routeVersion.value++
 }
+function settleStartup(): void {
+  startupVisible.value = false
+  startupSettled.value = true
+}
+
 const routeStageRef = useTemplateRef<HTMLElement>('routeStage')
 const { routeMotion, routeMotionEpoch, currentSurface, hasOpenSheet } = useRouteMotion()
 
@@ -89,14 +93,15 @@ onBeforeUnmount(() => {
 
 // 顶部色条挂载后读取无过渡探针，表面或浮层状态变化时再同步。
 onMounted(syncStatusBarColor)
-watch([currentSurface, hasOpenSheet], syncStatusBarColor, { flush: 'post' })
+watch([currentSurface, hasOpenSheet, startupVisible], syncStatusBarColor, { flush: 'post' })
 </script>
 
 <template>
   <div
     class="status-bar-scrim"
-    :data-surface="currentSurface"
-    :data-sheet-open="hasOpenSheet ? 'true' : 'false'"
+    :class="{ 'status-bar-scrim-startup': startupVisible }"
+    :data-surface="startupVisible ? 'default' : currentSurface"
+    :data-sheet-open="!startupVisible && hasOpenSheet ? 'true' : 'false'"
     aria-hidden="true"
   >
     <span class="status-bar-scrim-probe" aria-hidden="true" />
@@ -109,10 +114,11 @@ watch([currentSurface, hasOpenSheet], syncStatusBarColor, { flush: 'post' })
         <component :is="Component" />
       </KeepAlive>
       <ServiceStartup
-        v-if="!startupComplete"
+        v-if="!startupSettled"
         :has-data="() => hasStartupData(route?.name)"
         @visible="showStartup"
         @ready="serviceConnected"
+        @settled="settleStartup"
       />
     </RouterView>
   </div>

@@ -1,21 +1,37 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { ApiError, readOnlyRequest } from '../api/client'
+import { useReducedMotion } from '../composables/useReducedMotion'
+import StartupPulse from './StartupPulse.vue'
 
 const props = defineProps<{ hasData: () => boolean }>()
-const emit = defineEmits<{ ready: []; visible: [] }>()
-const state = shallowRef<'checking' | 'waiting' | 'unavailable'>('checking')
-const hidden = shallowRef(true)
+const emit = defineEmits<{ ready: []; visible: []; settled: [] }>()
+
+const state = shallowRef<'checking' | 'waiting' | 'connected' | 'unavailable'>('checking')
+const visible = shallowRef(false)
+const exiting = shallowRef(false)
+const attempt = shallowRef(0)
+const reducedMotion = useReducedMotion()
+const title = computed(() => {
+  if (state.value === 'connected') return '已连接'
+  if (state.value === 'unavailable') return '暂时无法连接'
+  return '正在连接服务'
+})
+
 const waitingDelayMs = 650
 const retryDelayMs = 4_000
 const connectionDeadlineMs = 120_000
+const logoHoldMs = 80
+const exitMs = 200
+const reducedExitMs = 70
+const exitDuration = shallowRef(exitMs)
 
 let connection: AbortController | undefined
 let waitingTimer: number | undefined
 let delayElapsed = false
-let probeFailed = false
 let retryTimer: number | undefined
 let deadlineTimer: number | undefined
+let presentationTimer: number | undefined
 
 function stopChecking(): void {
   window.clearTimeout(waitingTimer)
@@ -25,21 +41,56 @@ function stopChecking(): void {
   connection = undefined
 }
 
+function showOverlay(): boolean {
+  if (!visible.value && !props.hasData()) {
+    visible.value = true
+    emit('visible')
+  }
+  return visible.value
+}
+
 function showWaiting(): void {
-  if (!delayElapsed || !probeFailed || state.value !== 'checking') return
-  state.value = 'waiting'
-  hidden.value = props.hasData()
-  if (!hidden.value) emit('visible')
+  if (delayElapsed && state.value === 'checking' && showOverlay()) state.value = 'waiting'
 }
 
 function showUnavailable(): void {
   stopChecking()
   state.value = 'unavailable'
-  hidden.value = props.hasData()
-  if (!hidden.value) emit('visible')
+  showOverlay()
 }
 
+function finish(): void {
+  visible.value = false
+  emit('settled')
+}
+
+function startExit(): void {
+  exitDuration.value = reducedMotion.value ? reducedExitMs : exitMs
+  exiting.value = true
+  presentationTimer = window.setTimeout(finish, exitDuration.value)
+}
+
+function onMorphed(): void {
+  if (state.value !== 'connected' || reducedMotion.value || exiting.value) return
+  presentationTimer = window.setTimeout(startExit, logoHoldMs)
+}
+
+function serviceConnected(): void {
+  stopChecking()
+  state.value = 'connected'
+  emit('ready')
+  if (!visible.value) finish()
+  else if (reducedMotion.value) startExit()
+}
+
+watch(reducedMotion, (reduced) => {
+  if (!reduced || state.value !== 'connected' || !visible.value || (exiting.value && exitDuration.value === reducedExitMs)) return
+  window.clearTimeout(presentationTimer)
+  startExit()
+})
+
 async function checkService(signal: AbortSignal): Promise<void> {
+  attempt.value++
   try {
     const health = await readOnlyRequest<{ status: string }>('/api/health', {
       headers: { Accept: 'application/json' },
@@ -48,8 +99,7 @@ async function checkService(signal: AbortSignal): Promise<void> {
     })
     if (signal.aborted) return
     if (health?.status === 'ok') {
-      stopChecking()
-      emit('ready')
+      serviceConnected()
       return
     }
   } catch (error) {
@@ -61,15 +111,15 @@ async function checkService(signal: AbortSignal): Promise<void> {
     }
   }
 
-  probeFailed = true
   showWaiting()
   retryTimer = window.setTimeout(() => void checkService(signal), retryDelayMs)
 }
 
 function connect(): void {
-  if (connection) return
+  if (connection || state.value === 'connected') return
 
   connection = new AbortController()
+  attempt.value = 0
   if (state.value === 'checking') {
     waitingTimer = window.setTimeout(() => {
       delayElapsed = true
@@ -83,28 +133,37 @@ function connect(): void {
 }
 
 onMounted(connect)
-onBeforeUnmount(stopChecking)
+onBeforeUnmount(() => {
+  stopChecking()
+  window.clearTimeout(presentationTimer)
+})
 </script>
 
 <template>
-  <Transition name="content-fade">
-    <main v-if="!hidden && state !== 'checking'" class="page service-startup">
-      <Transition name="content-fade" mode="out-in">
-        <div :key="state" class="startup-status">
-          <div role="status">
-            <span v-if="state === 'waiting'" class="loading-orbit startup-orbit" aria-hidden="true" />
-            <h1 class="startup-title">{{ state === 'waiting' ? '正在连接服务' : '暂时无法连接' }}</h1>
-            <p class="startup-detail">
-              {{ state === 'waiting' ? '连接后会自动加载。' : '请检查网络，或稍后再试。' }}
-            </p>
-          </div>
-          <button v-if="state === 'unavailable'" class="secondary-button" type="button" @click="connect">
-            重新连接
-          </button>
-        </div>
-      </Transition>
-    </main>
-  </Transition>
+  <main
+    v-if="visible && state !== 'checking'"
+    class="page service-startup"
+    :class="{ 'startup-exiting': exiting, 'startup-reduced': exitDuration === reducedExitMs }"
+    :style="{ '--startup-exit-duration': `${exitDuration}ms` }"
+  >
+    <div class="startup-status">
+      <div role="status">
+        <StartupPulse :phase="state" :attempt="attempt" @morphed="onMorphed" />
+        <h1 class="startup-title">{{ title }}</h1>
+        <p class="startup-detail">
+          <template v-if="state === 'waiting'">
+            <template v-if="attempt >= 2">第 <span class="startup-attempt">{{ attempt }}</span> 次尝试 · </template>连接后会自动进入
+          </template>
+          <template v-else-if="state === 'connected'">正在进入 LifeUp</template>
+          <template v-else>请检查网络，或稍后再试。</template>
+        </p>
+      </div>
+      <button v-if="state === 'unavailable'" class="secondary-button startup-retry" type="button" @click="connect">
+        重新连接
+      </button>
+    </div>
+    <div class="startup-wordmark" aria-hidden="true">LIFEUP</div>
+  </main>
 </template>
 
 <style scoped>
@@ -117,31 +176,77 @@ onBeforeUnmount(stopChecking)
   display: grid;
   place-items: center;
   text-align: center;
+  animation: startup-enter var(--motion-content-in) var(--ease-enter) both;
 }
 
 .startup-status {
+  position: relative;
   display: grid;
   justify-items: center;
-  gap: var(--space-4);
-}
-
-.startup-orbit {
-  display: block;
-  width: 36px;
-  height: 36px;
-  margin: 0 auto var(--space-5);
 }
 
 .startup-title {
-  margin: 0;
+  margin: var(--space-4) 0 0;
   font-size: var(--text-title3);
   font-weight: 600;
 }
 
 .startup-detail {
-  max-width: 22em;
-  margin: var(--space-2) auto 0;
+  margin: var(--space-2) 0 0;
   color: var(--color-text-secondary);
   font-size: var(--text-subhead);
+}
+
+.startup-attempt {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+
+.startup-retry {
+  position: absolute;
+  top: calc(100% + var(--space-4));
+  min-height: var(--touch-target);
+}
+
+.startup-wordmark {
+  position: absolute;
+  bottom: calc(32px + env(safe-area-inset-bottom));
+  color: var(--color-text-placeholder);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+}
+
+.startup-exiting {
+  pointer-events: none;
+  animation: startup-fade var(--startup-exit-duration) var(--ease-exit) both;
+}
+
+.startup-exiting:not(.startup-reduced) .startup-status {
+  animation: startup-rise var(--startup-exit-duration) var(--ease-exit) both;
+}
+
+.startup-exiting.startup-reduced {
+  animation-timing-function: var(--ease-linear);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .service-startup:not(.startup-exiting) {
+    animation-duration: var(--motion-reduced-fade);
+    animation-timing-function: var(--ease-linear);
+  }
+}
+
+@keyframes startup-enter {
+  from { opacity: 0; }
+}
+
+@keyframes startup-fade {
+  to { opacity: 0; }
+}
+
+@keyframes startup-rise {
+  to { transform: translateY(calc(-1 * var(--space-3))); }
 }
 </style>

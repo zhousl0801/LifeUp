@@ -3,6 +3,8 @@ import { ref } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App.vue'
 import { apiRequest } from './api/client'
+import ServiceStartup from './components/ServiceStartup.vue'
+import { commitRouteMotion, setVisibleSheetCount } from './utils/routeMotion'
 
 vi.mock('./components/UpdateBanner.vue', () => ({
   default: { render: () => null }
@@ -30,6 +32,9 @@ function healthyResponse() {
 }
 
 afterEach(() => {
+  commitRouteMotion({ name: undefined }, { name: undefined })
+  setVisibleSheetCount(0)
+  localStorage.clear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -52,7 +57,7 @@ test('mounts the page and starts its data request before the health check resolv
     cache: 'no-store'
   }))
   expect(app.find('[data-test="page"]').exists()).toBe(true)
-  expect(app.text()).not.toContain('正在连接服务')
+  expect(app.findComponent(ServiceStartup).exists()).toBe(false)
   app.unmount()
 })
 
@@ -78,7 +83,7 @@ test('keeps the current page visible without a global loading bar during a slow 
 })
 
 test('shows the startup fallback after temporary failures and recovers automatically', async () => {
-  vi.useFakeTimers()
+  fakeStartupClock()
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response('<html>Starting</html>'))
@@ -88,16 +93,96 @@ test('shows the startup fallback after temporary failures and recovers automatic
 
   await vi.advanceTimersByTimeAsync(650)
   expect(app.get('[role="status"]').text()).toContain('正在连接服务')
-  expect(app.get('[role="status"] .loading-orbit').attributes('aria-hidden')).toBe('true')
+  expect(app.get('[role="status"] svg').attributes('aria-hidden')).toBe('true')
+  expect(app.get('[role="status"]').text()).toContain('连接后会自动进入')
+  expect(app.text()).not.toContain('次尝试')
   expect(app.find('[data-test="page"]').exists()).toBe(true)
 
   await vi.advanceTimersByTimeAsync(4_000)
   expect(app.find('[data-test="page"]').exists()).toBe(true)
+  expect(app.get('.startup-detail').text()).toBe('第 2 次尝试 · 连接后会自动进入')
 
   await vi.advanceTimersByTimeAsync(4_000)
   expect(app.find('[data-test="page"]').exists()).toBe(true)
   expect(app.text()).not.toContain('正在连接服务')
   app.unmount()
+})
+
+function fakeStartupClock() {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance']
+  })
+}
+
+test('shows a pending cold startup at 650ms and remounts the route before the overlay settles', async () => {
+  fakeStartupClock()
+  commitRouteMotion({ name: 'home' }, { name: undefined })
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { respond = resolve })))
+  const startHome = vi.fn()
+  const host = document.createElement('div')
+  const meta = document.createElement('meta')
+  meta.name = 'theme-color'
+  const style = document.createElement('style')
+  style.textContent = `
+    [data-surface="home"] .status-bar-scrim-probe { background-color: rgb(10, 20, 30); }
+    [data-surface="default"] .status-bar-scrim-probe { background-color: rgb(40, 50, 60); }
+  `
+  document.body.append(host)
+  document.head.append(meta, style)
+  const app = mountApp(undefined, startHome, host)
+  const scrim = app.get('.status-bar-scrim')
+  try {
+    await vi.advanceTimersByTimeAsync(649)
+    expect(app.find('.service-startup').exists()).toBe(false)
+    expect(scrim.attributes('data-surface')).toBe('home')
+    expect(meta.content).toBe('rgb(10, 20, 30)')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(app.get('h1').text()).toBe('正在连接服务')
+    expect(scrim.attributes('data-surface')).toBe('default')
+    expect(meta.content).toBe('rgb(40, 50, 60)')
+
+    setVisibleSheetCount(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(scrim.attributes('data-sheet-open')).toBe('false')
+
+    respond(healthyResponse())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(startHome).toHaveBeenCalledTimes(2)
+    expect(app.get('h1').text()).toBe('已连接')
+    await vi.advanceTimersByTimeAsync(610)
+    expect(scrim.attributes('data-surface')).toBe('default')
+    expect(app.findComponent(ServiceStartup).exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(30)
+    expect(app.findComponent(ServiceStartup).exists()).toBe(false)
+    expect(scrim.attributes('data-surface')).toBe('home')
+    expect(scrim.attributes('data-sheet-open')).toBe('true')
+    expect(meta.content).toBe('rgb(10, 20, 30)')
+  } finally {
+    app.unmount()
+    host.remove()
+    style.remove()
+    meta.remove()
+  }
+})
+
+test('keeps a cached route visible and settles as soon as health returns', async () => {
+  vi.useFakeTimers()
+  localStorage.setItem(`lifeup.api.cache.v1:${import.meta.env.VITE_API_BASE_URL ?? ''}/api/ledger`, JSON.stringify({ at: Date.now(), data: {} }))
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { respond = resolve })))
+  const startHome = vi.fn()
+  const app = mountApp(undefined, startHome)
+  try {
+    await vi.advanceTimersByTimeAsync(4_650)
+    expect(app.find('.service-startup').exists()).toBe(false)
+    respond(healthyResponse())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(app.findComponent(ServiceStartup).exists()).toBe(false)
+    expect(startHome).toHaveBeenCalledTimes(1)
+  } finally {
+    app.unmount()
+  }
 })
 
 test('stops automatic checks at the deadline and can reconnect manually', async () => {
@@ -119,6 +204,7 @@ test('stops automatic checks at the deadline and can reconnect manually', async 
   fetchMock.mockImplementation(async () => healthyResponse())
   await app.get('button').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
+  expect(app.get('h1').text()).toBe('已连接')
   expect(app.find('[data-test="page"]').exists()).toBe(true)
   app.unmount()
 })
