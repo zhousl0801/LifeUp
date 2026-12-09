@@ -4,7 +4,6 @@ import { ApiError, readOnlyRequest } from '../api/client'
 import { useReducedMotion } from '../composables/useReducedMotion'
 import StartupPulse from './StartupPulse.vue'
 
-const props = defineProps<{ hasData: () => boolean }>()
 const emit = defineEmits<{ ready: []; visible: []; settled: [] }>()
 
 const state = shallowRef<'checking' | 'waiting' | 'connected' | 'unavailable'>('checking')
@@ -18,7 +17,7 @@ const title = computed(() => {
   return '正在连接服务'
 })
 
-const waitingDelayMs = 650
+const waitingDelayMs = 180
 const retryDelayMs = 4_000
 const connectionDeadlineMs = 120_000
 const logoHoldMs = 80
@@ -28,7 +27,6 @@ const exitDuration = shallowRef(exitMs)
 
 let connection: AbortController | undefined
 let waitingTimer: number | undefined
-let delayElapsed = false
 let retryTimer: number | undefined
 let deadlineTimer: number | undefined
 let presentationTimer: number | undefined
@@ -41,16 +39,10 @@ function stopChecking(): void {
   connection = undefined
 }
 
-function showOverlay(): boolean {
-  if (!visible.value && !props.hasData()) {
-    visible.value = true
-    emit('visible')
-  }
-  return visible.value
-}
-
-function showWaiting(): void {
-  if (delayElapsed && state.value === 'checking' && showOverlay()) state.value = 'waiting'
+function showOverlay(): void {
+  if (visible.value) return
+  visible.value = true
+  emit('visible')
 }
 
 function showUnavailable(): void {
@@ -111,7 +103,6 @@ async function checkService(signal: AbortSignal): Promise<void> {
     }
   }
 
-  showWaiting()
   retryTimer = window.setTimeout(() => void checkService(signal), retryDelayMs)
 }
 
@@ -122,8 +113,9 @@ function connect(): void {
   attempt.value = 0
   if (state.value === 'checking') {
     waitingTimer = window.setTimeout(() => {
-      delayElapsed = true
-      showWaiting()
+      if (state.value !== 'checking') return
+      state.value = 'waiting'
+      showOverlay()
     }, waitingDelayMs)
   } else {
     state.value = 'waiting'
@@ -141,12 +133,13 @@ onBeforeUnmount(() => {
 
 <template>
   <main
-    v-if="visible && state !== 'checking'"
+    v-if="state === 'checking' || visible"
     class="page service-startup"
+    :aria-hidden="state === 'checking' ? 'true' : undefined"
     :class="{ 'startup-exiting': exiting, 'startup-reduced': exitDuration === reducedExitMs }"
     :style="{ '--startup-exit-duration': `${exitDuration}ms` }"
   >
-    <div class="startup-status">
+    <div v-if="state !== 'checking' && visible" class="startup-status">
       <div role="status">
         <StartupPulse :phase="state" :attempt="attempt" @morphed="onMorphed" />
         <h1 class="startup-title">{{ title }}</h1>
@@ -162,7 +155,7 @@ onBeforeUnmount(() => {
         重新连接
       </button>
     </div>
-    <div class="startup-wordmark" aria-hidden="true">LIFEUP</div>
+    <div v-if="visible" class="startup-wordmark" aria-hidden="true">LIFEUP</div>
   </main>
 </template>
 
@@ -176,6 +169,9 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   text-align: center;
+}
+
+.service-startup:not(.startup-exiting) :is(.startup-status, .startup-wordmark) {
   animation: startup-enter var(--motion-content-in) var(--ease-enter) both;
 }
 
@@ -232,7 +228,7 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .service-startup:not(.startup-exiting) {
+  .service-startup:not(.startup-exiting) :is(.startup-status, .startup-wordmark) {
     animation-duration: var(--motion-reduced-fade);
     animation-timing-function: var(--ease-linear);
   }

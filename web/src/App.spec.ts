@@ -39,25 +39,35 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('mounts the page and starts its data request before the health check resolves', async () => {
+test('starts the page request behind a silent overlay and reveals the same page on a fast health check', async () => {
+  fakeStartupClock()
+  commitRouteMotion({ name: 'home' }, { name: undefined })
   let resolveHealth!: (response: Response) => void
   const fetchMock = vi.fn((url: string, _init: RequestInit) => url.endsWith('/api/health')
     ? new Promise<Response>(resolve => { resolveHealth = resolve })
     : Promise.resolve(Response.json({})))
   vi.stubGlobal('fetch', fetchMock)
-  const app = mountApp(undefined, () => { void apiRequest('/api/test/first-render') })
+  const startHome = vi.fn(() => { void apiRequest('/api/test/first-render') })
+  const app = mountApp(undefined, startHome)
 
+  expect(app.get('.service-startup').attributes('aria-hidden')).toBe('true')
+  await vi.advanceTimersByTimeAsync(179)
+  expect(app.get('.service-startup').text()).toBe('')
+  expect(app.find('.service-startup svg').exists()).toBe(false)
+  expect(app.get('.status-bar-scrim').attributes('data-surface')).toBe('default')
   expect(app.find('[data-test="page"]').exists()).toBe(true)
   expect(app.text()).not.toContain('正在连接服务')
   expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/test\/first-render$/), expect.anything())
   resolveHealth(healthyResponse())
-  await flushPromises()
+  await vi.advanceTimersByTimeAsync(0)
 
   expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/health$/), expect.objectContaining({
     cache: 'no-store'
   }))
   expect(app.find('[data-test="page"]').exists()).toBe(true)
   expect(app.findComponent(ServiceStartup).exists()).toBe(false)
+  expect(startHome).toHaveBeenCalledTimes(1)
+  expect(app.get('.status-bar-scrim').attributes('data-surface')).toBe('home')
   app.unmount()
 })
 
@@ -91,7 +101,7 @@ test('shows the startup fallback after temporary failures and recovers automatic
   vi.stubGlobal('fetch', fetchMock)
   const app = mountApp()
 
-  await vi.advanceTimersByTimeAsync(650)
+  await vi.advanceTimersByTimeAsync(180)
   expect(app.get('[role="status"]').text()).toContain('正在连接服务')
   expect(app.get('[role="status"] svg').attributes('aria-hidden')).toBe('true')
   expect(app.get('[role="status"]').text()).toContain('连接后会自动进入')
@@ -114,8 +124,12 @@ function fakeStartupClock() {
   })
 }
 
-test('shows a pending cold startup at 650ms and remounts the route before the overlay settles', async () => {
+test('shows a cold startup at 180ms despite a cached snapshot and remounts before settling', async () => {
   fakeStartupClock()
+  localStorage.setItem(`lifeup.api.cache.v1:${import.meta.env.VITE_API_BASE_URL ?? ''}/api/ledger`, JSON.stringify({
+    at: Date.now() - 60_000,
+    data: {}
+  }))
   commitRouteMotion({ name: 'home' }, { name: undefined })
   let respond!: (response: Response) => void
   vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { respond = resolve })))
@@ -133,11 +147,18 @@ test('shows a pending cold startup at 650ms and remounts the route before the ov
   const app = mountApp(undefined, startHome, host)
   const scrim = app.get('.status-bar-scrim')
   try {
-    await vi.advanceTimersByTimeAsync(649)
-    expect(app.find('.service-startup').exists()).toBe(false)
-    expect(scrim.attributes('data-surface')).toBe('home')
-    expect(meta.content).toBe('rgb(10, 20, 30)')
+    await vi.advanceTimersByTimeAsync(179)
+    const overlay = app.get('.service-startup')
+    expect(overlay.attributes('aria-hidden')).toBe('true')
+    expect(overlay.text()).toBe('')
+    expect(overlay.find('svg').exists()).toBe(false)
+    expect(scrim.classes()).toContain('status-bar-scrim-startup')
+    expect(scrim.attributes('data-surface')).toBe('default')
+    expect(meta.content).toBe('rgb(40, 50, 60)')
+    expect(startHome).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
+    expect(overlay.attributes('aria-hidden')).toBeUndefined()
+    expect(overlay.get('svg').attributes('viewBox')).toBe('0 0 240 88')
     expect(app.get('h1').text()).toBe('正在连接服务')
     expect(scrim.attributes('data-surface')).toBe('default')
     expect(meta.content).toBe('rgb(40, 50, 60)')
@@ -151,10 +172,12 @@ test('shows a pending cold startup at 650ms and remounts the route before the ov
     expect(startHome).toHaveBeenCalledTimes(2)
     expect(app.get('h1').text()).toBe('已连接')
     await vi.advanceTimersByTimeAsync(610)
+    expect(overlay.classes()).toContain('startup-exiting')
     expect(scrim.attributes('data-surface')).toBe('default')
     expect(app.findComponent(ServiceStartup).exists()).toBe(true)
     await vi.advanceTimersByTimeAsync(30)
     expect(app.findComponent(ServiceStartup).exists()).toBe(false)
+    expect(scrim.classes()).not.toContain('status-bar-scrim-startup')
     expect(scrim.attributes('data-surface')).toBe('home')
     expect(scrim.attributes('data-sheet-open')).toBe('true')
     expect(meta.content).toBe('rgb(10, 20, 30)')
@@ -163,25 +186,6 @@ test('shows a pending cold startup at 650ms and remounts the route before the ov
     host.remove()
     style.remove()
     meta.remove()
-  }
-})
-
-test('keeps a cached route visible and settles as soon as health returns', async () => {
-  vi.useFakeTimers()
-  localStorage.setItem(`lifeup.api.cache.v1:${import.meta.env.VITE_API_BASE_URL ?? ''}/api/ledger`, JSON.stringify({ at: Date.now(), data: {} }))
-  let respond!: (response: Response) => void
-  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { respond = resolve })))
-  const startHome = vi.fn()
-  const app = mountApp(undefined, startHome)
-  try {
-    await vi.advanceTimersByTimeAsync(4_650)
-    expect(app.find('.service-startup').exists()).toBe(false)
-    respond(healthyResponse())
-    await vi.advanceTimersByTimeAsync(0)
-    expect(app.findComponent(ServiceStartup).exists()).toBe(false)
-    expect(startHome).toHaveBeenCalledTimes(1)
-  } finally {
-    app.unmount()
   }
 })
 

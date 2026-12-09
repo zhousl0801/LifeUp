@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
-import { isReadCacheFresh, readCachedSnapshot } from './api/client'
 import AppMessage from './components/AppMessage.vue'
 import ServiceStartup from './components/ServiceStartup.vue'
 import UpdateBanner from './components/UpdateBanner.vue'
@@ -11,12 +10,6 @@ import { syncStatusBarColor } from './utils/theme'
 const startupSettled = shallowRef(false)
 const routeVersion = shallowRef(0)
 const startupVisible = shallowRef(false)
-
-function hasStartupData(routeName: unknown): boolean {
-  const name = String(routeName)
-  const path = name === 'home' || name === 'assets' ? '/api/ledger' : `/api/ledger/${name}`
-  return isReadCacheFresh(path) || readCachedSnapshot(path) !== undefined
-}
 
 function showStartup(): void {
   startupVisible.value = true
@@ -93,15 +86,15 @@ onBeforeUnmount(() => {
 
 // 顶部色条挂载后读取无过渡探针，表面或浮层状态变化时再同步。
 onMounted(syncStatusBarColor)
-watch([currentSurface, hasOpenSheet, startupVisible], syncStatusBarColor, { flush: 'post' })
+watch([currentSurface, hasOpenSheet, startupSettled], syncStatusBarColor, { flush: 'post' })
 </script>
 
 <template>
   <div
     class="status-bar-scrim"
-    :class="{ 'status-bar-scrim-startup': startupVisible }"
-    :data-surface="startupVisible ? 'default' : currentSurface"
-    :data-sheet-open="!startupVisible && hasOpenSheet ? 'true' : 'false'"
+    :class="{ 'status-bar-scrim-startup': !startupSettled }"
+    :data-surface="!startupSettled ? 'default' : currentSurface"
+    :data-sheet-open="startupSettled && hasOpenSheet ? 'true' : 'false'"
     aria-hidden="true"
   >
     <span class="status-bar-scrim-probe" aria-hidden="true" />
@@ -109,13 +102,12 @@ watch([currentSurface, hasOpenSheet, startupVisible], syncStatusBarColor, { flus
   <UpdateBanner />
   <AppMessage />
   <div ref="routeStage" class="route-stage" :data-route-motion="routeMotion">
-    <RouterView v-slot="{ Component, route }">
+    <RouterView v-slot="{ Component }">
       <KeepAlive :key="routeVersion" :include="['HomeView', 'LedgerView', 'CapitalView', 'MineView']">
         <component :is="Component" />
       </KeepAlive>
       <ServiceStartup
         v-if="!startupSettled"
-        :has-data="() => hasStartupData(route?.name)"
         @visible="showStartup"
         @ready="serviceConnected"
         @settled="settleStartup"
