@@ -901,20 +901,14 @@ onBeforeUnmount(() => {
 }
 
 .chart-readout {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: 1;
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 10px;
   min-height: 22px;
-  margin: 0 1px;
+  margin: 0 1px 6px;
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
-  pointer-events: none;
 }
 
 .chart-readout b {

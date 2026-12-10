@@ -90,7 +90,7 @@ const { loading } = useEChart(
 }
 
 .trend-chart.is-hero {
-  height: 140px;
+  height: 120px;
 }
 .trend-chart.is-pending::before {
   position: absolute;

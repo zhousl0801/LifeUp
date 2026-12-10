@@ -1355,7 +1355,7 @@ function goBack(): void {
   width: var(--touch-target);
   height: var(--touch-target);
   border: 1px solid var(--color-border-subtle);
-  border-radius: 0;
+  border-radius: var(--radius-control);
   background: var(--color-btn-soft-bg);
   color: var(--color-btn-soft-fg);
   text-decoration: none;
