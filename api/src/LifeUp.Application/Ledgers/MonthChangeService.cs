@@ -2,6 +2,7 @@ using System.Globalization;
 using LifeUp.Application.Funds;
 using LifeUp.Application.History;
 using LifeUp.Domain.Assets;
+using LifeUp.Domain.Ledgers;
 
 namespace LifeUp.Application.Ledgers;
 
@@ -40,13 +41,30 @@ public sealed class MonthChangeService
             : _cache.GetOrCreateAsync(cacheKey, () => BuildMonthChangeAsync(scope, today, cancellationToken));
     }
 
-    private async Task<MonthChangeDto?> BuildMonthChangeAsync(ChangeScope scope, DateOnly today, CancellationToken cancellationToken)
+    public Task<MonthChangeDto?> GetReviewAsync(DateOnly month, CancellationToken cancellationToken)
+    {
+        var businessDate = _dates.Today;
+        if (month.Day != 1 || month >= new DateOnly(businessDate.Year, businessDate.Month, 1))
+        {
+            throw new ArgumentOutOfRangeException(nameof(month), "请选择已结束的自然月。");
+        }
+
+        var end = month.AddMonths(1).AddDays(-1);
+        return BuildMonthChangeAsync(ChangeScope.Month, end, cancellationToken, businessDate);
+    }
+
+    private async Task<MonthChangeDto?> BuildMonthChangeAsync(ChangeScope scope, DateOnly today, CancellationToken cancellationToken, DateOnly? reviewBusinessDate = null)
     {
         var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
             return null;
+        }
+
+        if (reviewBusinessDate.HasValue && today < ledger.StartDate)
+        {
+            throw new ArgumentOutOfRangeException("month", "所选月份早于建账月。");
         }
 
         var monthStart = new DateOnly(today.Year, today.Month, 1);
@@ -62,7 +80,7 @@ public sealed class MonthChangeService
         var baselineDate = isDay
             ? (hasBaseline ? today.AddDays(-1) : ledger.StartDate)
             : (hasBaseline ? monthStart.AddDays(-1) : ledger.StartDate);
-        var replays = calculator.CalculateDates(data, facts, [baselineDate, today], currentDate: today);
+        var replays = calculator.CalculateDates(data, facts, [baselineDate, today], currentDate: reviewBusinessDate ?? today);
         var before = replays[baselineDate];
         var now = replays[today];
 
@@ -112,8 +130,8 @@ public sealed class MonthChangeService
                 && adjustment.BusinessDate >= from
                 && adjustment.BusinessDate <= today)
             .Sum(adjustment => adjustment.Difference));
-        var correctionDifference = Round(CalculateCorrectionDifferences(data, facts, calculator, from, today, notes)
-            .Amounts.Values.Sum());
+        var corrections = CalculateCorrectionDifferences(data, facts, calculator, from, today, notes, reviewBusinessDate);
+        var correctionDifference = Round(corrections.Amounts.Values.Sum());
         var reconciliationDifference = Round(cashDifference + correctionDifference);
 
         decimal? netDeposit = null;
@@ -144,6 +162,25 @@ public sealed class MonthChangeService
             notes.Add($"含新增记录 {addedRecords.ToString("N2", CultureInfo.InvariantCulture)} 元，不计入本月变化。");
         }
 
+        MonthlyReviewDetails? review = null;
+        if (reviewBusinessDate.HasValue)
+        {
+            var entries = data.Entries.Where(entry => entry.Status == LedgerEntryStatus.Active
+                && entry.BusinessDate >= from && entry.BusinessDate <= today).ToList();
+            review = new MonthlyReviewDetails(
+                entries.Any(entry => entry.Source != LedgerEntrySource.MonthlyImport),
+                entries.Any(entry => entry.Source == LedgerEntrySource.MonthlyImport),
+                corrections.Unresolved.Count == 0);
+
+            // 资产覆盖范围改变时，现金与新增资产之间的流转也会进入可比差额。
+            var coverageChanged = beforeValues.Any(pair => pair.Value.Present != nowValues[pair.Key].Present);
+            if (corrections.Unresolved.Count > 0 || coverageChanged)
+            {
+                marketValueChange = null;
+                netDeposit = null;
+            }
+        }
+
         return new MonthChangeDto(
             from,
             today,
@@ -160,7 +197,7 @@ public sealed class MonthChangeService
             addedRecords,
             marketValueChange,
             netDeposit,
-            comparableChange is not null);
+            comparableChange is not null) { Review = review };
     }
 
     private static MonthChangeDto BuildDayChange(
@@ -384,7 +421,8 @@ public sealed class MonthChangeService
         LedgerReplayCalculator calculator,
         DateOnly from,
         DateOnly to,
-        List<string> notes)
+        List<string> notes,
+        DateOnly? reviewBusinessDate = null)
     {
         var corrections = facts
             .Where(fact => !fact.IsReversed
@@ -415,7 +453,7 @@ public sealed class MonthChangeService
                     .Where(fact => fact.Date < correction.Date
                         || (fact.Date == correction.Date && fact.Sequence < correction.Sequence))
                     .ToList();
-                var earlier = calculator.Calculate(data, earlierFacts, correction.Date, currentDate: correction.Date);
+                var earlier = calculator.Calculate(data, earlierFacts, correction.Date, currentDate: reviewBusinessDate ?? correction.Date);
                 previousQuantity = correction.AssetType switch
                 {
                     AssetType.Fund => earlier.Funds.FirstOrDefault(item => item.PositionId == correction.PositionId)?.Quantity ?? 0m,

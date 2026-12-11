@@ -104,6 +104,25 @@ public sealed class LedgerController : ControllerBase
         return Ok(trend);
     }
 
+    [HttpGet("monthly-reviews/{month}")]
+    public async Task<IActionResult> GetMonthlyReview(string month, CancellationToken cancellationToken)
+    {
+        if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var start))
+        {
+            return BadRequest(new ProblemDetails { Detail = "月份格式应为 yyyy-MM。" });
+        }
+
+        try
+        {
+            return ChangeResult(await _monthChangeService.GetReviewAsync(start, cancellationToken));
+        }
+        catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "month")
+        {
+            return BadRequest(new ProblemDetails { Detail = "请选择建账以来已结束的月份。" });
+        }
+    }
+
     [HttpGet("month-change")]
     [ProducesResponseType<MonthChangeDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]

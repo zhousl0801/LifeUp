@@ -8,6 +8,7 @@ import { refreshQuotes } from '../api/quotes'
 import { getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
+import MonthlyReviewSheet from '../components/MonthlyReviewSheet.vue'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
 import AppNav from '../components/AppNav.vue'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
@@ -448,6 +449,7 @@ onBeforeUnmount(() => {
               >本月</button>
             </div>
           </div>
+          <MonthlyReviewSheet :ledger="overview" home />
           <p v-if="changeContextDate" id="hero-change-context" class="hero-change-context">
             含 <time :datetime="changeContextDate">{{ formatBusinessDate(changeContextDate) }}</time>净值收益
           </p>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MonthlyReviewSheet from './MonthlyReviewSheet.vue'
 import { computed } from 'vue'
 import type { CapitalActualMonth } from '../types/capital'
 import { amountTone, MaskedMoney, formatMoney, formatSignedMoney } from '../utils/format'
@@ -73,7 +74,7 @@ const fireExpense = computed(() => {
 
     <div class="actual">
       <div>
-        <span class="k">实际积累</span>
+        <span class="k">同口径资产变化</span>
         <b class="v" :class="amountTone(actual.comparableChange)">{{ actualText }}</b>
       </div>
       <div>
@@ -83,6 +84,7 @@ const fireExpense = computed(() => {
       <p class="diff">{{ diffText }}</p>
       <p v-if="fireExpense" class="fire-expense" :class="{ 'is-above': fireExpense.above }">{{ fireExpense.text }}</p>
     </div>
+    <MonthlyReviewSheet />
   </section>
 </template>
 

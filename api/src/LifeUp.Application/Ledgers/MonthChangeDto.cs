@@ -63,4 +63,10 @@ public sealed record MonthChangeDto(
     decimal? NetDeposit = null,
     bool HasComparableData = false,
     DayChangeBreakdownDto? DayBreakdown = null,
-    PriorFundDisclosureDto? PriorFundDisclosure = null);
+    PriorFundDisclosureDto? PriorFundDisclosure = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MonthlyReviewDetails? Review { get; init; }
+}
+
+public sealed record MonthlyReviewDetails(bool HasCashEntries, bool HasSummaryEntries, bool CorrectionsComplete);

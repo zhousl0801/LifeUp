@@ -14,6 +14,14 @@ export function fetchDayChange(): Promise<MonthChange> {
   return apiRequest<MonthChange>('/api/ledger/day-change')
 }
 
+export interface MonthlyReview extends MonthChange {
+  review: { hasCashEntries: boolean; hasSummaryEntries: boolean; correctionsComplete: boolean }
+}
+
+export function fetchMonthlyReview(month: string): Promise<MonthlyReview> {
+  return apiRequest<MonthlyReview>(`/api/ledger/monthly-reviews/${encodeURIComponent(month)}`)
+}
+
 export function fetchMonthChange(): Promise<MonthChange> {
   return apiRequest<MonthChange>('/api/ledger/month-change')
 }

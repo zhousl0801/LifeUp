@@ -125,7 +125,7 @@ export function clearReadCache(): void {
   invalidateReads(() => true, true)
 }
 
-const balanceDomains = ['', 'trend', 'day-change', 'month-change', 'capital', 'history']
+const balanceDomains = ['monthly-reviews', '', 'trend', 'day-change', 'month-change', 'capital', 'history']
 const cashDomains = [...balanceDomains, 'cash']
 const entryDomains = [...cashDomains, 'entries']
 
