@@ -25,7 +25,7 @@ public sealed class TrendService
 
     internal Task<AssetTrendDto?> GetAsync(TrendRange range, DateOnly today, CancellationToken cancellationToken)
     {
-        var cacheKey = $"trend:{_ledgerRepository.CacheVersion}:{range}:{today.DayNumber}";
+        var cacheKey = $"trend:{_ledgerRepository.ValuationCacheVersion}:{range}:{today.DayNumber}";
         return _cache.GetOrCreateAsync(cacheKey, () => BuildTrendAsync(range, today, cancellationToken));
     }
 

@@ -1,3 +1,5 @@
+import { createPinia } from 'pinia'
+import { useHomePreferencesStore } from '../stores/homePreferences'
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, test, vi } from 'vitest'
 import LedgerMonthlyBudget from './LedgerMonthlyBudget.vue'
@@ -58,4 +60,19 @@ test('includes the last day of the current month and omits a daily amount for a 
   } finally {
     view.unmount()
   }
+})
+
+test('budget amounts are private in the ring, daily allowance and accessible labels', async () => {
+  const pinia = createPinia()
+  mocks.fetch.mockResolvedValue({ month: '2026-11', amount: 1000 })
+  const view = mount(LedgerMonthlyBudget, {
+    props: { month: '2026-11', today: '2026-11-09', expense: 650 },
+    global: { plugins: [pinia] }
+  })
+  await flushPromises()
+  expect(view.html()).not.toMatch(/1,000|350[.]00|15[.]91/)
+  useHomePreferencesStore(pinia).amountsMasked = false
+  await flushPromises()
+  expect(view.text()).toContain('350.00')
+  view.unmount()
 })

@@ -487,7 +487,7 @@ function signedLabel(value: number | null | undefined): string {
         <div v-else-if="monthChange" class="change-list">
           <div class="change-row">
             <span>市值变动</span>
-            <b :class="amountTone(monthChange.marketValueChange)">{{ signedLabel(monthChange.marketValueChange) }}</b>
+            <b :class="amountsMasked ? '' : amountTone(monthChange.marketValueChange)">{{ signedLabel(monthChange.marketValueChange) }}</b>
           </div>
           <div class="change-row">
             <span>净存入</span>
@@ -509,6 +509,7 @@ function signedLabel(value: number | null | undefined): string {
             <span>新增记录</span>
             <b>{{ signedLabel(monthChange.addedRecords) }}</b>
           </div>
+          <p v-if="monthChange.hasComparableData && monthChange.marketValueChange === null" class="sheet-note">资产范围有变或核对依据不足，暂时无法拆分内部划转和投资收益。</p>
           <p v-for="note in monthChange.notes" :key="note" class="sheet-note">{{ note }}</p>
         </div>
       </BottomSheet>

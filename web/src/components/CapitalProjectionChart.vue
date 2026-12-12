@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import type { EChartsOption } from 'echarts'
 import type { CapitalChartView, CapitalProjectionPoint, FireOverview } from '../types/capital'
+import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import { buildCapitalChartOption, buildCashflowChartOption, buildMonthlyChartOption, monthlySummary } from '../utils/capitalChart'
@@ -72,7 +73,7 @@ function masked(value: number): string {
   return props.amountsMasked ? MaskedMoney : formatSignedMoney(value)
 }
 
-useEChart(container, buildOption, {
+const { failed, retry } = useEChart(container, buildOption, {
   watchSources: () => [
     props.points,
     props.points.length,
@@ -123,7 +124,8 @@ useEChart(container, buildOption, {
       </div>
     </div>
 
-    <div ref="container" class="capital-chart" :class="{ 'is-monthly': view === 'monthly' }" role="img" :aria-label="labels[view]" />
+    <InlineRetry v-if="failed" class="chart-retry" @retry="retry">图表加载失败</InlineRetry>
+    <div v-show="!failed" ref="container" class="capital-chart" :class="{ 'is-monthly': view === 'monthly' }" role="img" :aria-label="labels[view]" />
 
     <div class="legend">
       <template v-if="view === 'cashflow'">

@@ -1,3 +1,5 @@
+import { createPinia } from 'pinia'
+import { useHomePreferencesStore } from '../stores/homePreferences'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, expect, test, vi } from 'vitest'
 import PlanView from './PlanView.vue'
@@ -559,4 +561,16 @@ test('deleting a plan requires confirmation and sends the plan id', async () => 
   expect(mocks.remove.mock.calls[0]![1]).toBeTruthy()
   expect(document.querySelector('.sheet')).toBeNull()
   view.unmount()
+})
+
+test('plan header controls the same privacy preference as the ledger', async () => {
+  const pinia = createPinia()
+  const view = mount(PlanView, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    await view.get('.plan-header [aria-label="显示所有页面金额"]').trigger('click')
+    expect(useHomePreferencesStore(pinia).amountsMasked).toBe(false)
+  } finally {
+    view.unmount()
+  }
 })

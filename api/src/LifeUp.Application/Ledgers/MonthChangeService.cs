@@ -1,4 +1,3 @@
-using System.Globalization;
 using LifeUp.Application.Funds;
 using LifeUp.Application.History;
 using LifeUp.Domain.Assets;
@@ -35,7 +34,7 @@ public sealed class MonthChangeService
 
     internal Task<MonthChangeDto?> GetAsync(ChangeScope scope, DateOnly today, CancellationToken cancellationToken)
     {
-        var cacheKey = $"month-change:{scope}:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        var cacheKey = $"month-change:{scope}:{_ledgerRepository.ValuationCacheVersion}:{today.DayNumber}";
         return _cache is null
             ? BuildMonthChangeAsync(scope, today, cancellationToken)
             : _cache.GetOrCreateAsync(cacheKey, () => BuildMonthChangeAsync(scope, today, cancellationToken));
@@ -137,7 +136,9 @@ public sealed class MonthChangeService
         decimal? netDeposit = null;
         decimal? marketValueChange = null;
 
-        if (comparableChange is not null)
+        // 覆盖范围变化时，内部划转可能只有一端进入可比资产，差额不能直接归为收益。
+        var coverageChanged = beforeValues.Any(pair => pair.Value.Present != nowValues[pair.Key].Present);
+        if (comparableChange is not null && !coverageChanged && corrections.Unresolved.Count == 0)
         {
             var providentComparable = beforeValues["providentFund"].Present
                 && nowValues["providentFund"].Present;
@@ -159,7 +160,7 @@ public sealed class MonthChangeService
 
         if (addedRecords > 0)
         {
-            notes.Add($"含新增记录 {addedRecords.ToString("N2", CultureInfo.InvariantCulture)} 元，不计入本月变化。");
+            notes.Add("含新增记录，单独列示，不计入本月变化。");
         }
 
         MonthlyReviewDetails? review = null;
@@ -171,14 +172,6 @@ public sealed class MonthChangeService
                 entries.Any(entry => entry.Source != LedgerEntrySource.MonthlyImport),
                 entries.Any(entry => entry.Source == LedgerEntrySource.MonthlyImport),
                 corrections.Unresolved.Count == 0);
-
-            // 资产覆盖范围改变时，现金与新增资产之间的流转也会进入可比差额。
-            var coverageChanged = beforeValues.Any(pair => pair.Value.Present != nowValues[pair.Key].Present);
-            if (corrections.Unresolved.Count > 0 || coverageChanged)
-            {
-                marketValueChange = null;
-                netDeposit = null;
-            }
         }
 
         return new MonthChangeDto(
@@ -297,10 +290,10 @@ public sealed class MonthChangeService
 
         if (addedRecords > 0m)
         {
-            notes.Add($"含新增记录 {addedRecords.ToString("N2", CultureInfo.InvariantCulture)} 元，不计入当日变化。");
+            notes.Add("含新增记录，单独列示，不计入当日变化。");
         }
 
-        var priorFundDisclosure = FundService.CalculatePriorFundDisclosure(data, facts, today, data.Ledger.StartDate);
+        var priorFundDisclosure = FundPortfolioCalculator.CalculatePriorFundDisclosure(data, facts, today, data.Ledger.StartDate);
 
         return new MonthChangeDto(
             today, today, comparableChange, cashIncome - cashExpense, providentDeposit, investmentProfit,

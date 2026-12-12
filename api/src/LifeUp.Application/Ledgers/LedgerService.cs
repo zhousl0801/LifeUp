@@ -53,7 +53,7 @@ public sealed class LedgerService
 
     internal Task<LedgerOverviewDto?> GetOverviewAsync(DateOnly today, CancellationToken cancellationToken)
     {
-        var cacheKey = $"ledger-overview:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        var cacheKey = $"ledger-overview:{_ledgerRepository.ValuationCacheVersion}:{today.DayNumber}";
         return _cache is null
             ? BuildLedgerOverviewAsync(today, cancellationToken)
             : _cache.GetOrCreateAsync(cacheKey, () => BuildLedgerOverviewAsync(today, cancellationToken));

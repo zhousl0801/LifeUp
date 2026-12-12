@@ -288,6 +288,29 @@ public sealed class MonthChangeServiceTests
         Assert.False(report.Review!.HasCashEntries);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithdrawalIsNeverInvestmentProfitEvenWhenCoverageChanges(bool existing)
+    {
+        await using var context = await CreateAsync(new DateOnly(2026, 9, 30), includeProvident: existing);
+        if (!existing)
+        {
+            await context.Provident.SetOpeningAsync(
+                new ProvidentOpeningRequest(5000m, new DateOnly(2026, 10, 1), null, Guid.NewGuid()), CancellationToken.None);
+        }
+
+        await context.Provident.WithdrawAsync(new ProvidentWithdrawalRequest(1000m, Today, null, Guid.NewGuid()), CancellationToken.None);
+        var change = await context.MonthChange.GetAsync(CancellationToken.None);
+        Assert.NotNull(change);
+        Assert.Equal(existing ? 0m : 1000m, change.ComparableChange);
+        Assert.Equal(existing ? 0m : 4000m, change.AddedRecords);
+        Assert.Equal(existing ? 0m : (decimal?)null, change.InvestmentProfit);
+        Assert.Equal(change.InvestmentProfit, change.MarketValueChange);
+        Assert.Equal(existing ? 0m : (decimal?)null, change.NetDeposit);
+        Assert.DoesNotContain(change.Notes, note => note.Contains("4,000") || note.Contains("4000"));
+    }
+
     private static async Task<TestContext> CreateAsync(
         DateOnly startDate,
         bool includeProvident = true,

@@ -186,6 +186,65 @@ public sealed class BatchQuoteRefreshTests
         Assert.Equal(3600, status.IntervalSeconds);
     }
 
+    [Fact]
+    public async Task CancellationBeforeCommitDoesNotCountStagedQuotesAsSaved()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var provider = CancelOnSecondQuote(cancellation);
+        var context = await CreateAsync(provider);
+        var dates = new BusinessDateProvider(new FixedTimeProvider(Now));
+        foreach (var code in new[] { "000001", "000002" })
+        {
+            await TestFundQuotes.CreatePositionAsync(context.Repository, dates, PositionRequest(code, code), CancellationToken.None);
+        }
+
+        var saves = context.Repository.SaveCount;
+        await Assert.ThrowsAsync<OperationCanceledException>(() => context.Quotes.RefreshAsync(
+            QuoteRefreshScope.Funds, "manual", 0, TimeSpan.Zero, cancellation.Token));
+        var run = context.Monitor.Snapshot().LastRun;
+        Assert.NotNull(run);
+        Assert.Equal(saves, context.Repository.SaveCount);
+        Assert.Equal(0, run.Updated);
+        Assert.Equal(0, run.FundSucceeded);
+        Assert.False(Assert.Single(run.Items).Updated);
+    }
+
+    [Fact]
+    public async Task CancellationDuringBuyConfirmationKeepsCommittedQuoteInMonitor()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var provider = CancelOnSecondQuote(cancellation);
+        var context = await CreateAsync(provider);
+        var dates = new BusinessDateProvider(new FixedTimeProvider(Now));
+        var position = await TestFundQuotes.CreatePositionAsync(
+            context.Repository, dates, PositionRequest("000001"), CancellationToken.None);
+        await context.Funds.BuyAsync(
+            new(position.Result!.Position.Id, 100m, Today.AddDays(-10), null, Guid.NewGuid()), CancellationToken.None);
+
+        var saves = context.Repository.SaveCount;
+        await Assert.ThrowsAsync<OperationCanceledException>(() => context.Quotes.RefreshAsync(
+            QuoteRefreshScope.Funds, "manual", 0, TimeSpan.Zero, cancellation.Token));
+
+        var run = context.Monitor.Snapshot().LastRun;
+        Assert.NotNull(run);
+        Assert.Equal(saves + 1, context.Repository.SaveCount);
+        Assert.Equal("test", Assert.Single(context.Repository.FundPositions).LastQuoteSource);
+        Assert.Equal(1, run.Updated);
+        Assert.Equal(1, run.FundSucceeded);
+        Assert.True(Assert.Single(run.Items).Updated);
+    }
+
+    private static ScriptedFundProvider CancelOnSecondQuote(CancellationTokenSource cancellation)
+    {
+        return new ScriptedFundProvider(
+            (code, _) => new ExternalFundQuote(code, 12m, Today, "test", Now),
+            (_, token) =>
+            {
+                cancellation.Cancel();
+                throw new OperationCanceledException(token);
+            });
+    }
+
     private static CreateFundPositionRequest PositionRequest(string? code, string name = "纳指基金")
     {
         return new CreateFundPositionRequest(

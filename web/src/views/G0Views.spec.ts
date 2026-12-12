@@ -1,3 +1,6 @@
+import { createPinia } from 'pinia'
+import { todayInBusinessTimeZone } from '../utils/format'
+import { useHomePreferencesStore } from '../stores/homePreferences'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, expect, test, vi } from 'vitest'
 import ProvidentView from './ProvidentView.vue'
@@ -381,5 +384,27 @@ test('restores a scrolled chart after the chart data has rendered', async () => 
     view.unmount()
     window.history.replaceState(previous, '')
     scrollTo.mockRestore()
+  }
+})
+
+test('direct ledger navigation exposes a shared eye and masks subtotals and rows', async () => {
+  const pinia = createPinia()
+  const date = todayInBusinessTimeZone()
+  mocks.stats.mockResolvedValue({ points: [{ date, income: 0, expense: 723.45 }], expense: 723.45, income: 0 })
+  mocks.entries.mockResolvedValue({ period: 'day', from: date, to: date, totalCount: 1, expense: 723.45,
+    entries: [{ id: 'entry', amount: 723.45, kind: 'expense', category: '交通', businessDate: date }] })
+  const view = mount(LedgerView, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    expect(view.html()).not.toContain('723.45')
+    await view.get('.ledger-heading [aria-label="显示所有页面金额"]').trigger('click')
+    expect(useHomePreferencesStore(pinia).amountsMasked).toBe(false)
+    expect(view.get('.calendar-grid .recorded').attributes('aria-label')).toContain('723.45')
+    expect(view.get('.day-totals').text()).toContain('723.45')
+    expect(view.get('.entry-row').text()).toContain('723.45')
+    await view.get('[aria-label="隐藏所有页面金额"]').trigger('click')
+    expect(view.html()).not.toContain('723.45')
+  } finally {
+    view.unmount()
   }
 })

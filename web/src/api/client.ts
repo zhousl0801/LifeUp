@@ -121,6 +121,12 @@ function invalidateReads(matches: (path: string) => boolean, all = false): void 
   }
 }
 
+// 跨业务日强制重读，网络不通时仍能使用带日期的本地快照。
+export function expireMemoryReads(): void {
+  readCache.clear()
+  inFlightReads.clear()
+}
+
 export function clearReadCache(): void {
   invalidateReads(() => true, true)
 }

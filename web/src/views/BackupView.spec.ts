@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia'
 import { toast } from '../composables/useMessage'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -194,3 +195,18 @@ async function selectBackup(view: ReturnType<typeof mount>, content: string): Pr
   await input.trigger('change')
   await flushPromises()
 }
+
+test('preview visibility changes without validating again or confirming restore', async () => {
+  const view = mount(BackupView, { global: { plugins: [createPinia()] } })
+  try {
+    await selectBackup(view, '{"format":"lifeup-backup"}')
+    expect(view.text()).not.toContain('12,500.00')
+    await view.get('[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.text()).toContain('12,500.00')
+    expect(mocks.validate).toHaveBeenCalledTimes(1)
+    expect(view.get<HTMLInputElement>('.confirm-replace input').element.checked).toBe(false)
+    expect(mocks.restore).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
+})

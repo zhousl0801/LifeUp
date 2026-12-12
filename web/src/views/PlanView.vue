@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import { navigateBack } from '../utils/navigation'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -52,7 +54,6 @@ import {
 } from '../utils/planFormatting'
 import {
   formatBusinessDate,
-  formatMoney,
   parseAmount,
   sumAmounts,
   todayInBusinessTimeZone
@@ -70,6 +71,7 @@ import type {
   TradingDay
 } from '../types/plan'
 
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const router = useRouter()
 const route = useRoute()
 const today = todayInBusinessTimeZone()
@@ -896,6 +898,7 @@ function goBack(): void {
     <header class="plan-header">
       <BackButton @back="goBack" />
       <h1>自动记账</h1>
+      <AmountVisibilityButton />
       <button
         type="button"
         class="header-action"
@@ -941,7 +944,7 @@ function goBack(): void {
             <span class="group-icon"><AppIcon :name="group.icon" /></span>
             <span class="group-heading">
               <span class="group-title">{{ group.title }}</span>
-              <span class="group-summary">{{ group.summary }}</span>
+              <span class="group-summary">{{ amountsMasked ? group.plans.length + ' 个计划' : group.summary }}</span>
             </span>
             <span class="group-chevron" :class="{ open: isGroupExpanded(group.key) }" aria-hidden="true">⌄</span>
           </button>
@@ -976,7 +979,7 @@ function goBack(): void {
                     </span>
                     <span class="fund-summary-amount">
                       <template v-if="fund.activeCount">
-                        <b>¥{{ formatMoney(fund.activeAmount) }}</b>
+                        <b>{{ maskMoney(fund.activeAmount) }}</b>
                         <small>每期</small>
                       </template>
                       <small v-else class="paused-label">已暂停</small>
@@ -992,7 +995,7 @@ function goBack(): void {
                       <span class="share-badge">{{ shareClassLabel(plan) }}</span>
                       <div class="fund-row-main">
                         <div class="fund-row-head">
-                          <b>¥{{ formatMoney(plan.amount) }}</b>
+                          <b>{{ maskMoney(plan.amount) }}</b>
                           <span class="fund-row-actions">
                             <button type="button" class="link-button" @click="openEdit(plan)">编辑</button>
                             <span class="action-sep" aria-hidden="true" />
@@ -1014,7 +1017,7 @@ function goBack(): void {
                         <small>
                           <template v-if="fundCode(plan)">{{ fundCode(plan) }} · </template>
                           {{ scheduleText(plan) }} · {{ nextDueText(plan) }}
-                          <template v-if="(plan.fee ?? 0) > 0"> · 含申购费 ¥{{ formatMoney(plan.fee ?? 0) }}</template>
+                          <template v-if="(plan.fee ?? 0) > 0"> · 含申购费 {{ maskMoney(plan.fee ?? 0) }}</template>
                         </small>
                       </div>
                     </div>
@@ -1031,7 +1034,7 @@ function goBack(): void {
                   </header>
                   <p class="plan-meta">
                     开始 {{ formatBusinessDate(fund.single.startDate) }}
-                    <template v-if="(fund.single.fee ?? 0) > 0"> · 含申购费 ¥{{ formatMoney(fund.single.fee ?? 0) }}</template>
+                    <template v-if="(fund.single.fee ?? 0) > 0"> · 含申购费 {{ maskMoney(fund.single.fee ?? 0) }}</template>
                   </p>
                   <footer class="plan-card-foot">
                     <span class="plan-foot-note">{{ nextDueText(fund.single) }}</span>
@@ -1119,7 +1122,7 @@ function goBack(): void {
             <div>
               <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
               <small>
-                {{ occurrence.dueDate }} · ¥{{ formatMoney(occurrence.amount) }} ·
+                {{ occurrence.dueDate }} · {{ maskMoney(occurrence.amount) }} ·
                 <span :class="statusClass(occurrence.status)">{{ statusLabel(occurrence.status) }}</span>
               </small>
               <small v-if="occurrence.errorMessage" class="occurrence-error">{{ occurrence.errorMessage }}</small>
@@ -1194,7 +1197,7 @@ function goBack(): void {
                 <div>
                   <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
                   <small>
-                    {{ occurrence.dueDate }} {{ occurrence.dueTime.slice(0, 5) }} · ¥{{ formatMoney(occurrence.amount) }} ·
+                    {{ occurrence.dueDate }} {{ occurrence.dueTime.slice(0, 5) }} · {{ maskMoney(occurrence.amount) }} ·
                     <span :class="statusClass(occurrence.status)">{{ statusLabel(occurrence.status) }}</span>
                   </small>
                   <small v-if="occurrence.errorMessage" class="occurrence-error">{{ occurrence.errorMessage }}</small>
@@ -1252,7 +1255,7 @@ function goBack(): void {
         </label>
         <div v-else class="form-field readonly-field">
           <span>每期金额（元）</span>
-          <b>¥{{ formatMoney(editingPlan?.amount ?? 0) }}</b>
+          <b>{{ maskMoney(editingPlan?.amount ?? 0) }}</b>
           <small>金额由工资档案管理，请到「我的 → 个人信息」修改。</small>
         </div>
 
@@ -1394,7 +1397,7 @@ function goBack(): void {
     <ConfirmSheet
       :open="pendingSkipOccurrence !== null"
       title="跳过这笔自动记账？"
-      :message="pendingSkipOccurrence ? `跳过 ${pendingSkipOccurrence.dueDate} 这笔「${planDisplayName(pendingSkipOccurrence.planId, pendingSkipOccurrence.planName)}」¥${formatMoney(pendingSkipOccurrence.amount)}？跳过后本期不再记账，无法恢复。` : ''"
+      :message="pendingSkipOccurrence ? `跳过 ${pendingSkipOccurrence.dueDate} 这笔「${planDisplayName(pendingSkipOccurrence.planId, pendingSkipOccurrence.planName)}」${maskMoney(pendingSkipOccurrence.amount)}？跳过后本期不再记账，无法恢复。` : ''"
       confirm-label="确认跳过"
       cancel-label="先保留"
       danger

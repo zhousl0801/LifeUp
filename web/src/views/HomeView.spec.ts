@@ -668,3 +668,53 @@ test('a new store renders the persisted overview and chart while both requests a
     localStorage.removeItem(trendKey)
   }
 })
+
+test('marks an old overview on failure and retries without writing quotes', async () => {
+  const start = shift(today, -30)
+  const key = 'lifeup.api.cache.v1:/api/ledger'
+  localStorage.setItem(key, JSON.stringify({ at: Date.now(), data: overview(start, { asOfDate: shift(today, -1) }) }))
+  mocks.ledger.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.get('.overview-stale').text()).toContain('上次')
+    expect(view.find('.hero-change').exists()).toBe(false)
+    expect(view.find('.asset-cards').exists()).toBe(false)
+    expect(view.get('.hero-date').text()).not.toBe(view.get('.chart-readout span').text())
+    await view.get('.overview-stale button').trigger('click')
+    await flushPromises()
+    expect(view.find('.overview-stale').exists()).toBe(false)
+    expect(view.find('.asset-cards').exists()).toBe(true)
+    expect(mocks.quotes).not.toHaveBeenCalled()
+    expect(view.find('.month-flow a').exists()).toBe(true)
+  } finally {
+    view.unmount()
+    localStorage.removeItem(key)
+  }
+})
+
+test('rechecks the seven-day threshold and the latest review when resuming across midnight', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-10-31T15:59:59Z'))
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const start = '2026-10-25'
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  const view = mount(HomeView, { global: { plugins: [createPinia()], stubs: { AppNav: true } } })
+  try {
+    await flushPromises()
+    expect(view.find('.trend-wait').exists()).toBe(true)
+    expect(view.find('.home-review').exists()).toBe(false)
+    vi.setSystemTime(new Date('2026-10-31T16:00:01Z'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(view.find('.trend-wait').exists()).toBe(false)
+    expect(view.get('.home-review').text()).toContain('10 月积累回顾')
+    expect(mocks.ledger).toHaveBeenCalledTimes(2)
+  } finally {
+    view.unmount()
+    visibility.mockRestore()
+    vi.useRealTimers()
+  }
+})

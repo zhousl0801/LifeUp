@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
 import { formatSignedMoney } from '../utils/format'
 import { chartFontSize, chartTheme } from '../utils/chartTheme'
@@ -125,7 +126,7 @@ function axisInterval(): number {
   return props.range === 'month' ? 3 : 6
 }
 
-useEChart(container, buildOption, {
+const { failed, retry } = useEChart(container, buildOption, {
   watchSources: () => [props.points, props.points.length, props.range, amountsMasked.value],
   resizeOnUpdate: true
 })
@@ -133,7 +134,8 @@ useEChart(container, buildOption, {
 
 <template>
   <p v-if="amountsMasked" class="chart-placeholder">收益走势已隐藏</p>
-  <div v-show="!amountsMasked" ref="container" :data-range="range" class="fund-return-chart" role="img" :aria-label="chartLabel" />
+  <InlineRetry v-else-if="failed" class="chart-retry" @retry="retry">图表加载失败</InlineRetry>
+  <div v-show="!amountsMasked && !failed" ref="container" :data-range="range" class="fund-return-chart" role="img" :aria-label="chartLabel" />
 </template>
 
 <style scoped>

@@ -138,3 +138,13 @@ test('charts switch both palette axes and retain the hero axis and grid treatmen
     initializeTheme()
   }
 })
+
+test.each(modes)('binance %s small financial text and links retain contrast', scheme => {
+  const palette = tokens('binance', scheme)
+  for (const [ink, surface] of [['finance-gain-on-hero', 'bg-subtle'], ['finance-loss-on-hero', 'bg-subtle'], ['text-link', 'bg-surface']] as const) {
+    const color = palette.get('--color-' + ink)!
+    const resolved = color.replace(/var\((--color-[\w-]+)\)/, (_, token) => palette.get(token)!)
+    const values = [resolved, palette.get('--color-' + surface)!].map(relativeLuminance)
+    expect((Math.max(...values) + .05) / (Math.min(...values) + .05)).toBeGreaterThanOrEqual(4.5)
+  }
+})

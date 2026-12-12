@@ -2,7 +2,7 @@
 import MonthlyReviewSheet from './MonthlyReviewSheet.vue'
 import { computed } from 'vue'
 import type { CapitalActualMonth } from '../types/capital'
-import { amountTone, MaskedMoney, formatMoney, formatSignedMoney } from '../utils/format'
+import { amountTone, MaskedMoney, formatMoney, formatSignedMoney, subtractAmounts } from '../utils/format'
 
 const props = defineProps<{
   actual: CapitalActualMonth
@@ -20,7 +20,7 @@ const difference = computed(() => {
     return null
   }
 
-  return props.actual.comparableChange - props.actual.expectedNetDeposit
+  return subtractAmounts(props.actual.comparableChange, props.actual.expectedNetDeposit)
 })
 
 const actualText = computed(() => {
@@ -45,7 +45,7 @@ const diffText = computed(() => {
   const direction = difference.value >= 0 ? '多' : '少'
   const amount = props.amountsMasked ? '••••' : formatMoney(Math.abs(difference.value))
 
-  return `比假设${direction} ${amount}，${props.actual.note ?? '主要来自本月投资市值变动'}`
+  return `比假设${direction} ${amount}${props.actual.note ? '，' + props.actual.note : ''}`
 })
 const fireExpense = computed(() => {
   const expense = props.actual.actualExpense
@@ -75,7 +75,7 @@ const fireExpense = computed(() => {
     <div class="actual">
       <div>
         <span class="k">同口径资产变化</span>
-        <b class="v" :class="amountTone(actual.comparableChange)">{{ actualText }}</b>
+        <b class="v" :class="amountsMasked ? '' : amountTone(actual.comparableChange)">{{ actualText }}</b>
       </div>
       <div>
         <span class="k">按假设应净积累</span>

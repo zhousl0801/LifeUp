@@ -402,14 +402,14 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
           <span class="hero-metric-label">
             {{ periodLabel }}{{ mode === 'income' ? '收入' : mode === 'balance' ? '结余' : '支出' }}
           </span>
-          <span v-if="comparisonBadge" class="delta-pill" :class="`tone-${comparisonBadge.tone}`">
+          <span v-if="comparisonBadge && !amountsMasked" class="delta-pill" :class="`tone-${comparisonBadge.tone}`">
             {{ comparisonBadge.text }}
           </span>
         </div>
 
-        <strong class="hero-metric-value" :class="{ income: mode === 'income' || (mode === 'balance' && surplus > 0), negative: mode === 'balance' && surplus < 0 }">
-          <template v-if="mode === 'balance' && surplus > 0">+</template>
-          <template v-else-if="mode === 'balance' && surplus < 0">−</template>
+        <strong class="hero-metric-value" :class="{ income: mode === 'income' || (!amountsMasked && mode === 'balance' && surplus > 0), negative: !amountsMasked && mode === 'balance' && surplus < 0 }">
+          <template v-if="!amountsMasked && mode === 'balance' && surplus > 0">+</template>
+          <template v-else-if="!amountsMasked && mode === 'balance' && surplus < 0">−</template>
           <MoneyAmount :value="Math.abs(activeTotal)" />
         </strong>
 
@@ -577,7 +577,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
                   </span>
                   <span class="sub-name">{{ child.category }}</span>
                   <span class="sub-meta">{{ child.count }} 笔 · {{ child.share.toFixed(1) }}%</span>
-                  <b class="sub-amount">¥{{ formatMoney(child.amount) }}</b>
+                  <b class="sub-amount">{{ maskMoney(child.amount) }}</b>
                 </button>
               </div>
             </Transition>
@@ -614,7 +614,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
             <small>{{ entry.category }} · {{ entry.businessDate.slice(5) }}</small>
           </span>
           <b :class="{ income: entry.kind === 'income' }">
-            {{ entry.kind === 'income' ? '+' : '−' }}¥{{ formatMoney(entry.amount) }}
+            {{ amountsMasked ? '••••' : (entry.kind === 'income' ? '+' : '−') + maskMoney(entry.amount) }}
           </b>
         </button>
       </div>
@@ -665,7 +665,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
             <small>{{ entry.businessDate }}{{ entry.note?.trim() && entry.note.trim() !== entry.category ? ` · ${entry.category}` : '' }}</small>
           </span>
           <b :class="{ income: entry.kind === 'income' }">
-            {{ entry.kind === 'income' ? '+' : '−' }}¥{{ formatMoney(entry.amount) }}
+            {{ amountsMasked ? '••••' : (entry.kind === 'income' ? '+' : '−') + maskMoney(entry.amount) }}
           </b>
         </button>
       </div>

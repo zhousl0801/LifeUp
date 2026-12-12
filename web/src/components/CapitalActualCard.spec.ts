@@ -54,3 +54,10 @@ test('compares actual expenses to the FIRE baseline even when amounts are masked
   await view.setProps({ actual: { ...actual, actualExpense: 6200 } })
   expect(view.text()).toContain('高于 FIRE 基准')
 })
+
+test('never guesses the reason for the monthly difference', () => {
+  const view = mount(CapitalActualCard, { props: { actual: { ...actual, marketValueChange: null }, amountsMasked: false } })
+  expect(view.text()).toContain('少 3,600.00')
+  expect(view.text()).not.toContain('主要来自')
+  view.unmount()
+})

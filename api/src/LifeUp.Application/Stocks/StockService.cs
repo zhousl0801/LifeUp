@@ -668,7 +668,7 @@ public sealed class StockService
 
             if (batch is null)
             {
-                await _ledgerRepository.SaveChangesAsync(cancellationToken);
+                await _ledgerRepository.SaveQuoteChangesAsync(cancellationToken);
             }
             else
             {
@@ -713,7 +713,7 @@ public sealed class StockService
 
                 try
                 {
-                    await _ledgerRepository.SaveChangesAsync(cancellationToken);
+                    await _ledgerRepository.SaveQuoteChangesAsync(cancellationToken);
                 }
                 catch (ConcurrencyConflictException)
                 {

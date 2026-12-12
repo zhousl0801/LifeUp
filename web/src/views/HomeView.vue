@@ -5,7 +5,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { fetchCategories } from '../api/categories'
 import { fetchAssetTrend, fetchDayChange, fetchMonthChange } from '../api/ledger'
 import { refreshQuotes } from '../api/quotes'
-import { getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
+import { expireMemoryReads, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import MonthlyReviewSheet from '../components/MonthlyReviewSheet.vue'
@@ -20,7 +20,7 @@ import LoadingState from '../components/LoadingState.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import { useHomePreferencesStore } from '../stores/homePreferences'
 import { useLedgerStore } from '../stores/ledger'
-import { addAmounts, amountTone, formatBusinessDate, formatMoney, formatSignedMoney, subtractAmounts, todayInBusinessTimeZone } from '../utils/format'
+import { addAmounts, amountTone, calculatePercent, formatBusinessDate, formatMoney, formatSignedMoney, subtractAmounts, todayInBusinessTimeZone } from '../utils/format'
 import { buildAssetTrend, trendAmountLabel } from '../utils/trend'
 import type { DayInvestmentChange, MonthChange } from '../types/ledger'
 import type { AssetTrend, AssetTrendPoint, TrendRange } from '../types/trend'
@@ -36,8 +36,9 @@ const rangeOptions: { value: TrendRange; label: string }[] = [
 
 const router = useRouter()
 const ledgerStore = useLedgerStore()
-const { overview, isLoading, errorMessage, trendRange, trendCache } = storeToRefs(ledgerStore)
-const today = todayInBusinessTimeZone()
+const { overview, isLoading, errorMessage, lastLoadStatus, trendRange, trendCache } = storeToRefs(ledgerStore)
+const today = ref(todayInBusinessTimeZone())
+const overviewStale = computed(() => !!overview.value && lastLoadStatus.value === 'error')
 const trendPath = (range: TrendRange) => `/api/ledger/trend?range=${range}`
 const cachedTrend = readCachedSnapshot<AssetTrend>(trendPath(trendRange.value))
 if (cachedTrend && !trendCache.value[trendRange.value]) ledgerStore.setTrend(trendRange.value, cachedTrend)
@@ -64,14 +65,14 @@ const quoteError = ref('')
 
 const monthFlow = computed(() => {
   const { income = 0, expense = 0 } = overview.value?.month ?? {}
-  const total = income + expense
+  const total = addAmounts(income, expense)
   const dominant = total === 0 ? undefined
     : income >= expense * 4 ? 'income'
     : expense >= income * 4 ? 'expense' : undefined
 
   return {
-    incomeWidth: total > 0 ? `${income / total * 100}%` : '0%',
-    expenseWidth: total > 0 ? `${expense / total * 100}%` : '0%',
+    incomeWidth: total > 0 ? `${calculatePercent(income, total)}%` : '0%',
+    expenseWidth: total > 0 ? `${calculatePercent(expense, total)}%` : '0%',
     dominant
   }
 })
@@ -81,7 +82,7 @@ const daysRecorded = computed(() => {
     return 0
   }
 
-  return Math.max(0, daysBetween(overview.value.startDate, today))
+  return Math.max(0, daysBetween(overview.value.startDate, today.value))
 })
 
 const trendReady = computed(() => daysRecorded.value >= 7)
@@ -96,7 +97,7 @@ const { ready: rangePillReady, animated: rangePillAnimated, indicatorStyle: rang
   { watchExtra: [overview, trendReady] }
 )
 const trendProgress = computed(() => Math.min(100, Math.round(daysRecorded.value / 7 * 100)))
-const updateDate = computed(() => trend.value?.to ?? today)
+const updateDate = computed(() => overview.value?.asOfDate ?? today.value)
 const totalAmountParts = computed(() => {
   const [integer, fraction = '00'] = formatMoney(overview.value?.totalAssets ?? 0).split('.')
   return { integer: integer ?? '0', fraction }
@@ -113,6 +114,8 @@ const selectedPoint = computed(() => {
 
   return series.points.find((point) => point.date === date) ?? series.latest
 })
+const showTrendDates = computed(() => !trendSelection.value && !overviewStale.value &&
+  selectedPoint.value?.value === overview.value?.totalAssets)
 const activeChange = computed(() => changeScope.value === 'day' ? dayChange.value : monthChange.value)
 const activeChangeError = computed(() =>
   changeScope.value === 'day' ? dayChangeError.value : monthChangeError.value)
@@ -122,7 +125,7 @@ const priorFundDisclosure = computed(() => {
   if (changeScope.value !== 'day') return null
 
   const disclosure = dayChange.value?.priorFundDisclosure
-  if (!disclosure || disclosure.date >= (dayChange.value?.to ?? today)) return null
+  if (!disclosure || disclosure.date >= (dayChange.value?.to ?? today.value)) return null
 
   return disclosure
 })
@@ -180,7 +183,7 @@ const changePercent = computed(() => {
     return null
   }
 
-  return displayedChange.value / change.comparableBase * 100
+  return calculatePercent(displayedChange.value, change.comparableBase)
 })
 
 function daysBetween(from: string, to: string): number {
@@ -282,6 +285,7 @@ async function loadDayChange(): Promise<void> {
     }
   } catch {
     if (sequence === dayChangeSequence) {
+      dayChange.value = null
       dayChangeError.value = '当日变化暂时无法读取，请稍后重试。'
     }
   }
@@ -298,6 +302,7 @@ async function loadMonthChange(): Promise<void> {
     }
   } catch {
     if (sequence === monthChangeSequence) {
+      monthChange.value = null
       monthChangeError.value = '本月变化暂时无法读取，请稍后重试。'
     }
   }
@@ -339,15 +344,31 @@ async function syncQuotes(): Promise<void> {
 
 let active = true
 let hasActivated = false
-onMounted(() => void loadLedger())
+function refreshVisibleLedger() {
+  if (!active || document.visibilityState === 'hidden') return
+
+  const businessDay = todayInBusinessTimeZone()
+  if (businessDay !== today.value) {
+    today.value = businessDay
+    expireMemoryReads()
+    trendSelection.value = null
+  }
+  void loadLedger(true)
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', refreshVisibleLedger)
+  void loadLedger()
+})
 onActivated(() => {
   active = true
-  if (hasActivated) void loadLedger(true)
+  if (hasActivated) refreshVisibleLedger()
   hasActivated = true
 })
 onDeactivated(() => { active = false })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', refreshVisibleLedger)
   trendSequence++
   dayChangeSequence++
   monthChangeSequence++
@@ -380,16 +401,21 @@ onBeforeUnmount(() => {
 
       <section v-else-if="errorMessage" class="hero-error">
         <p>{{ errorMessage }}</p>
-        <LoadingButton class="hero-reload" :loading="isLoading" loading-label="加载中…" @click="loadLedger">重新加载</LoadingButton>
+        <LoadingButton class="hero-reload" :loading="isLoading" loading-label="加载中…" @click="loadLedger()">重新加载</LoadingButton>
       </section>
 
       <template v-else-if="overview">
+        <div v-if="overviewStale" class="overview-stale" role="status">
+          <span>总览未更新，显示上次记录</span>
+          <button type="button" :disabled="isLoading" @click="loadLedger(true)">{{ isLoading ? '读取中…' : '重试' }}</button>
+        </div>
+        <div v-else-if="isLoading" class="overview-stale" role="status">正在更新总览…</div>
         <div class="hero-amount">
           <p class="hero-label">
             {{ overview.coverageComplete ? '总资产' : '已记录资产' }}
             <AmountVisibilityButton />
           </p>
-          <h2 class="hero-value">
+          <h2 class="hero-value" :style="amountsMasked ? undefined : { '--digits': totalAmountParts.integer.length }">
             <template v-if="amountsMasked">
               <span class="currency">¥</span>••••
             </template>
@@ -398,7 +424,7 @@ onBeforeUnmount(() => {
             </template>
           </h2>
 
-          <div class="hero-change-row">
+          <div v-if="!overviewStale" class="hero-change-row">
             <button
               v-if="displayedChange !== null"
               type="button"
@@ -449,8 +475,7 @@ onBeforeUnmount(() => {
               >本月</button>
             </div>
           </div>
-          <MonthlyReviewSheet :ledger="overview" home />
-          <p v-if="changeContextDate" id="hero-change-context" class="hero-change-context">
+          <p v-if="!overviewStale && changeContextDate" id="hero-change-context" class="hero-change-context">
             含 <time :datetime="changeContextDate">{{ formatBusinessDate(changeContextDate) }}</time>净值收益
           </p>
         </div>
@@ -459,15 +484,6 @@ onBeforeUnmount(() => {
           <h2 class="sr-only">资产趋势</h2>
 
           <template v-if="trendReady">
-            <div v-if="trendLoading && (!trend || pendingTrendRange !== trendRange)" class="chart-readout" role="status">
-              正在读取{{ pendingTrendLabel ?? '' }}趋势
-            </div>
-            <div v-else-if="trend" class="chart-readout">
-              <span>{{ selectedPoint ? formatBusinessDate(selectedPoint.date) : '按日重算' }}</span>
-              <b :class="{ faint: !selectedPoint || selectedPoint.value === null }">
-                {{ selectedPoint?.value != null && selectedPoint.source.totalAssets === null ? '已记录资产 ' : '' }}{{ trendAmountLabel(selectedPoint, amountsMasked) }}
-              </b>
-            </div>
             <AssetTrendChart
               v-if="(trend && assetTrendSeries) || (trendLoading && !trendError)"
               :trend="trend"
@@ -478,6 +494,18 @@ onBeforeUnmount(() => {
               @select="selectPoint"
             />
             <p v-else-if="!trendError" class="hero-hint">还没有可展示的趋势数据。</p>
+            <div v-if="trendLoading && (!trend || pendingTrendRange !== trendRange)" class="chart-readout" role="status">
+              正在读取{{ pendingTrendLabel ?? '' }}趋势
+            </div>
+            <div v-else-if="trend" class="chart-readout" :class="{ 'sr-only': showTrendDates }">
+              <span>{{ selectedPoint ? formatBusinessDate(selectedPoint.date) : '按日重算' }}</span>
+              <b :class="{ faint: !selectedPoint || selectedPoint.value === null }">
+                {{ selectedPoint?.value != null && selectedPoint.source.totalAssets === null ? '已记录资产 ' : '' }}{{ trendAmountLabel(selectedPoint, amountsMasked) }}
+              </b>
+            </div>
+            <div v-if="trend && showTrendDates && !trendLoading" class="trend-dates" aria-hidden="true">
+              <span>{{ trend.from }}</span><span>{{ trend.to }}</span>
+            </div>
             <p v-if="trendError" class="hero-hint" role="status">{{ trendError }}</p>
           </template>
 
@@ -517,7 +545,8 @@ onBeforeUnmount(() => {
 
     <template v-if="!errorMessage && overview">
       <section class="month-flow" aria-label="本月收支">
-        <div class="month-flow-values">
+        <p v-if="overviewStale" class="metric-label">截至 {{ formatBusinessDate(updateDate) }}</p>
+        <RouterLink to="/ledger" class="month-flow-values" aria-label="查看账单">
           <div>
             <span class="metric-label"><i class="metric-dot income" />本月收入</span>
             <b class="metric-value"><MoneyAmount :value="overview.month.income" :masked="amountsMasked" /></b>
@@ -526,7 +555,7 @@ onBeforeUnmount(() => {
             <span class="metric-label"><i class="metric-dot expense" />本月支出</span>
             <b class="metric-value"><MoneyAmount :value="overview.month.expense" :masked="amountsMasked" /></b>
           </div>
-        </div>
+        </RouterLink>
         <div class="month-flow-track" :data-dominant="amountsMasked ? undefined : monthFlow.dominant" aria-hidden="true">
           <template v-if="!amountsMasked">
             <span class="month-flow-segment income" :style="{ width: monthFlow.incomeWidth }" />
@@ -540,9 +569,11 @@ onBeforeUnmount(() => {
         <p v-if="!overview.month.hasRecords" class="month-empty">
           本月还没有收支记录。<RouterLink class="text-btn" :to="{ name: 'entry' }">去记一笔 ›</RouterLink>
         </p>
+        <MonthlyReviewSheet v-if="!overviewStale" :ledger="overview" :business-day="today" home />
       </section>
 
       <AssetDistribution
+        v-if="!overviewStale"
         :overview="overview"
         :changes="displayedAssetChanges"
         :comparable="activeChange?.hasComparableData ?? false"
@@ -555,7 +586,8 @@ onBeforeUnmount(() => {
     <AppNav />
 
     <BottomSheet :open="changeSheetOpen" :title="changeSheetTitle" @close="changeSheetOpen = false">
-      <div v-if="activeChange" class="breakdown">
+      <p v-if="overviewStale" class="hint">总览未更新，请重试后查看变化。</p>
+      <div v-else-if="activeChange" class="breakdown">
         <template v-if="activeChange.hasComparableData">
           <template v-if="dayDetailGroups.length">
             <section v-for="group in dayDetailGroups" :key="group.label" class="breakdown-group">
@@ -626,10 +658,13 @@ onBeforeUnmount(() => {
           <b :class="amountsMasked ? '' : amountTone(displayedChange)">{{ amountsMasked ? '••••' : formatSignedMoney(displayedChange) }}</b>
         </div>
         <p v-if="changeContextDate && changePercent !== null" class="sheet-note">变化比例以昨日可比资产为基数。</p>
-        <p class="sheet-note">
+        <p v-if="changeScope === 'month' && activeChange.hasComparableData && activeChange.marketValueChange === null" class="sheet-note">
+          资产范围有变或核对依据不足，暂时无法拆分内部划转和投资收益。
+        </p>
+        <p v-else class="sheet-note">
           {{ changeScope === 'day'
             ? '对比今日与昨日估值。买卖和到账在现金与投资之间划转，公积金提取在公积金与现金之间划转。现金收支只统计实际影响余额的账单。'
-            : '只比较月初和今天都已记录的资产；现金和公积金只算余额变化，基金、股票和贵金属的市值变化算作收益。' }}
+            : '只比较上月末和今天都已记录的资产。新增记录单列，内部划转不计为投资收益。' }}
         </p>
       </div>
       <p v-else class="hint">{{ activeChangeError || '资产变化暂时无法读取。' }}</p>
@@ -640,17 +675,44 @@ onBeforeUnmount(() => {
 <style scoped>
 .home-hero {
   margin: calc(max(20px, var(--app-safe-top)) * -1) calc(var(--page-gutter) * -1) 14px;
-  padding: max(36px, var(--app-safe-top)) var(--page-gutter) 20px;
+  padding: var(--app-safe-top) var(--page-gutter) 10px;
   border-bottom: 1px solid var(--color-hero-border);
   background: var(--color-hero-bg);
   color: var(--color-hero-text);
 }
 
+.overview-stale, .trend-dates {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--color-text-secondary);
+}
+
+.overview-stale {
+  margin-top: var(--space-2);
+  padding-inline: var(--space-3);
+  background: var(--color-brand-soft);
+  color: var(--color-text-primary);
+  border-radius: var(--radius-control);
+}
+
+.trend-dates { min-height: 22px; margin-bottom: 6px; }
+
+.overview-stale button {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  color: inherit;
+  border: 0;
+  background: transparent;
+}
+
 .hero-top {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .hero-brand h1 {
@@ -712,7 +774,8 @@ onBeforeUnmount(() => {
 }
 
 .hero-amount {
-  margin-top: 24px;
+  container-type: inline-size;
+  margin-top: 8px;
 }
 
 .hero-label {
@@ -728,7 +791,7 @@ onBeforeUnmount(() => {
 .tag {
   padding: 2px 7px;
   border-radius: var(--radius-control);
-  background: var(--color-hero-chip);
+  background: transparent;
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
 }
@@ -740,6 +803,7 @@ onBeforeUnmount(() => {
   margin: 10px 0 12px;
   color: var(--color-hero-text);
   font-size: clamp(2.75rem, 13.5vw, 3.5rem);
+  font-size: min(clamp(2.75rem, 13.5vw, 3.5rem), calc(100cqi / (var(--digits, 4) * .56 + 1.55)));
   font-weight: 700;
   font-family: var(--font-numeric);
   letter-spacing: -0.05em;
@@ -751,20 +815,21 @@ onBeforeUnmount(() => {
 .hero-value .currency {
   margin-right: 5px;
   color: var(--color-hero-text-secondary);
-  font-size: 1.5rem;
+  font-size: min(1.5rem, .5em);
   font-weight: 500;
   letter-spacing: 0;
 }
 
 .hero-value .fraction {
   color: var(--color-hero-text-secondary);
-  font-size: 1.625rem;
+  font-size: min(1.625rem, .55em);
   font-weight: 500;
   letter-spacing: -0.02em;
 }
 
 .hero-change-row {
   display: flex;
+  justify-content: space-between;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
@@ -775,11 +840,11 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
-  padding: 7px 12px;
+  min-height: var(--touch-target);
+  padding: 0;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-hero-chip);
+  background: transparent;
   color: var(--color-hero-text-secondary);
   font-size: var(--text-footnote);
   line-height: 1.4;
@@ -831,16 +896,15 @@ onBeforeUnmount(() => {
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-control);
-  background: var(--color-hero-chip);
+  background: transparent;
 }
 
 .scope-pill {
   position: absolute;
-  top: 3px;
   bottom: 3px;
+  height: 2px;
   left: 0;
-  border-radius: var(--radius-control);
-  background: var(--color-hero-active);
+  background: linear-gradient(var(--color-brand), var(--color-brand)) center / 24px 2px no-repeat;
   transform-origin: left center;
   pointer-events: none;
 }
@@ -852,7 +916,8 @@ onBeforeUnmount(() => {
 .change-scope button {
   position: relative;
   z-index: 1;
-  min-height: 30px;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-control);
@@ -974,19 +1039,18 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 2px;
-  margin-top: 12px;
-  padding: 4px;
+  margin-top: 0;
+  padding: 0;
   border-radius: var(--radius-control);
-  background: var(--color-hero-chip);
+  background: transparent;
 }
 
 .range-pill {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
+  bottom: 3px;
+  height: 2px;
   left: 0;
-  border-radius: var(--radius-control);
-  background: var(--color-hero-active);
+  background: linear-gradient(var(--color-brand), var(--color-brand)) center / 24px 2px no-repeat;
   transform-origin: left center;
   pointer-events: none;
 }
@@ -998,7 +1062,7 @@ onBeforeUnmount(() => {
 .range-button {
   position: relative;
   z-index: 1;
-  min-height: 38px;
+  min-height: var(--touch-target);
   padding: 0 6px;
   border: 0;
   border-radius: var(--radius-control);
@@ -1026,8 +1090,8 @@ onBeforeUnmount(() => {
 }
 
 .month-flow {
-  margin-bottom: 18px;
-  padding: var(--card-padding);
+  margin-bottom: var(--space-3);
+  padding: var(--space-4);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-subtle);
@@ -1035,6 +1099,8 @@ onBeforeUnmount(() => {
 
 .month-flow-values {
   display: grid;
+  text-decoration: none;
+  color: inherit;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
@@ -1087,8 +1153,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   overflow: hidden;
-  height: 16px;
-  margin: 14px 0 12px;
+  height: 6px;
+  margin: 10px 0;
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
@@ -1107,7 +1173,7 @@ onBeforeUnmount(() => {
 }
 
 .month-flow-track[data-dominant] .month-flow-segment {
-  height: 6px;
+  height: 3px;
   border-radius: var(--radius-control);
 }
 
@@ -1130,6 +1196,7 @@ onBeforeUnmount(() => {
 
 .month-surplus {
   display: flex;
+  justify-content: space-between;
   align-items: baseline;
   gap: 8px;
   margin: 0;

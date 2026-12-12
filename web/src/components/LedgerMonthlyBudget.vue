@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Decimal from 'decimal.js'
 import { fetchMonthlyBudget, updateMonthlyBudget } from '../api/ledger'
@@ -8,6 +9,7 @@ import { formatMoney, parseAmount, sumAmounts } from '../utils/format'
 import BottomSheet from './BottomSheet.vue'
 import LoadingButton from './LoadingButton.vue'
 
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const props = defineProps<{ month: string; today: string; expense: number | null; compact?: boolean }>()
 const budget = ref<number | null>(null)
 const loading = ref(true)
@@ -31,9 +33,9 @@ const dailyAllowance = computed(() => {
   const daysLeft = lastDay - Number(props.today.slice(-2)) + 1
   return new Decimal(Math.max(remaining.value, 0)).div(daysLeft)
 })
-const budgetAmount = computed(() => '¥' + formatMoney(budget.value))
+const budgetAmount = computed(() => maskMoney(budget.value))
 const compactMoney = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
-const ringAmount = computed(() => budget.value !== null && budget.value >= 100000
+const ringAmount = computed(() => !amountsMasked.value && budget.value !== null && budget.value >= 100000
   ? '¥' + compactMoney.format(budget.value)
   : budgetAmount.value)
 let loadSequence = 0
@@ -121,7 +123,7 @@ onBeforeUnmount(() => {
         </span>
         <span class="budget-compact-text">
           <span>预算已用 {{ progressLabel || '0%' }}</span>
-          <small v-if="remaining !== null">{{ remaining < 0 ? '超支' : '剩' }} ¥{{ formatMoney(Math.abs(remaining)) }} ›</small>
+          <small v-if="remaining !== null">{{ remaining < 0 ? '超支' : '剩' }} {{ maskMoney(Math.abs(remaining)) }} ›</small>
         </span>
       </button>
       <button v-else type="button" class="budget-compact-set" @click="edit">设置本月预算 ›</button>
@@ -148,10 +150,10 @@ onBeforeUnmount(() => {
     <div class="budget-copy">
       <slot />
       <small v-if="remaining !== null" class="budget-remaining" :class="{ over: remaining < 0 }">
-        {{ remaining < 0 ? '超出预算' : '剩余预算' }} ¥{{ formatMoney(Math.abs(remaining)) }}
+        {{ remaining < 0 ? '超出预算' : '剩余预算' }} {{ maskMoney(Math.abs(remaining)) }}
       </small>
       <small v-if="remaining !== null" class="budget-daily">
-        每日可花 {{ dailyAllowance === null ? '—' : '¥' + formatMoney(dailyAllowance) }}
+        每日可花 {{ dailyAllowance === null ? '—' : amountsMasked ? '••••' : '¥' + formatMoney(dailyAllowance) }}
       </small>
     </div>
     <div v-if="loadError" class="budget-retry">

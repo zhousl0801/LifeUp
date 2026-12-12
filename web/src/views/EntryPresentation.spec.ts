@@ -1,3 +1,5 @@
+import { createPinia } from 'pinia'
+import { useHomePreferencesStore } from '../stores/homePreferences'
 import { ApiError } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -280,4 +282,25 @@ test('shows one network toast and retains the entry and request ID for retry', a
   expect(mocks.create).toHaveBeenCalledTimes(2)
   expect(mocks.create.mock.calls[1]?.[0]).toEqual(firstInput)
   view.unmount()
+})
+
+test('entry privacy toggles the calculation without changing the draft', async () => {
+  const pinia = createPinia()
+  const view = mount(EntryView, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    await view.get('.category-tile').trigger('click')
+    const selected = view.get('.category-tile.active').text()
+    await view.get('.keypad button').trigger('click')
+    expect(view.get('.amount-expression').text()).toBe('••••')
+    await view.get('[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.get('.amount-expression').text()).toBe('7')
+    expect(useHomePreferencesStore(pinia).amountsMasked).toBe(false)
+    await view.get('[aria-label="隐藏所有页面金额"]').trigger('click')
+    expect(view.get('.amount-display').text()).not.toContain('7')
+    expect(view.get('.category-tile.active').text()).toBe(selected)
+    expect(mocks.create).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
 })

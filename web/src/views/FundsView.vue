@@ -31,6 +31,7 @@ import MoneyAmount from '../components/MoneyAmount.vue'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingState from '../components/LoadingState.vue'
 import BackButton from '../components/BackButton.vue'
+import InlineRetry from '../components/InlineRetry.vue'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
 import InvestmentHeroMetrics from '../components/InvestmentHeroMetrics.vue'
 import LoadingButton from '../components/LoadingButton.vue'
@@ -113,6 +114,8 @@ const { amountsMasked, maskMoney, maskSignedMoney } = useAmountPrivacy()
 const overview = ref<FundOverview | null>(readCachedSnapshot<FundOverview>('/api/ledger/funds') ?? null)
 const isLoading = ref(false)
 const errorMessage = ref('')
+const quoteRefreshError = ref('')
+const overviewStale = ref(false)
 const quoteRefreshing = ref(false)
 const quoteStatus = ref<QuoteStatus | null>(null)
 let quoteStatusTimer: ReturnType<typeof setInterval> | null = null
@@ -614,6 +617,7 @@ async function loadOverview(fresh = false): Promise<void> {
 
   try {
     overview.value = fresh ? await fetchFundOverview({ fresh: true }) : await fetchFundOverview()
+    overviewStale.value = false
     ensureActiveGroup()
 
     if (!form.positionId && sheet.value !== 'opening' && overview.value.positions.length > 0) {
@@ -626,7 +630,10 @@ async function loadOverview(fresh = false): Promise<void> {
       return
     }
 
-    if (overview.value) return
+    if (overview.value) {
+      overviewStale.value = true
+      return
+    }
     errorMessage.value = getApiErrorMessage(error, '基金数据加载失败，请重试。')
   } finally {
     isLoading.value = false
@@ -659,13 +666,14 @@ async function syncQuotes(): Promise<void> {
   if (isUpdating.value || !overview.value) return
 
   quoteRefreshing.value = true
+  quoteRefreshError.value = ''
   try {
     const run = await refreshQuotes('funds')
     await Promise.all([loadOverview(), loadQuoteStatus(false)])
-    if (!overview.value) return
+    if (!overview.value || overviewStale.value) return
 
     if (run.fundFailed > 0) {
-      toast.info(`刷新完成：成功 ${run.fundSucceeded}，失败 ${run.fundFailed}`)
+      quoteRefreshError.value = `${run.fundFailed} 项基金行情刷新失败`
     } else if (run.fundSucceeded === 0) {
       toast.info('暂无可刷新行情')
     } else if (run.updated === 0) {
@@ -674,7 +682,7 @@ async function syncQuotes(): Promise<void> {
       toast.success(`已更新 ${run.updated} 项行情`)
     }
   } catch (error) {
-    toast.error(getApiErrorMessage(error, '行情刷新失败'))
+    quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
   } finally {
     quoteRefreshing.value = false
   }
@@ -1541,6 +1549,11 @@ function goBack(): void {
           </p>
         </div>
       </section>
+
+      <InlineRetry v-if="overviewStale && !isLoading" @retry="loadOverview(true)">持仓未更新，显示上次记录</InlineRetry>
+      <InlineRetry v-else-if="!isUpdating && (quoteRefreshError || hasQuoteError)" class="quote-retry" @retry="syncQuotes">
+        {{ quoteRefreshError || '部分基金行情刷新失败' }}
+      </InlineRetry>
 
       <div class="funds-quick-actions" :class="{ 'has-positions': overview.positions.length > 0 }">
         <template v-if="overview.positions.length">

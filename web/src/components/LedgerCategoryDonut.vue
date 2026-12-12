@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { computed, ref } from 'vue'
 import type { ECharts } from 'echarts/core'
 import type { EChartsOption } from 'echarts'
+import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
 import { isReducedMotion } from '../composables/useReducedMotion'
 import { formatMoney } from '../utils/format'
@@ -15,6 +17,7 @@ export interface DonutSlice {
   color: string
 }
 
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const props = defineProps<{
   slices: DonutSlice[]
   total: number
@@ -102,7 +105,7 @@ function handleInit(chart: ECharts): void {
   })
 }
 
-useEChart(container, buildOption, {
+const { failed, retry } = useEChart(container, buildOption, {
   watchSources: () => [displaySlices.value, props.activeCategory],
   onInit: handleInit
 })
@@ -110,16 +113,17 @@ useEChart(container, buildOption, {
 
 <template>
   <div class="donut-layout">
-    <div class="donut-stage">
+    <InlineRetry v-if="failed" class="chart-retry" @retry="retry">图表加载失败</InlineRetry>
+    <div v-show="!failed" class="donut-stage">
       <div
         ref="container"
         class="donut-canvas"
         role="img"
-        :aria-label="`${title}构成环形图，合计 ${formatMoney(total)} 元`"
+        :aria-label="amountsMasked ? title + '构成环形图，金额已隐藏' : `${title}构成环形图，合计 ${formatMoney(total)} 元`"
       />
       <div class="donut-center">
         <span>{{ activeSlice ? activeSlice.category : title }}</span>
-        <b>¥{{ formatMoney(activeSlice ? activeSlice.amount : total) }}</b>
+        <b>{{ maskMoney(activeSlice ? activeSlice.amount : total) }}</b>
         <small v-if="activeSlice">{{ activeSlice.share.toFixed(1) }}%</small>
       </div>
     </div>

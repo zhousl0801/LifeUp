@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Decimal from 'decimal.js'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import AppIcon from './AppIcon.vue'
@@ -140,6 +141,16 @@ function amountLabel(row: DistributionRow, masked = false): string {
   return masked ? MaskedMoney : `¥${formatMoney(row.amount)}`
 }
 
+function cardAmountLabel(row: DistributionRow): string {
+  if (props.amountsMasked || !row.configured || row.amount === null || Math.abs(row.amount) < 1_000_000) {
+    return amountLabel(row, props.amountsMasked)
+  }
+
+  const useYi = Math.abs(row.amount) >= 100_000_000
+  const value = new Decimal(row.amount).div(useYi ? 100_000_000 : 10_000).toDecimalPlaces(2)
+  return `约¥${value}${useYi ? '亿' : '万'}`
+}
+
 function changeLabel(row: DistributionRow, showPeriod = true): string {
   if (row.notHeld) {
     return '不持有'
@@ -195,11 +206,11 @@ function changeTone(row: DistributionRow): string {
           <div class="card-heading">
             <h3><AppIcon :name="row.icon" />{{ row.label }}</h3>
             <div v-if="row.configured && !row.notHeld && row.percent !== null" class="card-share">
-              <span>资产占比</span>
+              <span class="sr-only">资产占比</span>
               <strong>{{ amountsMasked ? '••••' : `${row.percent.toFixed(1)}%` }}</strong>
             </div>
           </div>
-          <strong class="card-balance">{{ amountLabel(row, amountsMasked) }}</strong>
+          <strong class="card-balance">{{ cardAmountLabel(row) }}</strong>
           <div class="card-footer">
             <div
               v-if="row.configured && !row.notHeld"
@@ -216,8 +227,12 @@ function changeTone(row: DistributionRow): string {
                 <span>{{ changePercentLabel(row) }}</span>
               </template>
             </div>
-            <RouterLink v-if="!row.notHeld" :to="row.to" class="card-link">
-              {{ row.configured ? '详情' : '录入' }} <AppIcon name="chevron" />
+            <RouterLink
+              :to="row.to"
+              class="card-link"
+              :aria-label="row.configured ? `查看${row.label}详情，${amountLabel(row, amountsMasked)}` : `录入${row.label}`"
+            >
+              <span :class="{ 'sr-only': row.configured }">{{ row.configured ? '详情' : '录入' }}</span> <AppIcon name="chevron" />
             </RouterLink>
           </div>
         </div>
@@ -358,6 +373,7 @@ function changeTone(row: DistributionRow): string {
 
 .card-content {
   position: relative;
+  container-type: inline-size;
   display: grid;
   grid-template-rows: auto auto 1fr;
   gap: 5px;
@@ -378,7 +394,8 @@ function changeTone(row: DistributionRow): string {
 }
 
 .card-heading {
-  align-items: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .card-heading h3 {
@@ -407,33 +424,16 @@ function changeTone(row: DistributionRow): string {
   height: 18px;
 }
 
-.card-share {
-  display: grid;
-  justify-items: end;
-  gap: 2px;
-  flex-shrink: 0;
-  font-size: .6875rem;
-  color: var(--color-asset-card-note);
-}
-
 .card-share strong {
-  color: var(--card-accent);
-  font-size: 1.0625rem;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-
-.distribution-card:first-child .card-share {
+  color: var(--color-asset-card-note);
   font-size: .75rem;
-}
-
-.distribution-card:first-child .card-share strong {
-  font-size: 1.25rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .card-balance {
   font-family: var(--font-numeric);
-  font-size: clamp(1.0625rem, 4.4vw, 1.25rem);
+  font-size: clamp(.875rem, 13.4cqi, 1.25rem);
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
   white-space: nowrap;
@@ -495,7 +495,13 @@ function changeTone(row: DistributionRow): string {
   height: 14px;
 }
 
-.card-link:focus-visible {
+.card-link::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.distribution-card:has(.card-link:focus-visible) {
   outline: 2px solid var(--card-accent);
   outline-offset: 2px;
 }

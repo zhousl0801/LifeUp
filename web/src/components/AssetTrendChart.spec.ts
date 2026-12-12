@@ -122,3 +122,17 @@ test('defers the chart runtime until the placeholder enters the viewport', async
     vi.unstubAllGlobals()
   }
 })
+
+test('offers a local retry when loading the chart runtime fails', async () => {
+  runtime.load.mockRejectedValueOnce(new Error('chunk')).mockResolvedValueOnce({ init: () => chart })
+  const view = mount(AssetTrendChart, { props: { trend: null } })
+  try {
+    await vi.waitFor(() => expect(view.text()).toContain('重试'))
+    await view.get('button').trigger('click')
+    await flushPromises()
+    expect(view.find('button').exists()).toBe(false)
+    expect(view.get('[role=img]').attributes('aria-busy')).toBe('false')
+  } finally {
+    view.unmount()
+  }
+})

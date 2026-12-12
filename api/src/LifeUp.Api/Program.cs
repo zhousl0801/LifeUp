@@ -39,8 +39,17 @@ builder.Services.AddResponseCompression(options =>
 builder.Services.Configure<BrotliCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
 builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
 builder.Services.AddOpenApi();
-builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-    policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+if (allowedOrigins.Contains("*"))
+{
+    throw new InvalidOperationException("Cors:AllowedOrigins 必须指定具体来源，不能使用通配符。");
+}
+
+if (allowedOrigins.Length > 0)
+{
+    builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+        policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+}
 
 var connectionString = builder.Configuration.GetConnectionString("Default");
 
@@ -137,7 +146,11 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-app.UseCors();
+if (allowedOrigins.Length > 0)
+{
+    app.UseCors();
+}
+
 app.UseDefaultFiles();
 var staticFileOptions = new StaticFileOptions
 {

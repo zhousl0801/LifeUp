@@ -23,6 +23,8 @@ public sealed class LedgerRepository : ILedgerRepository
 
     public long CacheVersion => _replayCache.Version;
 
+    public long ValuationCacheVersion => _replayCache.ValuationVersion;
+
     public async Task<IReadOnlyList<HistoryAuditDto>> GetHistoryAuditAsync(Guid ledgerId, CancellationToken cancellationToken)
     {
         return await _dbContext.MutationReceipts.AsNoTracking().Where(receipt => receipt.LedgerId == ledgerId && receipt.Operation == "history.change")
@@ -295,38 +297,14 @@ public sealed class LedgerRepository : ILedgerRepository
         DateOnly through,
         CancellationToken cancellationToken)
     {
-        return ReadSnapshotAsync(token => ReadCashSnapshotAsync(from, through, token), cancellationToken);
+        return _dbContext.ReadSnapshotAsync(token => ReadCashSnapshotAsync(from, through, token), cancellationToken);
     }
 
     public Task<ProvidentReadSnapshot?> GetProvidentReadSnapshotAsync(
         DateOnly through,
         CancellationToken cancellationToken)
     {
-        return ReadSnapshotAsync(token => ReadProvidentSnapshotAsync(through, token), cancellationToken);
-    }
-
-    private async Task<T> ReadSnapshotAsync<T>(Func<CancellationToken, Task<T>> readAsync, CancellationToken cancellationToken)
-    {
-        if (!_dbContext.Database.IsRelational())
-        {
-            return await readAsync(cancellationToken);
-        }
-
-        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
-        return await executionStrategy.ExecuteAsync(async token =>
-        {
-            await using var transaction = await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.RepeatableRead, token);
-
-            if (_dbContext.Database.IsNpgsql())
-            {
-                await _dbContext.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", token);
-            }
-
-            var snapshot = await readAsync(token);
-            await transaction.CommitAsync(token);
-            return snapshot;
-        }, cancellationToken);
+        return _dbContext.ReadSnapshotAsync(token => ReadProvidentSnapshotAsync(through, token), cancellationToken);
     }
 
     private async Task<ProvidentReadSnapshot?> ReadProvidentSnapshotAsync(DateOnly through, CancellationToken cancellationToken)
@@ -824,6 +802,24 @@ public sealed class LedgerRepository : ILedgerRepository
             .SingleOrDefaultAsync(
                 transaction => transaction.LedgerId == ledgerId && transaction.RequestId == requestId,
                 cancellationToken);
+    }
+
+    public async Task SaveQuoteChangesAsync(CancellationToken cancellationToken)
+    {
+        // 同价也可能补齐昨收或产生其他变更，按实际写入字段判断，不能只看取价结果的 Updated。
+        var onlySyncStatus = _dbContext.ChangeTracker.Entries()
+            .Where(entry => entry.State != EntityState.Unchanged)
+            .All(entry => entry.State == EntityState.Modified
+                && entry.Entity is FundPosition or GoldHolding or StockPosition
+                && entry.Properties.Where(property => property.IsModified)
+                    .All(property => property.Metadata.Name is nameof(FundPosition.LastQuoteAttemptAt)
+                        or nameof(FundPosition.LastQuoteSource)
+                        or nameof(FundPosition.LastQuoteError)
+                        or nameof(FundPosition.UpdatedAt)
+                        or nameof(FundPosition.Version)));
+
+        await SaveChangesCoreAsync(cancellationToken);
+        _replayCache.Invalidate(valuationChanged: !onlySyncStatus);
     }
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken)

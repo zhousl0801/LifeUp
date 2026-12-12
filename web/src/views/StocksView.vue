@@ -15,6 +15,7 @@ import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
 import MoneyAmount from '../components/MoneyAmount.vue'
 import BackButton from '../components/BackButton.vue'
+import InlineRetry from '../components/InlineRetry.vue'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
 import InvestmentHeroMetrics from '../components/InvestmentHeroMetrics.vue'
 import LoadingButton from '../components/LoadingButton.vue'
@@ -70,6 +71,8 @@ const overview = ref<StockOverview | null>(readCachedSnapshot<StockOverview>('/a
 const referenceQuote = ref<{ price: number; date: string; publiclyQuoted: boolean } | null>(null)
 let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined
 const isLoading = ref(false)
+const quoteRefreshError = ref('')
+const overviewStale = ref(false)
 const isRefreshing = ref(false)
 const errorMessage = ref('')
 const sheet = ref<SheetKind | null>(null)
@@ -373,6 +376,7 @@ async function loadOverview(silent = false): Promise<StockOverview | null> {
     const data = await fetchStockOverview()
     if (unmounted || sequence !== overviewSequence) return null
     overview.value = data
+    overviewStale.value = false
     const updated = data.positions.find((position) => position.id === selectedPosition.value?.id)
     if (updated) selectedPosition.value = updated
     return data
@@ -383,7 +387,10 @@ async function loadOverview(silent = false): Promise<StockOverview | null> {
       return null
     }
 
-    if (silent || overview.value) return null
+    if (silent || overview.value) {
+      overviewStale.value = !!overview.value
+      return null
+    }
     errorMessage.value = getApiErrorMessage(error, '股票数据加载失败，请重试。')
     return null
   } finally {
@@ -402,8 +409,9 @@ async function refreshOnEnter(): Promise<void> {
   try {
     const result = await refreshStockQuotes()
     if (!unmounted && result?.updated > 0) await loadOverview(true)
-  } catch {
-    // Keep the current portfolio available during background failures.
+    if (result?.failed > 0) quoteRefreshError.value = `${result.failed} 项股票行情刷新失败`
+  } catch (error) {
+    quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
   } finally {
     isRefreshing.value = false
   }
@@ -415,6 +423,7 @@ async function refreshQuotes(): Promise<void> {
   }
 
   isRefreshing.value = true
+  quoteRefreshError.value = ''
   errorMessage.value = ''
 
   try {
@@ -422,7 +431,7 @@ async function refreshQuotes(): Promise<void> {
     if (!await loadOverview()) return
 
     if (result.failed > 0) {
-      toast.info(`刷新完成：成功 ${result.succeeded}，失败 ${result.failed}`)
+      quoteRefreshError.value = `${result.failed} 项股票行情刷新失败`
     } else if (result.succeeded === 0) {
       toast.info('暂无可刷新行情')
     } else if (result.updated === 0) {
@@ -431,7 +440,7 @@ async function refreshQuotes(): Promise<void> {
       toast.success(`已更新 ${result.updated} 只股票行情`)
     }
   } catch (error) {
-    toast.error(getApiErrorMessage(error, '行情刷新失败，请稍后重试。'))
+    quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
   } finally {
     isRefreshing.value = false
   }
@@ -910,22 +919,27 @@ function goBack(): void {
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance"><span class="hero-currency">¥</span><MoneyAmount :value="overview.totalValue" prefix="" /></h2>
-        <p class="hero-meta">
-          持有 {{ activePositions.length }} 只
-          <template v-if="latestQuoteDate"> · 行情 {{ formatBusinessDate(latestQuoteDate) }}</template>
-          <template v-if="overview.todayProfit !== null && !overview.todayProfitComplete"> · 今日盈亏为估算</template>
-        </p>
         <InvestmentHeroMetrics
           :daily-profit="heroDailyProfit"
           :daily-rate="totalTodayPercent"
           :total-profit="totalProfit"
           :total-rate="totalRate"
         />
+        <p class="hero-meta">
+          持有 {{ activePositions.length }} 只
+          <template v-if="latestQuoteDate"> · 行情 {{ formatBusinessDate(latestQuoteDate) }}</template>
+          <template v-if="overview.todayProfit !== null && !overview.todayProfitComplete"> · 今日盈亏为估算</template>
+        </p>
         <p v-if="quoteSummary.partialQuotes" class="hero-foot">
           {{ latestQuoteDate ? '今日盈亏仅统计最新行情日，含部分行情' : '暂缺可汇总的今日盈亏行情' }}
         </p>
         <p class="hero-foot">可用现金 {{ maskMoney(overview.cashBalance) }}</p>
       </section>
+
+      <InlineRetry v-if="overviewStale" @retry="loadOverview()">持仓未更新，显示上次记录</InlineRetry>
+      <InlineRetry v-else-if="quoteRefreshError && !isRefreshing" class="quote-retry" @retry="refreshQuotes">
+        {{ quoteRefreshError }}
+      </InlineRetry>
 
       <div class="stock-actions">
         <button ref="hero-buy" type="button" class="action-primary" @click="openSheet('buy')">买入</button>

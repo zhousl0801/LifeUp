@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { defaultEntryPageSize, entryPeriodPath, entryStatsPath, fetchEntryPeriod, fetchEntryStats } from '../api/entries'
@@ -512,6 +513,7 @@ function openEntry(entryId?: string): void {
         <strong>{{ periodLabel }}</strong>
         <button type="button" aria-label="下一周期" :disabled="!canGoNext" @click="shiftPeriod(1)">›</button>
       </div>
+      <AmountVisibilityButton />
       <RouterLink class="round-tool ledger-settings" :to="{ name: 'categories' }" aria-label="分类设置"><AppIcon name="settings" /></RouterLink>
     </header>
 
@@ -639,8 +641,8 @@ function openEntry(entryId?: string): void {
           <span>{{ formatBusinessDateWithWeekday(group.date) }}</span>
           <span class="day-totals">
             <template v-if="summary && summary.entries.length < summary.totalCount">已显示小计 · </template>
-            <template v-if="group.income">收入 {{ formatMoney(group.income) }}</template>
-            <template v-if="group.expense">支出 {{ formatMoney(group.expense) }}</template>
+            <template v-if="group.income">收入 {{ amountsMasked ? '••••' : formatMoney(group.income) }}</template>
+            <template v-if="group.expense">支出 {{ amountsMasked ? '••••' : formatMoney(group.expense) }}</template>
           </span>
         </header>
         <div class="day-card">
@@ -727,8 +729,19 @@ function openEntry(entryId?: string): void {
 }
 .day-group.is-refreshing { opacity: 0.72; }
 .ledger-heading, .calendar-heading { display: flex; align-items: center; gap: 8px; }
-.ledger-heading { justify-content: space-between; margin-bottom: 14px; }
-.ledger-heading .period-nav strong { font-size: var(--text-title3); }
+.ledger-heading { justify-content: space-between; gap: var(--space-3); margin-bottom: 14px; }
+.ledger-heading .period-nav { min-width: 0; }
+.ledger-heading .period-nav strong {
+  font-size: clamp(15px, 4.8vw, var(--text-title3));
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
+.ledger-heading .period-nav button { flex-shrink: 0; }
+@media (max-width: 365px) {
+  .ledger-heading, .ledger-heading .period-nav { gap: 0; }
+  .ledger-heading .period-nav strong { font-size: var(--text-footnote); }
+}
 .round-tool {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-width: var(--touch-target); min-height: var(--touch-target); border: 0;
@@ -755,7 +768,7 @@ function openEntry(entryId?: string): void {
 .toolbar-views { display: flex; align-items: center; gap: 4px; }
 .view-pill {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--radius-pill);
+  min-height: var(--touch-target); padding: 0 10px; border: 0; border-radius: var(--radius-pill);
   background: var(--color-bg-subtle); color: var(--color-text-secondary);
   font-size: var(--text-caption); font-weight: 600; white-space: nowrap;
   transition:
@@ -771,6 +784,12 @@ function openEntry(entryId?: string): void {
 }
 .calendar-heading { margin-bottom: 8px; }
 .calendar-heading strong { display: flex; gap: 6px; align-items: center; margin-right: auto; }
+@media (max-width: 365px) {
+  .view-pill .app-icon { display: none; }
+  .view-pill { justify-content: center; min-width: var(--touch-target); padding-inline: 6px; }
+  .calendar-heading strong { font-size: var(--text-subhead); }
+}
+
 .calendar-heading .round-tool { background: var(--color-bg-subtle); }
 .calendar-heading .round-tool[aria-pressed='true'] { background: color-mix(in srgb, var(--ledger-accent) 15%, var(--color-bg-surface)); }
 

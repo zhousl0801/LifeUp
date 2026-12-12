@@ -1,3 +1,5 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using LifeUp.Application.Backup;
 using LifeUp.Application.Ledgers;
 using LifeUp.Domain.Ledgers;
@@ -12,6 +14,52 @@ public sealed class BackupPostgresTests
 {
     private static readonly DateOnly Today = new(2026, 10, 21);
     private static readonly BusinessDateProvider Dates = new(new FixedTimeProvider(new(2026, 10, 21, 2, 0, 0, TimeSpan.Zero)));
+
+    [PostgresFact]
+    public async Task ExportDuringEntryCommitKeepsCashAndEntriesInOneRestorableSnapshot()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var writer = database.CreateContext();
+        var repository = new LedgerRepository(writer);
+        await new LedgerService(repository, Dates).InitializeAsync(new(Today, 10000m), CancellationToken.None);
+        var interceptor = new CommitBeforeEntries(new LedgerEntryService(repository, Dates));
+        await using var reader = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(database.ConnectionString, options => options.EnableRetryOnFailure())
+            .AddInterceptors(interceptor).Options);
+        var service = new BackupService(reader, Dates);
+
+        var snapshot = await service.ExportAsync(CancellationToken.None);
+        Assert.NotNull(snapshot);
+        Assert.True(interceptor.Committed);
+        Assert.Equal(10000m, snapshot.CashAccount.Balance);
+        Assert.Empty(snapshot.Entries);
+        Assert.Equal(10150m, (await reader.CashAccounts.AsNoTracking().SingleAsync()).Balance);
+        var validation = await service.ValidateAsync(snapshot, CancellationToken.None);
+        Assert.True(validation.IsValid, string.Join(" ", validation.Errors));
+        await service.RestoreAsync(new(snapshot, validation.ValidationToken!, true), CancellationToken.None);
+        Assert.Empty(await reader.LedgerEntries.AsNoTracking().ToListAsync());
+        Assert.Equal(10000m, (await reader.CashAccounts.AsNoTracking().SingleAsync()).Balance);
+    }
+
+    private sealed class CommitBeforeEntries(LedgerEntryService entries) : DbCommandInterceptor
+    {
+        public bool Committed { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Committed && command.CommandText.Contains("FROM ledger_entries", StringComparison.Ordinal))
+            {
+                var saved = await entries.CreateAsync(
+                    new(LedgerEntryKind.Income, "工资", 150m, Today, null, Guid.NewGuid()), cancellationToken);
+                Assert.NotNull(saved.Result);
+                Committed = true;
+            }
+
+            return result;
+        }
+    }
 
     [PostgresFact]
     public async Task BadgeBackup_RoundTripsJsonbAndRestoresOlderBackupWithEmptyRules()

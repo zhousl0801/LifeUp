@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { useHomePreferencesStore } from '../stores/homePreferences'
 import LedgerStatsPanel from './LedgerStatsPanel.vue'
 import { initializeTheme, setThemeMode, setThemePreset } from '../utils/theme'
 import { themePresets } from '../utils/themePresets'
@@ -194,5 +195,40 @@ test('updates the mounted donut and ranking in one render with the new palette a
     mocks.loadChartRuntime.mockImplementation(() => new Promise(() => {}))
     localStorage.clear()
     initializeTheme()
+  }
+})
+
+test('hides chart labels, ranking amounts and tooltips when switching privacy in place', async () => {
+  const pinia = createPinia()
+  const store = useHomePreferencesStore(pinia)
+  const trend = { on: vi.fn(), setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }
+  const donut = { ...trend, setOption: vi.fn() }
+  mocks.loadChartRuntime.mockResolvedValue({
+    init: (element: HTMLElement) => element.classList.contains('donut-canvas') ? donut : trend
+  })
+  const wrapper = mount(LedgerStatsPanel, {
+    global: { plugins: [pinia] },
+    props: {
+      stats: sampleStats, loading: false, period: 'month', anchor: sampleStats.anchor, today: sampleStats.anchor,
+      periodLabel: '11月', mode: 'expense', byGroup: false, categories: [], categoryIconsByKind: new Map()
+    }
+  })
+  try {
+    await flushPromises()
+    expect(wrapper.html()).not.toMatch(/4,280|3,080|6,000|320\.00/)
+    expect(trend.setOption.mock.lastCall![0].tooltip.show).toBe(false)
+    store.amountsMasked = false
+    await flushPromises()
+    expect(wrapper.get('.stats-chart').attributes('aria-label')).toContain('4,280.50')
+    expect(trend.setOption.mock.lastCall![0].tooltip.show).toBe(true)
+    store.amountsMasked = true
+    await wrapper.setProps({ mode: 'balance' })
+    expect(wrapper.html()).not.toMatch(/4,280|3,080|6,000|12,000|7,719/)
+    const option = trend.setOption.mock.lastCall![0]
+    expect(option.yAxis.axisLabel.formatter(1000)).toBe('')
+    expect(option.tooltip.formatter([{ dataIndex: 0 }])).toBe('')
+  } finally {
+    wrapper.unmount()
+    mocks.loadChartRuntime.mockReset()
   }
 })

@@ -49,7 +49,7 @@ internal sealed class QuoteRefreshBatch(LedgerReplayData data)
 
         if (HasChanges)
         {
-            await repository.SaveChangesAsync(cancellationToken);
+            await repository.SaveQuoteChangesAsync(cancellationToken);
         }
     }
 }

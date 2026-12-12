@@ -155,3 +155,17 @@ test('the asset list conceals balances, proportions and notes containing monetar
   expect(view.find('.ratio-segment').exists()).toBe(false)
   view.unmount()
 })
+
+test('long card balances use an explicit unit with full precision in the accessible name', async () => {
+  const view = mount(AssetDistribution, {
+    props: { cards: true, overview: { ...overview, gold: { ...overview.gold, amount: 12080818.38 } } },
+    global: { stubs }
+  })
+  const card = view.get('.card-gold')
+  expect(card.get('.card-balance').text()).toContain('万')
+  expect(card.get('a').attributes('aria-label')).toContain('12,080,818.38')
+  await view.setProps({ amountsMasked: true })
+  expect(card.html()).not.toContain('12,080,818.38')
+  expect(card.html()).not.toContain('万')
+  view.unmount()
+})

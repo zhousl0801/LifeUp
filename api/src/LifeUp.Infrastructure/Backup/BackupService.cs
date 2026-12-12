@@ -36,7 +36,7 @@ public sealed class BackupService
 
     public async Task<BackupDocument?> ExportAsync(CancellationToken cancellationToken)
     {
-        return await BuildDocumentAsync(cancellationToken);
+        return await _db.ReadSnapshotAsync(BuildDocumentAsync, cancellationToken);
     }
 
     public async Task<BackupValidationDto> ValidateAsync(

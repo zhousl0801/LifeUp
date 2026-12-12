@@ -193,6 +193,66 @@ public sealed class OverviewCachePostgresTests
         Assert.Equal("failed", Assert.Single((await quoteReader.GetStatusAsync(token)).Items).Status);
     }
 
+    [PostgresFact]
+    public async Task QuoteSyncWithoutPriceChangeKeepsHomeReadsWarmButExposesFailures()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var clock = new AdjustableTimeProvider(new DateTimeOffset(2026, 10, 21, 0, 59, 0, TimeSpan.Zero));
+        var dates = new BusinessDateProvider(clock);
+        var replayCache = new ReplayDataCache(clock);
+        var derivedCache = new DerivedReadCache(clock);
+        var token = CancellationToken.None;
+        await using var writeContext = database.CreateContext();
+        var writer = new LedgerRepository(writeContext, replayCache);
+        await new LedgerService(writer, dates).InitializeAsync(new(dates.Today.AddMonths(-1), 1000m), token);
+        var gold = new GoldService(writer, dates, new FixedGoldQuotes(dates));
+        Assert.True((await gold.RefreshQuoteAsync(token)).Result!.Updated);
+
+        var commands = new ReadCommandCounter();
+        await using var readContext = database.CreateContext(commands);
+        var reader = new LedgerRepository(readContext, replayCache);
+        var ledger = new LedgerService(reader, dates, derivedCache);
+        var trend = new TrendService(reader, dates, derivedCache);
+        var change = new MonthChangeService(reader, dates, derivedCache);
+        var goldReader = new GoldService(reader, dates, null, derivedCache);
+        await ReadHomeAsync();
+        Assert.Null((await goldReader.GetOverviewAsync(token))!.LastQuoteError);
+        var coldReads = commands.TotalReads;
+
+        clock.UtcNow = clock.UtcNow.AddMinutes(1);
+        Assert.False((await gold.RefreshQuoteAsync(token)).Result!.Updated);
+        await ReadHomeAsync();
+        Assert.Equal(coldReads, commands.TotalReads);
+
+        var unavailable = new GoldService(writer, dates, new UnavailableGoldQuotes());
+        Assert.Equal(AssetOperationStatus.Unavailable, (await unavailable.RefreshQuoteAsync(token)).Status);
+        await ReadHomeAsync();
+        Assert.Equal(coldReads, commands.TotalReads);
+        Assert.Equal("金价暂不可用", (await goldReader.GetOverviewAsync(token))!.LastQuoteError);
+
+        var beforePriceChange = commands.TotalReads;
+        var repriced = new GoldService(writer, dates, new FixedGoldQuotes(dates, 950m));
+        Assert.True((await repriced.RefreshQuoteAsync(token)).Result!.Updated);
+        await ReadHomeAsync();
+        Assert.True(commands.TotalReads > beforePriceChange);
+
+        async Task ReadHomeAsync()
+        {
+            Assert.NotNull(await ledger.GetOverviewAsync(token));
+            Assert.NotNull(await trend.GetAsync(TrendRange.Week, token));
+            Assert.NotNull(await change.GetAsync(ChangeScope.Day, token));
+            Assert.NotNull(await change.GetAsync(ChangeScope.Month, token));
+        }
+    }
+
+    private sealed class FixedGoldQuotes(BusinessDateProvider dates, decimal price = 900m) : IGoldQuoteProvider
+    {
+        public Task<ExternalGoldQuote> GetLatestAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new ExternalGoldQuote(price, dates.Today, "test", dates.UtcNow));
+        }
+    }
+
     private sealed class UnavailableGoldQuotes : IGoldQuoteProvider
     {
         public Task<ExternalGoldQuote> GetLatestAsync(CancellationToken cancellationToken)

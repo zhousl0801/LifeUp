@@ -9,6 +9,9 @@ public interface ILedgerRepository
 {
     long CacheVersion => 0;
 
+    // 仅供不展示行情同步状态、持仓版本或更新时间的估值查询使用。
+    long ValuationCacheVersion => CacheVersion;
+
     Task<IReadOnlyList<HistoryAuditDto>> GetHistoryAuditAsync(Guid ledgerId, CancellationToken cancellationToken);
 
     Task<LedgerReplayData> GetReplayDataAsync(Guid ledgerId, CancellationToken cancellationToken);
@@ -230,6 +233,8 @@ public interface ILedgerRepository
         Guid ledgerId,
         Guid requestId,
         CancellationToken cancellationToken);
+
+    Task SaveQuoteChangesAsync(CancellationToken cancellationToken) => SaveChangesAsync(cancellationToken);
 
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }

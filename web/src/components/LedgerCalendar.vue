@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { computed } from 'vue'
 import CategoryIcon from './CategoryIcon.vue'
 import { formatBusinessDateWithWeekday, formatMoney, sumAmounts } from '../utils/format'
 import type { EntryStatsPoint } from '../types/entry'
 
+const { amountsMasked } = useAmountPrivacy()
 const props = defineProps<{
   month: string
   selected: string
@@ -36,6 +38,7 @@ const cells = computed(() => {
 })
 
 function shortAmount(amount: number, compact = false): string {
+  if (amountsMasked.value) return '•••'
   const absolute = Math.abs(amount)
   const sign = amount > 0 ? '+' : amount < 0 ? '−' : ''
   if (absolute >= 10000) return sign + Number((absolute / 10000).toFixed(1)) + '万'
@@ -53,8 +56,8 @@ function shortAmount(amount: number, compact = false): string {
       <template v-for="(cell, index) in cells" :key="cell?.date ?? index">
         <button v-if="cell" type="button" :disabled="cell.date > today"
           :aria-pressed="cell.date === selected" :aria-current="cell.date === today ? 'date' : undefined"
-          :aria-label="formatBusinessDateWithWeekday(cell.date) + (cell.category ? '，' + cell.category : '') + (cell.hasEntries ? '，净额 ' + formatMoney(cell.net) : '')"
-          :class="{ recorded: cell.hasEntries, positive: cell.hasEntries && cell.net > 0, selected: cell.date === selected }"
+          :aria-label="formatBusinessDateWithWeekday(cell.date) + (cell.category ? '，' + cell.category : '') + (cell.hasEntries && !amountsMasked ? '，净额 ' + formatMoney(cell.net) : '')"
+          :class="{ recorded: cell.hasEntries, positive: !amountsMasked && cell.hasEntries && cell.net > 0, selected: cell.date === selected }"
           @click="$emit('select', cell.date)">
           <span>{{ cell.day }}</span>
           <CategoryIcon v-if="cell.hasEntries" :name="cell.category" :icon-key="cell.iconKey" :size="16" />

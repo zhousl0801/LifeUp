@@ -156,6 +156,24 @@ public sealed class QuoteRefreshService
                     _logger.LogWarning(exception, "行情批量提交失败，按持仓重新刷新。");
                     await RefreshItemsAsync(null);
                 }
+                catch
+                {
+                    // 批量提交前的成功只表示取到了报价。逐笔回退或提交后的异常保留已落库的结果。
+                    for (var index = 0; index < items.Count; index++)
+                    {
+                        if (items[index].Success)
+                        {
+                            items[index] = items[index] with
+                            {
+                                Success = false,
+                                Updated = false,
+                                Error = "批量行情未确认保存。"
+                            };
+                        }
+                    }
+
+                    throw;
+                }
             }
 
             async Task RefreshItemsAsync(QuoteRefreshBatch? batch)

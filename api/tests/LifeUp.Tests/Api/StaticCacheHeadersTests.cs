@@ -5,6 +5,38 @@ namespace LifeUp.Tests.Api;
 public sealed class StaticCacheHeadersTests
 {
     [Fact]
+    public async Task LedgerDoesNotGrantAccessToArbitraryOrigins()
+    {
+        using var factory = new LifeUpApiFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("Origin", "https://unrelated.example");
+        using var response = await client.GetAsync("/api/ledger");
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Theory]
+    [InlineData("https://app.example", true)]
+    [InlineData("https://unrelated.example", false)]
+    public async Task PreflightChecksConfiguredOrigin(string origin, bool allowed)
+    {
+        using var factory = new LifeUpApiFactory();
+        using var app = factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("Cors:AllowedOrigins:0", "https://app.example"));
+        using var client = app.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "https://localhost/api/ledger");
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Access-Control-Request-Method", "GET");
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(allowed, response.Headers.Contains("Access-Control-Allow-Origin"));
+        if (allowed)
+        {
+            Assert.Equal(origin, Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        }
+    }
+
+    [Fact]
     public async Task StaticFilesAndSpaFallbackUseExpectedCacheHeaders()
     {
         var webRoot = Directory.CreateTempSubdirectory("lifeup-static-");

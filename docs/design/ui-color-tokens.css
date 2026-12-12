@@ -162,6 +162,8 @@
   --color-btn-primary-bg-active: #D9A507;
   --color-btn-primary-fg: var(--color-on-brand);
   --color-hero-line: #F0B90B;
+  --color-finance-gain-on-hero: #C02946;
+  --color-finance-loss-on-hero: #087748;
   --color-finance-gain: #D9304E;
   --color-finance-loss: #0A9E65;
   --color-finance-gain-bg: rgba(217, 48, 78, 0.10);
@@ -195,6 +197,8 @@
   --color-hero-track: var(--color-border-default);
   --color-hero-line: #FCD535;
   --color-hero-text-muted: var(--color-text-secondary);
+  --color-finance-gain-on-hero: #FF7787;
+  --color-finance-loss-on-hero: #0ECB81;
   --color-finance-gain: #F6465D;
   --color-finance-loss: #0ECB81;
   --color-finance-gain-bg: rgba(246, 70, 93, 0.14);

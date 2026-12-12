@@ -518,3 +518,21 @@ test('uses the shared ledger start date and skips a second overview when quotes 
     view.unmount()
   }
 })
+
+test('a failed manual refresh keeps holdings visible and can be retried locally', async () => {
+  const view = mount(StocksView)
+  try {
+    await flushPromises()
+    mocks.refresh.mockRejectedValueOnce(new Error('offline'))
+    await view.get('[aria-label="同步行情"]').trigger('click')
+    await flushPromises()
+    expect(view.find('.hero-balance').exists()).toBe(true)
+    expect(view.get('.quote-retry').text()).toContain('行情刷新失败')
+    mocks.refresh.mockResolvedValueOnce({ updated: 1, succeeded: 1, failed: 0 })
+    await view.get('.quote-retry button').trigger('click')
+    await flushPromises()
+    expect(view.find('.quote-retry').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})

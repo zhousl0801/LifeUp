@@ -25,6 +25,7 @@ export function useEChart(
   let intersectionObserver: IntersectionObserver | null = null
   let cancelDeferredLoad: (() => void) | undefined
   const loading = ref(true)
+  const failed = ref(false)
   const reducedMotion = useReducedMotion()
 
   function resize(): void {
@@ -36,7 +37,9 @@ export function useEChart(
   }
 
   function initialize(): void {
-    if (disposed) return
+    if (disposed || chart) return
+    failed.value = false
+    loading.value = true
 
     void loadChartRuntime()
       .then((echarts) => {
@@ -49,7 +52,10 @@ export function useEChart(
         options.onInit?.(chart)
       })
       .catch(() => {
-        // Runtime chunk failure resets cache in chartRuntime; keep container inert.
+        if (disposed) return
+        chart?.dispose()
+        chart = null
+        failed.value = true
       })
       .finally(() => { if (!disposed) loading.value = false })
   }
@@ -107,5 +113,9 @@ export function useEChart(
     chart = null
   })
 
-  return { loading, render, resize }
+  function retry(): void {
+    if (failed.value) initialize()
+  }
+
+  return { loading, failed, retry, render, resize }
 }

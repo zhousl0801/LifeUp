@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { createEntry, fetchEntry, reverseEntry, updateEntry } from '../api/entries'
@@ -30,6 +32,7 @@ interface CategoryOption {
 }
 
 const route = useRoute()
+const { amountsMasked } = useAmountPrivacy()
 const router = useRouter()
 const today = todayInBusinessTimeZone()
 const entryId = computed(() => (typeof route.query.id === 'string' ? route.query.id : null))
@@ -140,7 +143,16 @@ const categoryToggleLabel = computed(() => {
 const canManageCategories = computed(() => categoriesLoaded.value && canEdit.value && !hasGroups.value)
 const categorySheetTitle = computed(() => categorySheet.value === 'add' ? '新增分类' : '删除分类')
 const amount = computed(() => evaluateAmountExpression(form.expression))
+const hideDraft = computed(() => amountsMasked.value && !!form.expression)
 const isExpression = computed(() => /[+*/-]/.test(form.expression))
+const amountHeading = computed(() => {
+  if (hideDraft.value) return '金额已隐藏'
+  return isExpression.value ? form.expression.replaceAll('*', '×').replaceAll('/', '÷') : '金额'
+})
+const amountDisplay = computed(() => {
+  if (hideDraft.value) return '••••'
+  return isExpression.value && amount.value !== null ? amount.value : form.expression || '0'
+})
 const canEdit = computed(() => entryStatus.value === 'active')
 const canSubmit = computed(() => amount.value !== null && Boolean(form.category)
   && Boolean(form.businessDate) && form.businessDate <= today && !isSaving.value && !isReversing.value && canEdit.value)
@@ -810,6 +822,7 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
           收入
         </button>
       </div>
+      <AmountVisibilityButton />
       <button v-if="isEditing && canEdit" type="button" class="header-action"
         :aria-expanded="showEntryActions" @click="showEntryActions = !showEntryActions">更多</button>
       <RouterLink v-else class="entry-manage" :to="{ name: 'categories' }" aria-label="分类管理"><AppIcon name="settings" /></RouterLink>
@@ -935,11 +948,11 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
         </div>
         <div class="amount-panel">
           <div class="amount-heading">
-            <span>{{ isExpression ? form.expression.replaceAll('*', '×').replaceAll('/', '÷') : '金额' }}</span>
+            <span>{{ amountHeading }}</span>
             <span v-if="savedForNext && !isDirty" role="status">已保存，可以记下一笔。</span>
           </div>
           <div class="amount-display"><span aria-hidden="true">¥</span>
-            <output class="amount-expression" aria-label="输入金额">{{ isExpression && amount !== null ? amount : form.expression || '0' }}</output>
+            <output class="amount-expression" aria-label="输入金额">{{ amountDisplay }}</output>
           </div>
           <div class="entry-fields">
             <label class="entry-date">
@@ -1026,7 +1039,7 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
 .entry-header {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
   align-items: center;
   gap: 8px;
   padding: var(--app-safe-top) 16px 0;

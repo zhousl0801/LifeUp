@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
+import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
 import { todayInBusinessTimeZone } from '../utils/format'
 import { buildAssetTrend, buildTrendOption, buildTrendPlaceholderOption, trendAmountLabel } from '../utils/trend'
@@ -28,7 +29,7 @@ const chartLabel = computed(() => {
   return `资产趋势图，${props.trend.from} 至 ${props.trend.to}；最新${label} ${trendAmountLabel(latest, props.amountsMasked)}`
 })
 
-const { loading } = useEChart(
+const { loading, failed, retry } = useEChart(
   container,
   () => {
     if (!props.trend || !series.value) {
@@ -72,7 +73,9 @@ const { loading } = useEChart(
 </script>
 
 <template>
+  <InlineRetry v-if="failed" class="chart-retry" @retry="retry">图表加载失败</InlineRetry>
   <div
+    v-show="!failed"
     ref="container"
     class="trend-chart"
     :class="{ 'is-hero': variant === 'hero', 'is-pending': loading }"

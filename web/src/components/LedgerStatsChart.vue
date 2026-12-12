@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import type { ECharts } from 'echarts/core'
 import type { EChartsOption } from 'echarts'
+import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { isReducedMotion } from '../composables/useReducedMotion'
@@ -63,6 +64,7 @@ function buildOption(): EChartsOption {
         textStyle: { color: theme.text, fontSize: chartFontSize(11) }
       },
       tooltip: {
+        show: !amountsMasked.value,
         trigger: 'axis',
         confine: true,
         backgroundColor: theme.tooltipBg,
@@ -72,7 +74,7 @@ function buildOption(): EChartsOption {
         formatter: (params: unknown) => {
           const first = Array.isArray(params) ? params[0] as { dataIndex?: number } | undefined : undefined
           const point = first?.dataIndex === undefined ? undefined : props.points[first.dataIndex]
-          if (!point) return ''
+          if (amountsMasked.value || !point) return ''
           const net = sumAmounts([point.income, -point.expense])
           const sign = net > 0 ? '+' : net < 0 ? '−' : ''
           return [
@@ -95,7 +97,7 @@ function buildOption(): EChartsOption {
         axisLabel: {
           color: theme.text,
           fontSize: chartFontSize(11),
-          formatter: formatAxisMoney
+          formatter: amountsMasked.value ? () => '' : formatAxisMoney
         },
         splitLine: { lineStyle: { color: theme.grid } }
       },
@@ -154,6 +156,7 @@ function buildOption(): EChartsOption {
     animationEasing: 'cubicOut',
     grid: { left: 46, right: 12, top: 20, bottom: 24 },
     tooltip: {
+      show: !amountsMasked.value,
       trigger: 'axis',
       confine: true,
       backgroundColor: theme.tooltipBg,
@@ -163,7 +166,7 @@ function buildOption(): EChartsOption {
       formatter: (params: unknown) => {
         const first = Array.isArray(params) ? params[0] as { dataIndex?: number } | undefined : undefined
         const point = first?.dataIndex === undefined ? undefined : props.points[first.dataIndex]
-        if (!point) return ''
+        if (amountsMasked.value || !point) return ''
         const lines = [
           `<strong>${point.label}</strong>`,
           `${direction === 'income' ? '收入' : '支出'} ¥${formatMoney(point[direction])}`
@@ -191,7 +194,7 @@ function buildOption(): EChartsOption {
       axisLabel: {
         color: theme.text,
         fontSize: chartFontSize(11),
-        formatter: formatAxisMoney
+        formatter: amountsMasked.value ? () => '' : formatAxisMoney
       },
       splitLine: { lineStyle: { color: theme.grid } }
     },
@@ -222,7 +225,7 @@ function buildOption(): EChartsOption {
               data: [{ name: '峰值', coord: [maxIndex, maxValue] }]
             }
           : undefined,
-        markLine: averageValue
+        markLine: !amountsMasked.value && averageValue
           ? {
               silent: true,
               symbol: ['none', 'none'],
@@ -252,14 +255,16 @@ function handleInit(chart: ECharts): void {
   })
 }
 
-useEChart(container, buildOption, {
-  watchSources: () => [props.points, props.points.length, props.mode, props.period, props.average, props.selectedDate],
+const { failed, retry } = useEChart(container, buildOption, {
+  watchSources: () => [props.points, props.points.length, props.mode, props.period, props.average, props.selectedDate, amountsMasked.value],
   onInit: handleInit
 })
 </script>
 
 <template>
+  <InlineRetry v-if="failed" class="chart-retry" @retry="retry">图表加载失败</InlineRetry>
   <div
+    v-show="!failed"
     ref="container"
     class="stats-chart"
     role="img"

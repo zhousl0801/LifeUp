@@ -139,6 +139,6 @@ button { border: 0; background: transparent; color: var(--color-brand); padding:
 .badge-row span { font-size: .82rem; color: var(--color-text-secondary); }
 form, label { display: grid; gap: 8px; }
 form { gap: 14px; }
-input, select { padding: 10px; font: inherit; color: var(--color-text-primary); background: var(--color-bg-subtle); border: 1px solid var(--color-border-subtle); border-radius: 8px; }
-form button { background: var(--color-brand); color: var(--color-on-brand); border-radius: 8px; }
+input, select { padding: 10px; font: inherit; color: var(--color-text-primary); background: var(--color-bg-subtle); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-control); }
+form button { min-height: var(--touch-target); background: var(--color-btn-primary-bg); color: var(--color-btn-primary-fg); border-radius: var(--radius-control); }
 </style>

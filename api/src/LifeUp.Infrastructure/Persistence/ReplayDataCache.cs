@@ -17,6 +17,7 @@ public sealed class ReplayDataCache
     private readonly object _sync = new();
     private readonly TimeProvider _timeProvider;
     private long _version;
+    private long _valuationVersion;
 
     public ReplayDataCache(TimeProvider? timeProvider = null)
     {
@@ -24,6 +25,8 @@ public sealed class ReplayDataCache
     }
 
     public long Version => Volatile.Read(ref _version);
+
+    internal long ValuationVersion => Volatile.Read(ref _valuationVersion);
 
     public Task<LedgerReplayData> GetOrCreateAsync(
         Guid ledgerId,
@@ -76,12 +79,18 @@ public sealed class ReplayDataCache
         }
     }
 
-    public void InvalidateAll()
+    public void InvalidateAll() => Invalidate(valuationChanged: true);
+
+    internal void Invalidate(bool valuationChanged)
     {
         lock (_sync)
         {
             _entries.Clear();
             Interlocked.Increment(ref _version);
+            if (valuationChanged)
+            {
+                Interlocked.Increment(ref _valuationVersion);
+            }
         }
     }
 

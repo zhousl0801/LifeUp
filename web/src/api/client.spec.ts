@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { activeWriteCount, apiRequest, clearReadCache, readOnlyRequest } from './client'
+import { activeWriteCount, apiRequest, clearReadCache, expireMemoryReads, readCachedSnapshot, readOnlyRequest } from './client'
 import { fetchCategories } from './categories'
 
 beforeEach(() => {
@@ -237,4 +237,16 @@ test('backdated entries and badge edits invalidate the achievement dates used by
   expect(await apiRequest(path)).toEqual({ reachedOn: '2026-12-05' })
   await apiRequest(path + '/1', { method: 'PUT' })
   expect(await apiRequest(path)).toEqual({ reachedOn: null })
+})
+
+test('expiring memory reads keeps the last dated overview available offline', async () => {
+  const path = '/api/ledger'
+  const snapshot = { asOfDate: '2026-11-30', totalAssets: 1200 }
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(JSON.stringify(snapshot)))
+    .mockRejectedValueOnce(new Error('offline'))
+  await apiRequest(path)
+  expireMemoryReads()
+  await expect(apiRequest(path)).rejects.toThrow()
+  expect(readCachedSnapshot(path)).toEqual(snapshot)
 })

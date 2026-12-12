@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import { navigateBack } from '../utils/navigation'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
@@ -275,7 +276,7 @@ function technicalSummaryItems(summary: BackupSummary): { label: string; value: 
     <header class="backup-header">
       <BackButton @back="goBack" />
       <h1>数据导出与备份</h1>
-      <span class="header-spacer" />
+      <AmountVisibilityButton class="backup-visibility" />
     </header>
 
     <p class="page-intro">
@@ -471,10 +472,7 @@ function technicalSummaryItems(summary: BackupSummary): { label: string; value: 
   gap: 8px;
 }
 
-.header-spacer {
-  width: 36px;
-  flex-shrink: 0;
-}
+.backup-visibility { margin-inline-start: 0; }
 
 .backup-header h1 {
   margin: 0;
