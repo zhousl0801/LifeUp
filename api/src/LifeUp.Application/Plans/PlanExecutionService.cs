@@ -46,7 +46,7 @@ public sealed class PlanExecutionService
 
     public async Task<PlanRunResultDto> RunDueAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
+        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -118,6 +118,8 @@ public sealed class PlanExecutionService
 
             foreach (var occurrence in pending)
             {
+                // 期次已保存，子业务需要重新读取账本和持仓的并发版本。
+                _ledgerRepository.DiscardChanges();
                 var status = await ExecuteOccurrenceAsync(ledger.Id, occurrence, cancellationToken);
 
                 if (status == PlanOccurrenceStatus.Completed)

@@ -1118,15 +1118,26 @@ function goBack(): void {
           <span class="meta">{{ actionable.length }} 笔</span>
         </div>
         <section class="occurrence-list">
-          <article v-for="occurrence in actionable" :key="occurrence.id" class="occurrence-card">
-            <div>
-              <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
-              <small>
-                {{ occurrence.dueDate }} · {{ maskMoney(occurrence.amount) }} ·
-                <span :class="statusClass(occurrence.status)">{{ statusLabel(occurrence.status) }}</span>
-              </small>
-              <small v-if="occurrence.errorMessage" class="occurrence-error">{{ occurrence.errorMessage }}</small>
+          <article v-for="occurrence in actionable" :key="occurrence.id" class="occurrence-card occurrence-card--actionable">
+            <div class="occurrence-head-row">
+              <div class="occurrence-title-col">
+                <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
+                <div class="occurrence-meta-row">
+                  <span class="occurrence-date">{{ occurrence.dueDate }}</span>
+                  <span class="occurrence-status-pill" :class="statusClass(occurrence.status)">
+                    {{ statusLabel(occurrence.status) }}
+                  </span>
+                </div>
+              </div>
+              <b class="occurrence-amount">{{ maskMoney(occurrence.amount) }}</b>
             </div>
+            <p
+              v-if="occurrence.errorMessage"
+              class="occurrence-error-box"
+              :class="statusClass(occurrence.status)"
+            >
+              {{ occurrence.errorMessage }}
+            </p>
             <div class="occurrence-actions">
               <LoadingButton
                 class="small-button primary-small"
@@ -1146,7 +1157,7 @@ function goBack(): void {
               </LoadingButton>
               <button
                 type="button"
-                class="small-button subtle-skip"
+                class="link-button occurrence-skip-btn"
                 :disabled="busyAction === occurrence.id"
                 @click="requestSkipOccurrence(occurrence)"
               >
@@ -2063,17 +2074,102 @@ function goBack(): void {
 
 .occurrence-card {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+
+.occurrence-card--actionable {
+  gap: 12px;
+}
+
+.occurrence-head-row {
+  display: flex;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  align-items: flex-start;
-  padding: 16px 18px;
+}
+
+.occurrence-title-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 .occurrence-card strong {
   display: block;
   color: var(--color-text-primary);
-  font-size: var(--text-footnote);
+  font-size: var(--text-subhead);
   font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.occurrence-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.occurrence-date {
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.occurrence-amount {
+  flex: 0 0 auto;
+  color: var(--color-text-primary);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.occurrence-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.occurrence-status-pill.status-failed {
+  background: var(--color-error-bg);
+  color: var(--color-danger);
+}
+
+.occurrence-status-pill.status-waiting {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.occurrence-status-pill.status-pending {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.occurrence-error-box {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-error-bg);
+  color: var(--color-danger);
+  font-size: var(--text-caption);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.occurrence-error-box.status-waiting {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
 }
 
 .occurrence-card small {
@@ -2085,22 +2181,33 @@ function goBack(): void {
 }
 
 .occurrence-card .occurrence-error {
-  color: var(--color-finance-loss);
+  color: var(--color-danger);
 }
 
 .occurrence-actions {
   display: flex;
-  flex: 0 0 auto;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.occurrence-skip-btn {
+  margin-left: auto;
+  color: var(--color-text-secondary);
 }
 
 .status-completed {
   color: var(--color-success);
 }
 
-.status-waiting,
+.status-waiting {
+  color: var(--color-warning);
+}
+
 .status-failed {
-  color: var(--color-finance-loss);
+  color: var(--color-danger);
 }
 
 .status-skipped {

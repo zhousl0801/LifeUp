@@ -10,6 +10,7 @@ using LifeUp.Domain.Plans;
 using LifeUp.Infrastructure.Persistence;
 using LifeUp.Tests.Ledgers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace LifeUp.Tests.Plans;
 
@@ -94,6 +95,50 @@ public sealed class PlanExecutionTests
 
         Assert.Equal(AssetOperationStatus.Invalid, result.Status);
         Assert.Contains(result.Errors, error => error.Contains("申购费"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunDue_WithExternalLedgerUpdate_UsesLatestVersionOnFirstWrite(bool hasTrackedLedger)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = await CreateAsync(1000m, options);
+        var position = await CreatePositionAsync(context);
+        await SavePlanAsync(context, AutoPlanType.FundSip, 300m, position, AutoPlanCycle.Monthly, new TimeOnly(9, 0), Today);
+
+        await using var external = new AppDbContext(options);
+        var interceptor = new UpdateLedgerAfterPlanGenerationBegins(external, hasTrackedLedger);
+        var executionOptions = new DbContextOptionsBuilder<AppDbContext>(options).AddInterceptors(interceptor).Options;
+        await using var executionDb = new AppDbContext(executionOptions);
+        var repository = new LedgerRepository(executionDb);
+        var planRepository = new PlanRepository(executionDb);
+
+        if (hasTrackedLedger)
+        {
+            await repository.GetForUpdateAsync(CancellationToken.None);
+        }
+
+        var execution = new PlanExecutionService(
+            repository,
+            planRepository,
+            context.Dates,
+            new LedgerEntryService(repository, context.Dates),
+            new ProvidentFundService(repository, context.Dates),
+            new FundService(repository, context.Dates));
+
+        var run = await execution.RunDueAsync(CancellationToken.None);
+
+        Assert.Equal(1, run.CreatedOccurrences);
+        Assert.Equal(1, run.Completed);
+        Assert.Equal(0, run.Failed);
+        Assert.NotNull(interceptor.UpdatedVersion);
+        Assert.Equal(interceptor.UpdatedVersion.Value, Assert.Single(interceptor.LedgerVersionsAtMutationSave));
+        var occurrence = Assert.Single(await executionDb.PlanOccurrences.AsNoTracking().ToListAsync());
+        Assert.Equal(PlanOccurrenceStatus.Completed, occurrence.Status);
+        Assert.Equal(700m, (await executionDb.CashAccounts.AsNoTracking().SingleAsync()).Balance);
     }
 
     [Fact]
@@ -802,9 +847,10 @@ public sealed class PlanExecutionTests
         return result.Result!.Position.Id;
     }
 
-    private static async Task<TestContext> CreateAsync(decimal cashBalance)
+    private static async Task<TestContext> CreateAsync(decimal cashBalance, DbContextOptions<AppDbContext>? options = null)
     {
-        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        options ??= new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        var db = new AppDbContext(options);
         var repository = new LedgerRepository(db);
         var planRepository = new PlanRepository(db);
         var dates = new BusinessDateProvider(new FixedTimeProvider(Now));
@@ -827,6 +873,40 @@ public sealed class PlanExecutionTests
             funds,
             plans,
             new PlanExecutionService(repository, planRepository, dates, entries, provident, funds));
+    }
+
+    private sealed class UpdateLedgerAfterPlanGenerationBegins(
+        AppDbContext external,
+        bool hasTrackedLedger) : SaveChangesInterceptor
+    {
+        public int? UpdatedVersion { get; private set; }
+
+        public List<int> LedgerVersionsAtMutationSave { get; } = [];
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var db = Assert.IsType<AppDbContext>(eventData.Context);
+
+            if (db.ChangeTracker.Entries<PlanOccurrence>().Any(entry => entry.State == EntityState.Added))
+            {
+                Assert.Equal(hasTrackedLedger ? 1 : 0, db.ChangeTracker.Entries<Ledger>().Count());
+                var ledger = await external.Ledgers.SingleAsync(cancellationToken);
+                ledger.Touch(Now);
+                await external.SaveChangesAsync(cancellationToken);
+                UpdatedVersion = ledger.Version;
+            }
+
+            if (db.ChangeTracker.Entries<MutationReceipt>().Any(entry => entry.State == EntityState.Added))
+            {
+                var ledgerEntry = Assert.Single(db.ChangeTracker.Entries<Ledger>());
+                LedgerVersionsAtMutationSave.Add(ledgerEntry.Property(ledger => ledger.Version).OriginalValue);
+            }
+
+            return result;
+        }
     }
 
     private sealed record TestContext(

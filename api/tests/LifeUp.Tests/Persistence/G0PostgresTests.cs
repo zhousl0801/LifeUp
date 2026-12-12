@@ -42,7 +42,7 @@ public sealed class G0PostgresTests
     }
 
     [PostgresFact]
-    public async Task ConcurrentAssetWrites_OneVersionWinsAndOtherTransactionRollsBack()
+    public async Task ConcurrentAssetWrites_RetryAppliesBothTransactionsExactlyOnce()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         await SeedGoldAsync(database);
@@ -60,13 +60,12 @@ public sealed class G0PostgresTests
             new GoldService(new LedgerRepository(first), Dates).BuyAsync(new(1m, 10m, 10m, Today, Today, null, Guid.NewGuid()), CancellationToken.None),
             new GoldService(new LedgerRepository(second), Dates).BuyAsync(new(1m, 10m, 10m, Today, Today, null, Guid.NewGuid()), CancellationToken.None));
 
-        Assert.Single(results, result => result.Status == AssetOperationStatus.Created);
-        Assert.Single(results, result => result.Status == AssetOperationStatus.Conflict);
+        Assert.All(results, result => Assert.Equal(AssetOperationStatus.Created, result.Status));
         await using var readback = database.CreateContext();
-        Assert.Equal(990m, (await readback.CashAccounts.SingleAsync()).Balance);
-        Assert.Equal(11m, (await readback.GoldHoldings.SingleAsync()).Grams);
-        Assert.Equal(2, await readback.MutationReceipts.CountAsync());
-        Assert.Equal(2, await readback.AssetTransactions.CountAsync());
+        Assert.Equal(980m, (await readback.CashAccounts.SingleAsync()).Balance);
+        Assert.Equal(12m, (await readback.GoldHoldings.SingleAsync()).Grams);
+        Assert.Equal(3, await readback.MutationReceipts.CountAsync());
+        Assert.Equal(3, await readback.AssetTransactions.CountAsync());
     }
 
     [PostgresFact]
@@ -93,7 +92,7 @@ public sealed class G0PostgresTests
             new LedgerEntryService(new LedgerRepository(second), Dates).UpdateAsync(secondId, new(LedgerEntryKind.Income, "工资", 100m, Today.AddDays(-18), null, Guid.NewGuid()), CancellationToken.None));
 
         Assert.Single(results, result => result.Status == EntryOperationStatus.Success);
-        Assert.Single(results, result => result.Status == EntryOperationStatus.Conflict);
+        Assert.Single(results, result => result.Status == EntryOperationStatus.Invalid);
         await using var readback = database.CreateContext();
         Assert.Equal(100m, (await readback.CashAccounts.SingleAsync()).Balance);
         Assert.Equal(100m, await readback.LedgerEntries.Where(entry => entry.Kind == LedgerEntryKind.Income && entry.BusinessDate == Today.AddDays(-20)).SumAsync(entry => entry.Amount));

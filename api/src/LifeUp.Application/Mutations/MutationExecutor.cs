@@ -12,6 +12,9 @@ namespace LifeUp.Application.Mutations;
 // The receipt and every related balance/holding change share one SaveChanges transaction.
 public sealed class MutationExecutor
 {
+    private const int MaximumSaveAttempts = 3;
+    private const string ConcurrencyConflictMessage = "数据已被其他操作修改，请核实保存结果或刷新后重试。";
+
     public static JsonSerializerOptions JsonOptions { get; } = CreateJsonOptions();
 
     private readonly ILedgerRepository _ledgerRepository;
@@ -109,80 +112,109 @@ public sealed class MutationExecutor
         }
 
         var fingerprint = Fingerprint(request);
-        var receipt = await _ledgerRepository.FindMutationReceiptAsync(ledger.Id, requestId, cancellationToken);
+        var ledgerId = ledger.Id;
+        var receipt = await _ledgerRepository.FindMutationReceiptAsync(ledgerId, requestId, cancellationToken);
+        var saveAttempts = 0;
+        var retriedDuplicateFactSequence = false;
 
-        if (receipt is not null)
+        while (true)
         {
-            if (receipt.Operation != operation || receipt.Fingerprint != fingerprint)
+            if (receipt is not null)
             {
-                return conflict("该请求标识已用于其他内容，请核对原记录后重新操作。");
+                if (receipt.Operation != operation || receipt.Fingerprint != fingerprint)
+                {
+                    return conflict("该请求标识已用于其他内容，请核对原记录后重新操作。");
+                }
+
+                return replay(JsonSerializer.Deserialize<TResponse>(receipt.ResponseJson, JsonOptions)!);
             }
 
-            return replay(JsonSerializer.Deserialize<TResponse>(receipt.ResponseJson, JsonOptions)!);
-        }
+            if (saveAttempts == MaximumSaveAttempts)
+            {
+                return conflict(ConcurrencyConflictMessage);
+            }
 
-        // Pre-G0 records have no complete request snapshot. Never infer a match or apply twice.
-        if (await _ledgerRepository.HasLegacyRequestAsync(ledger.Id, requestId, cancellationToken))
-        {
-            return conflict("该历史请求已入账，缺少完整请求快照，请查看原记录，勿重复保存。");
-        }
+            // Pre-G0 records have no complete request snapshot. A concurrent writer may have
+            // committed both the record and its receipt between these two queries.
+            if (await _ledgerRepository.HasLegacyRequestAsync(ledgerId, requestId, cancellationToken))
+            {
+                receipt = await _ledgerRepository.FindMutationReceiptAsync(ledgerId, requestId, cancellationToken);
 
-        var beforeJson = await CaptureBeforeAsync(operation, ledger.Id, request, captureBefore, cancellationToken);
-        TResponse result;
+                if (receipt is not null)
+                {
+                    continue;
+                }
 
-        // 两个并发写入可能从各自的账本快照里拿到同一个业务顺序号。冲突发生在落库之前，
-        // 因此丢弃本次内存改动、重新读取账本后再试一次，避免把瞬时冲突留给用户处理。
-        for (var attempt = 1; ; attempt++)
-        {
+                return conflict("该历史请求已入账，缺少完整请求快照，请查看原记录，勿重复保存。");
+            }
+
+            var beforeJson = await CaptureBeforeAsync(operation, ledgerId, request, captureBefore, cancellationToken);
+            TResponse result;
+
             try
             {
                 result = await execute(ledger);
-                break;
             }
-            catch (DuplicateFactSequenceException exception) when (attempt < 2)
+            catch (DuplicateFactSequenceException exception) when (!retriedDuplicateFactSequence)
             {
+                retriedDuplicateFactSequence = true;
                 _ledgerRepository.DiscardChanges();
                 var refreshed = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
-                if (refreshed is null)
+                if (refreshed is null || refreshed.Id != ledgerId)
                 {
                     return invalid(exception.Message);
                 }
 
                 ledger = refreshed;
-                beforeJson = await CaptureBeforeAsync(operation, ledger.Id, request, captureBefore, cancellationToken);
+                receipt = await _ledgerRepository.FindMutationReceiptAsync(ledgerId, requestId, cancellationToken);
+                continue;
             }
             catch (HistoryValidationException exception)
             {
                 _ledgerRepository.DiscardChanges();
                 return invalid(exception.Message);
             }
-        }
 
-        if (!succeeded(result))
-        {
-            _ledgerRepository.DiscardChanges();
-            return result;
-        }
+            if (!succeeded(result))
+            {
+                _ledgerRepository.DiscardChanges();
+                return result;
+            }
 
-        ledger.Touch(_dates.UtcNow);
-        await _ledgerRepository.AddMutationReceiptAsync(MutationReceipt.Create(
-            ledger.Id,
-            requestId,
-            operation,
-            fingerprint,
-            JsonSerializer.Serialize(result, JsonOptions),
-            _dates.UtcNow, beforeJson), cancellationToken);
+            ledger.Touch(_dates.UtcNow);
+            await _ledgerRepository.AddMutationReceiptAsync(MutationReceipt.Create(
+                ledgerId,
+                requestId,
+                operation,
+                fingerprint,
+                JsonSerializer.Serialize(result, JsonOptions),
+                _dates.UtcNow, beforeJson), cancellationToken);
 
-        try
-        {
-            await _ledgerRepository.SaveChangesAsync(cancellationToken);
-            return result;
-        }
-        catch (ConcurrencyConflictException)
-        {
-            _ledgerRepository.DiscardChanges();
-            return conflict("数据已被其他操作修改，请核实保存结果或刷新后重试。");
+            saveAttempts++;
+
+            try
+            {
+                await _ledgerRepository.SaveChangesAsync(cancellationToken);
+                return result;
+            }
+            catch (ConcurrencyConflictException)
+            {
+                _ledgerRepository.DiscardChanges();
+                receipt = await _ledgerRepository.FindMutationReceiptAsync(ledgerId, requestId, cancellationToken);
+
+                if (receipt is null && saveAttempts < MaximumSaveAttempts)
+                {
+                    var refreshed = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
+
+                    if (refreshed is null || refreshed.Id != ledgerId)
+                    {
+                        return conflict(ConcurrencyConflictMessage);
+                    }
+
+                    ledger = refreshed;
+                }
+            }
         }
     }
 
