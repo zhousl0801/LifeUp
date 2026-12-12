@@ -554,7 +554,7 @@ function signedLabel(value: number | null | undefined): string {
   border: 0;
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-header-button);
   color: var(--color-text-primary);
   place-items: center;
   transition:

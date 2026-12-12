@@ -43,6 +43,8 @@
   --radius-pill: 999px;
 
   --shadow-card: 0 0 0 1px var(--color-surface-border);
+  /* 页头按钮紧邻状态栏遮罩，向内描边可保留完整上沿。 */
+  --shadow-header-button: inset 0 0 0 1px var(--color-surface-border);
   --shadow-float: 0 0 0 1px var(--color-border-subtle), 0 8px 24px var(--color-shadow-strong);
   --shadow-hero: none;
 

@@ -213,8 +213,9 @@ function money(value: number, compact = false): string {
 }
 
 .mode-chip[aria-pressed='true'] {
-  background: var(--color-hero-active);
-  color: var(--color-hero-active-text);
+  background: var(--goal-pill-bg);
+  box-shadow: var(--shadow-card);
+  color: var(--goal-pill-fg);
 }
 
 .freedom {

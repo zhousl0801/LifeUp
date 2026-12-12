@@ -1460,7 +1460,7 @@ function goBack(): void {
   border-radius: 50%;
   background: var(--color-bg-surface);
   color: var(--color-brand);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-header-button);
   transition:
     background-color var(--motion-feedback) var(--ease-move),
     transform var(--motion-press-out) var(--ease-move);

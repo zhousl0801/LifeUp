@@ -21,7 +21,7 @@ defineEmits<{ back: [] }>()
   border: 0;
   border-radius: 50%;
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-header-button);
   color: var(--color-text-primary);
   transition:
     background-color var(--motion-feedback) var(--ease-move),
