@@ -6,6 +6,7 @@ import type { LedgerOverview } from '../types/ledger'
 import { todayInBusinessTimeZone } from '../utils/format'
 import { shiftProvidentMonth as shiftMonth } from '../utils/providentPresentation'
 import BottomSheet from './BottomSheet.vue'
+import MonthlyBadges from './MonthlyBadges.vue'
 import MoneyAmount from './MoneyAmount.vue'
 
 const props = defineProps<{ ledger?: LedgerOverview; home?: boolean }>()
@@ -90,6 +91,7 @@ function close() {
         <p v-if="!result.hasComparableData">期初基线或估值资料不足，暂无法比较资产变化。</p>
         <p v-if="result.review.correctionsComplete && result.hasComparableData && result.marketValueChange === null">本月资产记录范围有变，暂无法单独确认市值变化。</p>
         <p v-if="!result.review.correctionsComplete">持仓核对依据不足，暂无法拆分变化来源。</p>
+        <MonthlyBadges v-if="open" :key="selected" :from="result.from" :to="result.to" />
       </template>
     </template>
   </BottomSheet>
