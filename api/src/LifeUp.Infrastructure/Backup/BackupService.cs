@@ -150,7 +150,20 @@ public sealed class BackupService
             currentDocument?.Ledger.Version);
     }
 
-    public async Task<RestoreBackupResultDto> RestoreAsync(
+    public Task<RestoreBackupResultDto> RestoreAsync(
+        RestoreBackupRequest request,
+        CancellationToken cancellationToken)
+    {
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(async token =>
+        {
+            // 每次事务尝试都从持久化状态校验并重新构造待恢复实体。
+            _db.ChangeTracker.Clear();
+            return await RestoreCoreAsync(request, token);
+        }, cancellationToken);
+    }
+
+    private async Task<RestoreBackupResultDto> RestoreCoreAsync(
         RestoreBackupRequest request,
         CancellationToken cancellationToken)
     {
@@ -423,6 +436,11 @@ public sealed class BackupService
                 document.CashAccount ??= new BackupCashAccount();
             }
 
+            if (document.Version < 6 && document.Ledger.BadgesJson is not null)
+            {
+                errors.Add("勋章配置需要 V6 备份。");
+            }
+
             var ledger = ToEntity<Ledger>(document.Ledger);
             var categories = document.Categories?.Select(ToEntity<EntryCategory>).ToList() ?? [];
             var entries = document.Entries?.Select(ToEntity<LedgerEntry>).ToList() ?? [];
@@ -495,6 +513,15 @@ public sealed class BackupService
         if (!parsed.Ledger.HasValidMonthlyBudgets())
         {
             errors.Add("备份中的月度预算无效。");
+        }
+
+        try
+        {
+            parsed.Ledger.GetBadges();
+        }
+        catch (Exception exception) when (exception is System.Text.Json.JsonException or ArgumentException)
+        {
+            errors.Add($"备份中的勋章配置无效。{exception.Message}");
         }
 
         if (!parsed.Ledger.HasValidCapitalGoal())

@@ -14,6 +14,40 @@ public sealed class BackupPostgresTests
     private static readonly BusinessDateProvider Dates = new(new FixedTimeProvider(new(2026, 10, 21, 2, 0, 0, TimeSpan.Zero)));
 
     [PostgresFact]
+    public async Task BadgeBackup_RoundTripsJsonbAndRestoresOlderBackupWithEmptyRules()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(database.ConnectionString, options => options.EnableRetryOnFailure())
+            .Options);
+        var repository = new LedgerRepository(context);
+        await new LedgerService(repository, Dates).InitializeAsync(new(Today, 10000m), CancellationToken.None);
+        var ledger = await context.Ledgers.SingleAsync();
+        var rule = new BadgeRule(Guid.NewGuid(), "站稳 A6", "🏅", 100000m, "monthEnds", 3);
+        ledger.ChangeBadge(rule.Id, rule, Dates.UtcNow);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var service = new BackupService(context, Dates);
+        var backup = (await service.ExportAsync(CancellationToken.None))!;
+        Assert.Equal(6, backup.Version);
+        Assert.NotNull(backup.Ledger.BadgesJson);
+        var validation = await service.ValidateAsync(backup, CancellationToken.None);
+        Assert.True(validation.IsValid, string.Join(" ", validation.Errors));
+        await service.RestoreAsync(new(backup, validation.ValidationToken!, true), CancellationToken.None);
+        Assert.Equal(rule, Assert.Single((await context.Ledgers.AsNoTracking().SingleAsync()).GetBadges()));
+
+        backup.Ledger.BadgesJson = "[null]";
+        Assert.False((await service.ValidateAsync(backup, CancellationToken.None)).IsValid);
+        backup.Version = 5;
+        backup.Ledger.BadgesJson = null;
+        validation = await service.ValidateAsync(backup, CancellationToken.None);
+        Assert.True(validation.IsValid, string.Join(" ", validation.Errors));
+        await service.RestoreAsync(new(backup, validation.ValidationToken!, true), CancellationToken.None);
+        Assert.Empty((await context.Ledgers.AsNoTracking().SingleAsync()).GetBadges());
+    }
+
+    [PostgresFact]
     public async Task RestoreFailure_RollsBackAndKeepsCurrentLedger()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

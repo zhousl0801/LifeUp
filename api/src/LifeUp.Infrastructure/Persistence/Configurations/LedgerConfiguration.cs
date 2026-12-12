@@ -15,6 +15,7 @@ internal sealed class LedgerConfiguration : IEntityTypeConfiguration<Ledger>
 
         builder.Property(ledger => ledger.Version).HasColumnName("version").IsConcurrencyToken();
         builder.Property(ledger => ledger.MonthlyBudgetsJson).HasColumnName("monthly_budgets").HasColumnType("jsonb");
+        builder.Property(ledger => ledger.BadgesJson).HasColumnName("badges").HasColumnType("jsonb");
         builder.Property(ledger => ledger.CapitalGoalJson).HasColumnName("capital_goal").HasColumnType("jsonb");
 
         builder.Property(ledger => ledger.SalaryProfileJson).HasColumnName("salary_profile").HasColumnType("jsonb");

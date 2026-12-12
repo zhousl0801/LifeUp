@@ -67,6 +67,7 @@ builder.Services.AddScoped<MonthChangeService>();
 builder.Services.AddScoped<CapitalDefaultResolver>();
 builder.Services.AddScoped<CapitalProjectionCalculator>();
 builder.Services.AddScoped<CapitalGoalService>();
+builder.Services.AddScoped<BadgeService>();
 builder.Services.AddScoped<LedgerEntryService>();
 builder.Services.AddScoped<EntryStatsService>();
 builder.Services.AddScoped<CategoryService>();

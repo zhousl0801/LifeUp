@@ -42,13 +42,71 @@ public sealed class Ledger
 
     public string? MonthlyBudgetsJson { get; private set; }
 
+    public string? BadgesJson { get; private set; }
+
+    public IReadOnlyList<BadgeRule> GetBadges()
+    {
+        if (BadgesJson is null)
+        {
+            return [];
+        }
+
+        var rules = JsonSerializer.Deserialize<BadgeRule[]>(BadgesJson, SettingsJsonOptions)
+            ?? throw new ArgumentException("勋章集合无效。");
+        var ids = new HashSet<Guid>();
+        foreach (var rule in rules)
+        {
+            if (rule is null || !ids.Add(rule.Id))
+            {
+                throw new ArgumentException("勋章为空或标识重复。");
+            }
+
+            rule.Validate();
+        }
+
+        return rules;
+    }
+
+    public void ChangeBadge(Guid id, BadgeRule? rule, DateTimeOffset now)
+    {
+        var rules = GetBadges().ToList();
+        var index = rules.FindIndex(item => item.Id == id);
+        if (rule is null)
+        {
+            if (index < 0)
+            {
+                return;
+            }
+
+            rules.RemoveAt(index);
+        }
+        else
+        {
+            rule.Validate();
+            if (rule.Id != id)
+            {
+                throw new ArgumentException("勋章标识不一致。");
+            }
+
+            if (index < 0)
+            {
+                rules.Add(rule);
+            }
+            else
+            {
+                rules[index] = rule;
+            }
+        }
+
+        BadgesJson = rules.Count == 0 ? null : JsonSerializer.Serialize(rules, SettingsJsonOptions);
+        Touch(now);
+    }
+
     public string? CapitalGoalJson { get; private set; }
 
     public string? SalaryProfileJson { get; private set; }
 
-    private static readonly JsonSerializerOptions CapitalGoalJsonOptions = new(JsonSerializerDefaults.Web);
-
-    private static readonly JsonSerializerOptions SalaryProfileJsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions SettingsJsonOptions = new(JsonSerializerDefaults.Web);
 
     public static bool TryParseBudgetMonth(string month, out DateOnly date)
     {
@@ -112,7 +170,7 @@ public sealed class Ledger
             return null;
         }
 
-        var goal = JsonSerializer.Deserialize<CapitalGoal>(CapitalGoalJson, CapitalGoalJsonOptions)
+        var goal = JsonSerializer.Deserialize<CapitalGoal>(CapitalGoalJson, SettingsJsonOptions)
             ?? throw new JsonException("资本目标格式无效。");
 
         if (!CapitalGoal.TryValidate(goal, out var errors))
@@ -130,7 +188,7 @@ public sealed class Ledger
             throw new ArgumentException(string.Join(" ", errors), nameof(goal));
         }
 
-        var json = goal is null ? null : JsonSerializer.Serialize(goal.Normalize(), CapitalGoalJsonOptions);
+        var json = goal is null ? null : JsonSerializer.Serialize(goal.Normalize(), SettingsJsonOptions);
         if (string.Equals(CapitalGoalJson, json, StringComparison.Ordinal))
         {
             return false;
@@ -160,7 +218,7 @@ public sealed class Ledger
             return null;
         }
 
-        var profile = JsonSerializer.Deserialize<SalaryProfile>(SalaryProfileJson, SalaryProfileJsonOptions)
+        var profile = JsonSerializer.Deserialize<SalaryProfile>(SalaryProfileJson, SettingsJsonOptions)
             ?? throw new JsonException("工资档案格式无效。");
 
         if (!SalaryProfile.TryValidate(profile, out var errors))
@@ -178,7 +236,7 @@ public sealed class Ledger
             throw new ArgumentException(string.Join(" ", errors), nameof(profile));
         }
 
-        var json = profile is null ? null : JsonSerializer.Serialize(profile, SalaryProfileJsonOptions);
+        var json = profile is null ? null : JsonSerializer.Serialize(profile, SettingsJsonOptions);
 
         if (string.Equals(SalaryProfileJson, json, StringComparison.Ordinal))
         {

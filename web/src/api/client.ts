@@ -125,7 +125,7 @@ export function clearReadCache(): void {
   invalidateReads(() => true, true)
 }
 
-const balanceDomains = ['monthly-reviews', '', 'trend', 'day-change', 'month-change', 'capital', 'history']
+const balanceDomains = ['badges', 'monthly-reviews', '', 'trend', 'day-change', 'month-change', 'capital', 'history']
 const cashDomains = [...balanceDomains, 'cash']
 const entryDomains = [...cashDomains, 'entries']
 
@@ -136,6 +136,7 @@ function invalidateAfterWrite(path: string, body: RequestInit['body']): void {
     case 'categories': affected = ['categories', 'entries']; break
     case 'entries': affected = entryDomains; break
     case 'cash': affected = cashDomains; break
+    case 'badges': affected = ['badges']; break
     case 'capital': affected = ['capital']; break
     case 'monthly-budget': affected = ['monthly-budget', 'capital']; break
     case 'salary-profile': affected = ['salary-profile', 'plans', 'capital']; break

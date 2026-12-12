@@ -110,7 +110,7 @@ public sealed class BackupServiceTests
 
         var export = (await source.Backup.ExportAsync(CancellationToken.None))!;
 
-        Assert.Equal(5, export.Version);
+        Assert.Equal(6, export.Version);
         Assert.NotNull(export.Ledger.CapitalGoalJson);
 
         await using var targetDb = CreateDb();
@@ -190,7 +190,7 @@ public sealed class BackupServiceTests
 
         var export = (await source.Backup.ExportAsync(CancellationToken.None))!;
 
-        Assert.Equal(5, export.Version);
+        Assert.Equal(6, export.Version);
         Assert.NotNull(export.Ledger.SalaryProfileJson);
 
         await using var targetDb = CreateDb();

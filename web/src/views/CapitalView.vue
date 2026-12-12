@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
 import BottomSheet from '../components/BottomSheet.vue'
+import BadgeCollection from '../components/BadgeCollection.vue'
 import CapitalActualCard from '../components/CapitalActualCard.vue'
 import CapitalAssumptionsSheet from '../components/CapitalAssumptionsSheet.vue'
 import CapitalProjectionChart from '../components/CapitalProjectionChart.vue'
@@ -455,6 +456,8 @@ function signedLabel(value: number | null | undefined): string {
         :amounts-masked="amountsMasked"
         @open-change="openMonthChange"
       />
+
+      <BadgeCollection />
 
       <CapitalAssumptionsSheet
         :open="sheetOpen"

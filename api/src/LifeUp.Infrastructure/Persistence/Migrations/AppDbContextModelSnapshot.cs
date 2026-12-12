@@ -786,6 +786,10 @@ namespace LifeUp.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("BadgesJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("badges");
+
                     b.Property<string>("CapitalGoalJson")
                         .HasColumnType("jsonb")
                         .HasColumnName("capital_goal");
