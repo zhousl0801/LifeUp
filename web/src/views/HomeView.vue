@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { fetchCategories } from '../api/categories'
 import { fetchAssetTrend, fetchDayChange, fetchMonthChange } from '../api/ledger'
 import { refreshQuotes } from '../api/quotes'
-import { expireMemoryReads, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
+import { ApiError, expireMemoryReads, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot, readOnlyRequest } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import MonthlyReviewSheet from '../components/MonthlyReviewSheet.vue'
@@ -16,7 +16,7 @@ import MoneyAmount from '../components/MoneyAmount.vue'
 import AssetDistribution from '../components/AssetDistribution.vue'
 import AssetTrendChart from '../components/AssetTrendChart.vue'
 import BottomSheet from '../components/BottomSheet.vue'
-import LoadingState from '../components/LoadingState.vue'
+import HomeSkeleton from '../components/HomeSkeleton.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import { useHomePreferencesStore } from '../stores/homePreferences'
 import { useLedgerStore } from '../stores/ledger'
@@ -38,6 +38,9 @@ const router = useRouter()
 const ledgerStore = useLedgerStore()
 const { overview, isLoading, errorMessage, lastLoadStatus, trendRange, trendCache } = storeToRefs(ledgerStore)
 const today = ref(todayInBusinessTimeZone())
+const isReconnecting = shallowRef(false)
+const isSyncingOverview = computed(() => isLoading.value || isReconnecting.value)
+const skeletonPaused = computed(() => !isSyncingOverview.value && !!errorMessage.value)
 const overviewStale = computed(() => !!overview.value && lastLoadStatus.value === 'error')
 const trendPath = (range: TrendRange) => `/api/ledger/trend?range=${range}`
 const cachedTrend = readCachedSnapshot<AssetTrend>(trendPath(trendRange.value))
@@ -117,12 +120,14 @@ const selectedPoint = computed(() => {
 const showTrendDates = computed(() => !trendSelection.value && !overviewStale.value &&
   selectedPoint.value?.value === overview.value?.totalAssets)
 const activeChange = computed(() => changeScope.value === 'day' ? dayChange.value : monthChange.value)
+const activeChangeCompatible = computed(() => !!activeChange.value
+  && (!(overviewStale.value || isLoading.value) || activeChange.value.to === overview.value?.asOfDate))
 const activeChangeError = computed(() =>
   changeScope.value === 'day' ? dayChangeError.value : monthChangeError.value)
 const changeSheetTitle = computed(() => changeScope.value === 'day' ? '当日变化构成' : '本月变化构成')
 const addedRecords = computed(() => activeChange.value?.addedRecords ?? 0)
 const priorFundDisclosure = computed(() => {
-  if (changeScope.value !== 'day') return null
+  if (!activeChangeCompatible.value || changeScope.value !== 'day') return null
 
   const disclosure = dayChange.value?.priorFundDisclosure
   if (!disclosure || disclosure.date >= (dayChange.value?.to ?? today.value)) return null
@@ -131,11 +136,12 @@ const priorFundDisclosure = computed(() => {
 })
 const displayedChange = computed(() => {
   const change = activeChange.value
-  if (!change?.hasComparableData || change.comparableChange === null) return null
+  if (!activeChangeCompatible.value || !change?.hasComparableData || change.comparableChange === null) return null
 
   return addAmounts(change.comparableChange, priorFundDisclosure.value?.profit ?? 0)
 })
 const displayedAssetChanges = computed(() => {
+  if (!activeChangeCompatible.value) return undefined
   const changes = activeChange.value?.assetChanges
   if (!changes) return changes
 
@@ -219,7 +225,115 @@ async function loadOverview() {
   return ledgerStore.load()
 }
 
-async function loadLedger(refreshStaleOnly = false): Promise<void> {
+let ledgerLoadEpoch = 0
+const reconnectIntervalMs = 4_000
+const reconnectBudgetMs = 60_000
+let reconnectEpoch = 0
+let reconnectTimer: number | undefined
+let reconnectController: AbortController | undefined
+let reconnectDeadline: number | undefined
+let reconnectRemainingMs: number | undefined
+
+function cancelProbe(): void {
+  reconnectEpoch++
+  window.clearTimeout(reconnectTimer)
+  reconnectTimer = undefined
+  reconnectController?.abort()
+  reconnectController = undefined
+}
+
+function stopReconnect(): void {
+  cancelProbe()
+  isReconnecting.value = false
+}
+
+function remainingReconnectTime(): number {
+  return reconnectDeadline === undefined
+    ? (reconnectRemainingMs ?? reconnectBudgetMs)
+    : Math.max(0, reconnectDeadline - performance.now())
+}
+
+function resumeReconnectClock(): void {
+  reconnectDeadline ??= performance.now() + (reconnectRemainingMs ?? reconnectBudgetMs)
+}
+
+function finishReconnect(): void {
+  stopReconnect()
+  reconnectDeadline = undefined
+  reconnectRemainingMs = undefined
+}
+
+async function probeHealth(): Promise<void> {
+  if (!active || document.visibilityState === 'hidden') return
+  resumeReconnectClock()
+
+  const remaining = remainingReconnectTime()
+  if (remaining <= 0) {
+    finishReconnect()
+    return
+  }
+
+  const epoch = reconnectEpoch
+  const controller = new AbortController()
+  reconnectController = controller
+  reconnectTimer = window.setTimeout(finishReconnect, remaining)
+  try {
+    const health = await readOnlyRequest<{ status: string }>('/api/health', {
+      cache: 'no-store',
+      signal: controller.signal
+    })
+    if (epoch !== reconnectEpoch || !active) return
+    if (remainingReconnectTime() <= 0) {
+      finishReconnect()
+      return
+    }
+    if (health?.status === 'ok') {
+      // 业务接口必须重新读取，包含探活前可能已经成功的分项。
+      expireMemoryReads()
+      void loadLedger(false, true)
+      return
+    }
+  } catch (error) {
+    if (epoch !== reconnectEpoch || !active) return
+    if (error instanceof ApiError && (error.kind === 'network'
+      || (error.kind === 'http' && error.status >= 400 && error.status < 500
+        && error.status !== 408 && error.status !== 429))) {
+      finishReconnect()
+      return
+    }
+  }
+
+  window.clearTimeout(reconnectTimer)
+  reconnectController = undefined
+  reconnectTimer = window.setTimeout(() => void probeHealth(), Math.min(reconnectIntervalMs, remainingReconnectTime()))
+}
+
+function startReconnect(afterBusinessRetry: boolean): void {
+  if (remainingReconnectTime() <= 0) {
+    finishReconnect()
+    return
+  }
+  reconnectRemainingMs ??= reconnectBudgetMs
+  isReconnecting.value = true
+  if (document.visibilityState === 'hidden') return
+  if (afterBusinessRetry) {
+    reconnectTimer = window.setTimeout(() => void probeHealth(), Math.min(reconnectIntervalMs, remainingReconnectTime()))
+  } else {
+    void probeHealth()
+  }
+}
+
+function invalidateOverviewDetails(): void {
+  trendSequence++
+  dayChangeSequence++
+  monthChangeSequence++
+  pendingTrendRange.value = null
+}
+
+async function loadLedger(refreshStaleOnly = false, fromReconnect = false): Promise<void> {
+  if (fromReconnect) stopReconnect()
+  else finishReconnect()
+  const loadEpoch = ++ledgerLoadEpoch
   const range = trendRange.value
   const statusPromise = refreshStaleOnly && overview.value && isReadCacheFresh('/api/ledger')
     ? Promise.resolve('ready' as const)
@@ -230,18 +344,34 @@ async function loadLedger(refreshStaleOnly = false): Promise<void> {
     (!refreshStaleOnly || !monthChange.value || !isReadCacheFresh('/api/ledger/month-change')) && loadMonthChange()
   ])
   const status = await statusPromise
+  if (loadEpoch !== ledgerLoadEpoch) return
 
-  if (status === 'missing' && active) {
-    await router.replace({ name: 'setup' })
+  if (status === 'missing') {
+    finishReconnect()
+    invalidateOverviewDetails()
+    dayChange.value = null
+    monthChange.value = null
+    trendSelection.value = null
+    if (active) await router.replace({ name: 'setup' })
     return
   }
 
+  if (status === 'error' && ledgerStore.lastErrorRetryable && active) {
+    startReconnect(fromReconnect)
+    return
+  }
+
+  finishReconnect()
   if (status === 'ready') {
     void fetchCategories().catch(() => {
       // The entry page can retry independently if warming the cache fails.
     })
     await detailPromise
   }
+}
+
+function retryLoad(): void {
+  if (!isSyncingOverview.value) void loadLedger()
 }
 
 async function loadTrend(range: TrendRange): Promise<void> {
@@ -285,7 +415,6 @@ async function loadDayChange(): Promise<void> {
     }
   } catch {
     if (sequence === dayChangeSequence) {
-      dayChange.value = null
       dayChangeError.value = '当日变化暂时无法读取，请稍后重试。'
     }
   }
@@ -302,14 +431,13 @@ async function loadMonthChange(): Promise<void> {
     }
   } catch {
     if (sequence === monthChangeSequence) {
-      monthChange.value = null
       monthChangeError.value = '本月变化暂时无法读取，请稍后重试。'
     }
   }
 }
 
 async function syncQuotes(): Promise<void> {
-  if (quoteRefreshing.value) {
+  if (!overview.value || isSyncingOverview.value || quoteRefreshing.value) {
     return
   }
 
@@ -345,7 +473,7 @@ async function syncQuotes(): Promise<void> {
 let active = true
 let hasActivated = false
 function refreshVisibleLedger() {
-  if (!active || document.visibilityState === 'hidden') return
+  if (!active || document.visibilityState === 'hidden' || isSyncingOverview.value) return
 
   const businessDay = todayInBusinessTimeZone()
   if (businessDay !== today.value) {
@@ -356,22 +484,48 @@ function refreshVisibleLedger() {
   void loadLedger(true)
 }
 
+function onVisibilityChange(): void {
+  if (!active) return
+  if (document.visibilityState === 'hidden') {
+    if (reconnectDeadline !== undefined) {
+      reconnectRemainingMs = remainingReconnectTime()
+      reconnectDeadline = undefined
+    }
+    if (isReconnecting.value) cancelProbe()
+    return
+  }
+  if (isReconnecting.value) {
+    if (!reconnectController && reconnectTimer === undefined) void probeHealth()
+    return
+  }
+  if (reconnectRemainingMs !== undefined && isLoading.value) resumeReconnectClock()
+  refreshVisibleLedger()
+}
+
+function deactivate(): void {
+  active = false
+  finishReconnect()
+  ledgerLoadEpoch++
+  invalidateOverviewDetails()
+}
+
 onMounted(() => {
-  document.addEventListener('visibilitychange', refreshVisibleLedger)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   void loadLedger()
 })
 onActivated(() => {
   active = true
-  if (hasActivated) refreshVisibleLedger()
+  if (hasActivated) {
+    if (isLoading.value && document.visibilityState !== 'hidden') void loadLedger(true)
+    else refreshVisibleLedger()
+  }
   hasActivated = true
 })
-onDeactivated(() => { active = false })
+onDeactivated(deactivate)
 
 onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', refreshVisibleLedger)
-  trendSequence++
-  dayChangeSequence++
-  monthChangeSequence++
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  deactivate()
 })
 </script>
 
@@ -383,33 +537,27 @@ onBeforeUnmount(() => {
           <h1>总览</h1>
         </div>
         <div class="hero-actions">
-          <span class="hero-date">{{ formatBusinessDate(updateDate) }}</span>
-          <QuoteRefreshButton :refreshing="quoteRefreshing" on-hero @refresh="syncQuotes" />
+          <span v-if="isSyncingOverview" class="hero-sync-pill" role="status">
+            <i class="hero-sync-dot" aria-hidden="true" />
+            {{ isReconnecting ? '连接中…' : '同步中…' }}
+          </span>
+          <span v-else-if="overview" class="hero-date">{{ formatBusinessDate(updateDate) }}</span>
+          <QuoteRefreshButton :refreshing="quoteRefreshing" :disabled="!overview || isSyncingOverview" on-hero @refresh="syncQuotes" />
         </div>
       </header>
 
+      <div v-if="!overview && !isSyncingOverview && errorMessage" class="home-status-strip is-error" role="alert">
+        <span>{{ errorMessage }}</span>
+        <LoadingButton class="status-retry" @click="retryLoad">重新加载</LoadingButton>
+      </div>
+      <div v-else-if="overviewStale && !isReconnecting" class="home-status-strip is-stale" role="status">
+        <span>总览未更新，显示上次记录（截至 {{ formatBusinessDate(updateDate) }}）</span>
+        <LoadingButton class="status-retry" :loading="isLoading" loading-label="读取中…" @click="retryLoad">重试</LoadingButton>
+      </div>
       <p v-if="quoteError" class="sync-note error" role="alert">{{ quoteError }}</p>
 
-      <LoadingState v-if="isLoading && !overview" variant="hero" label="正在读取账本" />
-
-      <template v-if="isLoading && !overview">
-        <section class="month-flow">
-          <LoadingState variant="text" :rows="3" compact label="正在读取本月收支" />
-        </section>
-        <LoadingState variant="list" :rows="3" compact label="正在读取资产分布" />
-      </template>
-
-      <section v-else-if="errorMessage" class="hero-error">
-        <p>{{ errorMessage }}</p>
-        <LoadingButton class="hero-reload" :loading="isLoading" loading-label="加载中…" @click="loadLedger()">重新加载</LoadingButton>
-      </section>
-
-      <template v-else-if="overview">
-        <div v-if="overviewStale" class="overview-stale" role="status">
-          <span>总览未更新，显示上次记录</span>
-          <button type="button" :disabled="isLoading" @click="loadLedger(true)">{{ isLoading ? '读取中…' : '重试' }}</button>
-        </div>
-        <div v-else-if="isLoading" class="overview-stale" role="status">正在更新总览…</div>
+      <HomeSkeleton v-if="!overview" section="hero" :paused="skeletonPaused" />
+      <template v-else>
         <div class="hero-amount">
           <p class="hero-label">
             {{ overview.coverageComplete ? '总资产' : '已记录资产' }}
@@ -424,7 +572,7 @@ onBeforeUnmount(() => {
             </template>
           </h2>
 
-          <div v-if="!overviewStale" class="hero-change-row">
+          <div class="hero-change-row">
             <button
               v-if="displayedChange !== null"
               type="button"
@@ -475,7 +623,7 @@ onBeforeUnmount(() => {
               >本月</button>
             </div>
           </div>
-          <p v-if="!overviewStale && changeContextDate" id="hero-change-context" class="hero-change-context">
+          <p v-if="changeContextDate" id="hero-change-context" class="hero-change-context">
             含 <time :datetime="changeContextDate">{{ formatBusinessDate(changeContextDate) }}</time>净值收益
           </p>
         </div>
@@ -541,11 +689,11 @@ onBeforeUnmount(() => {
       </template>
     </section>
 
-    <p v-if="activeChangeError" class="home-error">{{ activeChangeError }}</p>
+    <p v-if="overview && !overviewStale && activeChangeError" class="home-error">{{ activeChangeError }}</p>
 
-    <template v-if="!errorMessage && overview">
+    <HomeSkeleton v-if="!overview" section="cards" :paused="skeletonPaused" />
+    <template v-else>
       <section class="month-flow" aria-label="本月收支">
-        <p v-if="overviewStale" class="metric-label">截至 {{ formatBusinessDate(updateDate) }}</p>
         <RouterLink to="/ledger" class="month-flow-values" aria-label="查看账单">
           <div>
             <span class="metric-label"><i class="metric-dot income" />本月收入</span>
@@ -573,10 +721,9 @@ onBeforeUnmount(() => {
       </section>
 
       <AssetDistribution
-        v-if="!overviewStale"
         :overview="overview"
-        :changes="displayedAssetChanges"
-        :comparable="activeChange?.hasComparableData ?? false"
+        :changes="activeChangeCompatible ? displayedAssetChanges : undefined"
+        :comparable="activeChangeCompatible && (activeChange?.hasComparableData ?? false)"
         :change-scope="changeScope"
         cards
         :amounts-masked="amountsMasked"
@@ -586,8 +733,9 @@ onBeforeUnmount(() => {
     <AppNav />
 
     <BottomSheet :open="changeSheetOpen" :title="changeSheetTitle" @close="changeSheetOpen = false">
-      <p v-if="overviewStale" class="hint">总览未更新，请重试后查看变化。</p>
-      <div v-else-if="activeChange" class="breakdown">
+      <p v-if="overviewStale && !activeChangeCompatible" class="hint">总览未更新，请重试后查看变化。</p>
+      <div v-else-if="activeChange && activeChangeCompatible" class="breakdown">
+        <p v-if="overviewStale" class="sheet-note">截至 {{ formatBusinessDate(updateDate) }}</p>
         <template v-if="activeChange.hasComparableData">
           <template v-if="dayDetailGroups.length">
             <section v-for="group in dayDetailGroups" :key="group.label" class="breakdown-group">
@@ -681,7 +829,7 @@ onBeforeUnmount(() => {
   color: var(--color-hero-text);
 }
 
-.overview-stale, .trend-dates {
+.home-status-strip, .trend-dates {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -690,23 +838,37 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary);
 }
 
-.overview-stale {
+.home-status-strip {
   margin-top: var(--space-2);
-  padding-inline: var(--space-3);
-  background: var(--color-brand-soft);
-  color: var(--color-text-primary);
+  padding-inline: var(--space-3) var(--space-1);
   border-radius: var(--radius-control);
+  line-height: 1.5;
+}
+
+.home-status-strip.is-stale {
+  background: var(--color-hero-note-bg);
+  color: var(--color-hero-note-text);
+}
+
+.home-status-strip.is-error {
+  background: var(--color-hero-note-error-bg);
+  color: var(--color-hero-note-error-text);
+}
+
+.status-retry {
+  flex-shrink: 0;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .trend-dates { min-height: 22px; margin-bottom: 6px; }
-
-.overview-stale button {
-  min-width: var(--touch-target);
-  min-height: var(--touch-target);
-  color: inherit;
-  border: 0;
-  background: transparent;
-}
 
 .hero-top {
   display: flex;
@@ -736,6 +898,35 @@ onBeforeUnmount(() => {
   font-size: var(--text-caption);
 }
 
+.hero-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-hero-surface);
+  color: var(--color-hero-text-secondary);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.hero-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-sync-dot {
+    animation: hero-sync-breathe 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes hero-sync-breathe {
+  50% { opacity: .4; }
+}
+
 .sync-note {
   margin: 14px 0 0;
   padding: 9px 12px;
@@ -749,28 +940,6 @@ onBeforeUnmount(() => {
 .sync-note.error {
   background: var(--color-hero-note-error-bg);
   color: var(--color-hero-note-error-text);
-}
-
-.hero-error {
-  padding: 28px 0 8px;
-  color: var(--color-hero-text-secondary);
-  font-size: var(--text-footnote);
-  line-height: 1.7;
-}
-
-.hero-error p {
-  margin: 0 0 14px;
-}
-
-.hero-reload {
-  min-height: 42px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--color-hero-surface);
-  color: var(--color-hero-text);
-  font-size: var(--text-footnote);
-  font-weight: 600;
 }
 
 .hero-amount {

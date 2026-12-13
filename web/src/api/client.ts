@@ -1,13 +1,24 @@
 import { ref } from 'vue'
 
+export type ApiErrorKind = 'http' | 'timeout' | 'network' | 'invalid-response'
+
 export class ApiError extends Error {
   readonly status: number
+  readonly kind: ApiErrorKind
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, kind: ApiErrorKind = 'http') {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.kind = kind
   }
+}
+
+export function isRetryableStartupError(error: unknown): boolean {
+  return error instanceof ApiError && (
+    error.kind === 'timeout' || error.kind === 'invalid-response'
+    || (error.kind === 'http' && [408, 429, 502, 503, 504].includes(error.status))
+  )
 }
 
 interface ProblemDetails {
@@ -129,6 +140,10 @@ export function expireMemoryReads(): void {
 
 export function clearReadCache(): void {
   invalidateReads(() => true, true)
+}
+
+export function clearLedgerOverviewDetailsCache(): void {
+  invalidateReads(path => ['trend', 'day-change', 'month-change'].includes(domain(path) ?? ''))
 }
 
 const balanceDomains = ['badges', 'monthly-reviews', '', 'trend', 'day-change', 'month-change', 'capital', 'history']
@@ -264,7 +279,7 @@ async function performRequest<T>(path: string, init?: ApiRequestInit): Promise<T
         throw error
       }
 
-      throw new ApiError(0, '网络异常，请检查网络后重试。')
+      throw new ApiError(0, '网络异常，请检查网络后重试。', 'network')
     })
 
     if (!response.ok) {
@@ -289,10 +304,15 @@ async function performRequest<T>(path: string, init?: ApiRequestInit): Promise<T
       return undefined as T
     }
 
-    return (await response.json()) as T
+    try {
+      return (await response.json()) as T
+    } catch (error) {
+      if (controller.signal.aborted) throw error
+      throw new ApiError(response.status, '服务暂未就绪，请稍后重试。', 'invalid-response')
+    }
   } catch (error) {
     if (timedOut && !externalSignal?.aborted) {
-      throw new ApiError(0, '请求超时，请检查网络后重试。')
+      throw new ApiError(0, '请求超时，请检查网络后重试。', 'timeout')
     }
 
     throw error

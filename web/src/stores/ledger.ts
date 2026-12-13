@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
+import { ApiError, clearLedgerOverviewDetailsCache, getApiErrorMessage, isRetryableStartupError, readCachedSnapshot } from '../api/client'
 import { fetchLedger, initializeLedger } from '../api/ledger'
 import type { InitializeLedgerInput, LedgerOverview } from '../types/ledger'
 import type { AssetTrend, TrendRange } from '../types/trend'
@@ -13,6 +13,7 @@ export const useLedgerStore = defineStore('ledger', () => {
   const isSaving = ref(false)
   const errorMessage = ref<string | null>(null)
   const lastLoadStatus = ref<LedgerLoadStatus | null>(null)
+  const lastErrorRetryable = ref(false)
   const isInitialized = computed(() => overview.value !== null)
   const trendRange = ref<TrendRange>('week')
   const trendCache = ref<Partial<Record<TrendRange, AssetTrend>>>({})
@@ -32,6 +33,7 @@ export const useLedgerStore = defineStore('ledger', () => {
     const sequence = ++loadSequence
     isLoading.value = true
     errorMessage.value = null
+    lastErrorRetryable.value = false
 
     try {
       const data = await fetchLedger()
@@ -44,11 +46,13 @@ export const useLedgerStore = defineStore('ledger', () => {
       if (error instanceof ApiError && error.status === 404) {
         overview.value = null
         clearTrendCache()
+        clearLedgerOverviewDetailsCache()
         lastLoadStatus.value = 'missing'
         return 'missing'
       }
 
       if (!overview.value) errorMessage.value = getApiErrorMessage(error, '无法连接服务器，请检查网络或后端服务。')
+      lastErrorRetryable.value = isRetryableStartupError(error)
       lastLoadStatus.value = 'error'
       return 'error'
     } finally {
@@ -66,6 +70,7 @@ export const useLedgerStore = defineStore('ledger', () => {
       clearTrendCache()
       overview.value = result
       errorMessage.value = null
+      lastErrorRetryable.value = false
       lastLoadStatus.value = 'ready'
       return result
     } finally {
@@ -79,6 +84,7 @@ export const useLedgerStore = defineStore('ledger', () => {
     isSaving,
     errorMessage,
     lastLoadStatus,
+    lastErrorRetryable,
     isInitialized,
     trendRange,
     trendCache,

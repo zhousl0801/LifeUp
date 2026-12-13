@@ -1,11 +1,35 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { activeWriteCount, apiRequest, clearReadCache, expireMemoryReads, readCachedSnapshot, readOnlyRequest } from './client'
+import { ApiError, activeWriteCount, apiRequest, clearReadCache, expireMemoryReads, isRetryableStartupError, readCachedSnapshot, readOnlyRequest } from './client'
 import { fetchCategories } from './categories'
 
 beforeEach(() => {
   localStorage.clear()
   clearReadCache()
   vi.restoreAllMocks()
+})
+
+test('classifies fetch, non-JSON success, and HTTP failures', async () => {
+  vi.spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce(new Response('<html>Starting</html>', { status: 200 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+
+  await expect(readOnlyRequest('/startup')).rejects.toMatchObject({ status: 0, kind: 'network' })
+  await expect(readOnlyRequest('/startup')).rejects.toMatchObject({
+    status: 200, kind: 'invalid-response', message: '服务暂未就绪，请稍后重试。'
+  })
+  await expect(readOnlyRequest('/startup')).rejects.toMatchObject({ status: 503, kind: 'http' })
+})
+
+test.each([
+  ...[408, 429, 502, 503, 504].map(status => [new ApiError(status, ''), true] as const),
+  ...[401, 403, 404, 500].map(status => [new ApiError(status, ''), false] as const),
+  [new ApiError(200, '', 'invalid-response'), true],
+  [new ApiError(0, '', 'timeout'), true],
+  [new ApiError(0, '', 'network'), false],
+  [new Error('unexpected'), false]
+] as const)('classifies startup retry eligibility for %o as %s', (error, retryable) => {
+  expect(isRetryableStartupError(error)).toBe(retryable)
 })
 
 test('known validation failure permits corrected content with the same unused ID', async () => {
@@ -160,6 +184,7 @@ test('a write timeout reports a retryable error and releases the active write co
     const request = apiRequest('/entries', { method: 'POST' })
     const assertion = expect(request).rejects.toMatchObject({
       status: 0,
+      kind: 'timeout',
       message: '请求超时，请检查网络后重试。'
     })
     expect(activeWriteCount.value).toBe(1)

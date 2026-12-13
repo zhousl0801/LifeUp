@@ -1,27 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import AppMessage from './components/AppMessage.vue'
-import ServiceStartup from './components/ServiceStartup.vue'
 import UpdateBanner from './components/UpdateBanner.vue'
 import { isReducedMotion } from './composables/useReducedMotion'
 import { clearRouteMotion, useRouteMotion } from './utils/routeMotion'
 import { syncStatusBarColor } from './utils/theme'
-
-const startupSettled = shallowRef(false)
-const routeVersion = shallowRef(0)
-const startupVisible = shallowRef(false)
-
-function showStartup(): void {
-  startupVisible.value = true
-}
-
-function serviceConnected(): void {
-  if (startupVisible.value) routeVersion.value++
-}
-function settleStartup(): void {
-  startupVisible.value = false
-  startupSettled.value = true
-}
 
 const routeStageRef = useTemplateRef<HTMLElement>('routeStage')
 const { routeMotion, routeMotionEpoch, currentSurface, hasOpenSheet } = useRouteMotion()
@@ -86,15 +69,14 @@ onBeforeUnmount(() => {
 
 // 顶部色条挂载后读取无过渡探针，表面或浮层状态变化时再同步。
 onMounted(syncStatusBarColor)
-watch([currentSurface, hasOpenSheet, startupSettled], syncStatusBarColor, { flush: 'post' })
+watch([currentSurface, hasOpenSheet], syncStatusBarColor, { flush: 'post' })
 </script>
 
 <template>
   <div
     class="status-bar-scrim"
-    :class="{ 'status-bar-scrim-startup': !startupSettled }"
-    :data-surface="!startupSettled ? 'default' : currentSurface"
-    :data-sheet-open="startupSettled && hasOpenSheet ? 'true' : 'false'"
+    :data-surface="currentSurface"
+    :data-sheet-open="hasOpenSheet ? 'true' : 'false'"
     aria-hidden="true"
   >
     <span class="status-bar-scrim-probe" aria-hidden="true" />
@@ -103,15 +85,9 @@ watch([currentSurface, hasOpenSheet, startupSettled], syncStatusBarColor, { flus
   <AppMessage />
   <div ref="routeStage" class="route-stage" :data-route-motion="routeMotion">
     <RouterView v-slot="{ Component }">
-      <KeepAlive :key="routeVersion" :include="['HomeView', 'LedgerView', 'CapitalView', 'MineView']">
+      <KeepAlive :include="['HomeView', 'LedgerView', 'CapitalView', 'MineView']">
         <component :is="Component" />
       </KeepAlive>
-      <ServiceStartup
-        v-if="!startupSettled"
-        @visible="showStartup"
-        @ready="serviceConnected"
-        @settled="settleStartup"
-      />
     </RouterView>
   </div>
 </template>
