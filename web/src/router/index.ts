@@ -1,5 +1,6 @@
 import { nextTick } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { isChunkLoadError, scheduleChunkRecovery } from '../utils/chunkRecovery'
 import { commitRouteMotion } from '../utils/routeMotion'
 import { syncStatusBarColor } from '../utils/theme'
 import HomeView from '../views/HomeView.vue'
@@ -95,6 +96,15 @@ const router = createRouter({
       redirect: '/'
     }
   ]
+})
+
+router.onError((error, to) => {
+  popstatePending = false
+  if (isChunkLoadError(error)) {
+    scheduleChunkRecovery(error, to.fullPath)
+  } else {
+    console.error(error)
+  }
 })
 
 // 新页面渲染完成后再读取顶部色条颜色，使状态栏 theme-color 与当前页面顶部同色。

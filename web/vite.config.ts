@@ -47,8 +47,7 @@ export default defineConfig({
         globIgnores: [
           '**/node_modules/**/*',
           'assets/emoji_u*.svg',
-          'assets/chartEcharts-*.js',
-          'assets/{Backup,Cash,Categories,Funds,Gold,Provident,Salary,StockPnl,Stocks}View-*.{js,css}'
+          'assets/chartEcharts-*.js'
         ],
         runtimeCaching: [{
           urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.destination === 'image'
@@ -65,6 +64,7 @@ export default defineConfig({
           handler: 'CacheFirst',
           options: {
             cacheName: 'lazy-build-assets',
+            cacheableResponse: { statuses: [200] },
             expiration: { maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60 }
           }
         }]

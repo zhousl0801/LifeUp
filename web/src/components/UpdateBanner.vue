@@ -4,14 +4,32 @@ import { activeWriteCount } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { useRouteMotion } from '../utils/routeMotion'
 
-const { needRefresh, updateServiceWorker } = useRegisterSW({ immediate: true })
 const { hasOpenSheet } = useRouteMotion()
+let updateRequested = false
+let workerUpdated = false
+
+const { needRefresh, updateServiceWorker } = useRegisterSW({
+  immediate: true,
+  onNeedReload() {
+    workerUpdated = true
+    // Chunk recovery can activate a waiting worker and handles its own reload.
+    if (updateRequested) {
+      updateRequested = false
+      applyUpdate()
+    }
+  }
+})
 
 function applyUpdate(): void {
   if (activeWriteCount.value > 0 || hasOpenSheet.value) {
     toast.info('当前有正在保存或编辑的内容，完成后再更新更稳妥')
     return
   }
+  if (workerUpdated) {
+    window.location.reload()
+    return
+  }
+  updateRequested = true
   void updateServiceWorker(true)
 }
 </script>
