@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { activeWriteCount, apiRequest, clearReadCache, expireMemoryReads, readCachedSnapshot, readOnlyRequest } from './client'
+import { activeWriteCount, apiRequest, clearLedgerOverviewDetailsCache, clearReadCache, expireMemoryReads, readCachedSnapshot, readOnlyRequest } from './client'
 import { fetchCategories } from './categories'
 
 beforeEach(() => {
@@ -238,19 +238,32 @@ test('a scoped quote write drops only matching in-flight reads and persisted sna
   expect(fetchMock.mock.calls.filter(([path]) => path === fundsPath)).toHaveLength(1)
 })
 
-test('backdated entries and badge edits invalidate the achievement dates used by reviews', async () => {
+test('backdated entries, quote refreshes and coverage writes invalidate cached badges', async () => {
   const path = '/api/ledger/badges'
   vi.spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ reachedOn: '2026-11-30' }))
     .mockResolvedValueOnce(Response.json({}))
     .mockResolvedValueOnce(Response.json({ reachedOn: '2026-12-05' }))
     .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({ reachedOn: '2026-12-14' }))
+    .mockResolvedValueOnce(Response.json({}))
     .mockResolvedValueOnce(Response.json({ reachedOn: null }))
   expect(await apiRequest(path)).toEqual({ reachedOn: '2026-11-30' })
+  expect(readCachedSnapshot(path)).toEqual({ reachedOn: '2026-11-30' })
+
   await apiRequest('/api/ledger/entries/1', { method: 'PUT' })
+  expect(readCachedSnapshot(path)).toBeUndefined()
   expect(await apiRequest(path)).toEqual({ reachedOn: '2026-12-05' })
-  await apiRequest(path + '/1', { method: 'PUT' })
+
+  await apiRequest('/api/ledger/quotes/refresh', { method: 'POST', body: '{"scope":"all"}' })
+  expect(readCachedSnapshot(path)).toBeUndefined()
+  expect(await apiRequest(path)).toEqual({ reachedOn: '2026-12-14' })
+
+  await apiRequest('/api/ledger/coverage', { method: 'PUT' })
+  expect(readCachedSnapshot(path)).toBeUndefined()
   expect(await apiRequest(path)).toEqual({ reachedOn: null })
+  clearLedgerOverviewDetailsCache()
+  expect(readCachedSnapshot(path)).toBeUndefined()
 })
 
 test('expiring memory reads keeps the last dated overview available offline', async () => {

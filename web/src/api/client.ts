@@ -31,7 +31,7 @@ const persistedMaxAgeMs = 24 * 60 * 60 * 1000
 const requestTimeoutMs = 15_000
 const persistentDomains = new Set([
   '', 'trend', 'day-change', 'month-change', 'categories', 'funds', 'stocks',
-  'gold', 'cash', 'provident', 'provident-fund', 'capital', 'plans'
+  'gold', 'cash', 'provident', 'provident-fund', 'capital', 'plans', 'badges'
 ])
 
 interface ReadEntry {
@@ -136,7 +136,7 @@ export function clearReadCache(): void {
 }
 
 export function clearLedgerOverviewDetailsCache(): void {
-  invalidateReads(path => ['trend', 'day-change', 'month-change'].includes(domain(path) ?? ''))
+  invalidateReads(path => ['trend', 'day-change', 'month-change', 'badges'].includes(domain(path) ?? ''))
 }
 
 const balanceDomains = ['badges', 'monthly-reviews', '', 'trend', 'day-change', 'month-change', 'capital', 'history']
@@ -150,7 +150,6 @@ function invalidateAfterWrite(path: string, body: RequestInit['body']): void {
     case 'categories': affected = ['categories', 'entries']; break
     case 'entries': affected = entryDomains; break
     case 'cash': affected = cashDomains; break
-    case 'badges': affected = ['badges']; break
     case 'capital': affected = ['capital']; break
     case 'monthly-budget': affected = ['monthly-budget', 'capital']; break
     case 'salary-profile': affected = ['salary-profile', 'plans', 'capital']; break

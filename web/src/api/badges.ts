@@ -1,5 +1,7 @@
 import { apiRequest, refreshReadRequest } from './client'
 
+export type BadgeTier = 'A5' | 'A6' | 'A7' | 'A8' | 'A9'
+
 export interface BadgeRule {
   id: string
   name: string
@@ -16,6 +18,7 @@ export interface BadgeProgress {
   missingData: boolean
   earlierGap: boolean
   remaining: number | null
+  systemTier?: BadgeTier | null
 }
 
 export interface BadgeOverview {
@@ -25,8 +28,5 @@ export interface BadgeOverview {
 }
 
 const path = '/api/ledger/badges'
-export const fetchBadges = (fresh = false) => fresh ? refreshReadRequest<BadgeOverview>(path) : apiRequest<BadgeOverview>(path)
-export const saveBadge = (rule: BadgeRule, version: number) => apiRequest<BadgeOverview>(
-  `${path}/${rule.id}`, { method: 'PUT', body: JSON.stringify({ version, rule }) })
-export const deleteBadge = (id: string, version: number) => apiRequest<BadgeOverview>(
-  `${path}/${id}?version=${version}`, { method: 'DELETE' })
+export const fetchBadges = (fresh = false) =>
+  fresh ? refreshReadRequest<BadgeOverview>(path) : apiRequest<BadgeOverview>(path)

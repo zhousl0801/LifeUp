@@ -18,6 +18,7 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   capital: vi.fn(),
+  badges: vi.fn(),
   preview: vi.fn(),
   save: vi.fn(),
   monthChange: vi.fn(),
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   stats: vi.fn()
 }))
 
+vi.mock('../api/badges', () => ({ fetchBadges: mocks.badges }))
 vi.mock('../api/capital', () => ({
   fetchCapital: mocks.capital,
   previewCapital: mocks.preview,
@@ -183,6 +185,20 @@ async function createTestRouter() {
 
 async function mountView(data: CapitalOverview) {
   mocks.capital.mockResolvedValue(data)
+  mocks.badges.mockResolvedValue({
+    version: 1,
+    startDate: '2026-09-01',
+    badges: [
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000005', name: 'A5', icon: '✦', threshold: 10_000, condition: 'first', months: 1 },
+        reachedOn: '2026-09-01', consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 0, systemTier: 'A5'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000006', name: 'A6', icon: '✦', threshold: 100_000, condition: 'first', months: 1 },
+        reachedOn: '2026-10-21', consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 0, systemTier: 'A6'
+      }
+    ]
+  })
   mocks.plans.mockResolvedValue({
     plans: [],
     pendingOccurrences: [],

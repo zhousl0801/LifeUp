@@ -5,8 +5,12 @@ namespace LifeUp.Application.Capital;
 
 public static class BadgeEvaluator
 {
-    public static BadgeProgress Evaluate(BadgeRule rule, IReadOnlyList<AssetTrendPointDto> points,
-        DateOnly today, bool stockNotHeld)
+    public static BadgeProgress Evaluate(
+        BadgeRule rule,
+        IReadOnlyList<AssetTrendPointDto> points,
+        DateOnly today,
+        bool stockNotHeld,
+        string? systemTier = null)
     {
         var streak = 0;
         DateOnly? reached = null;
@@ -36,7 +40,13 @@ public static class BadgeEvaluator
         }
 
         decimal? remaining = current.HasValue ? Math.Max(0m, rule.Threshold - current.Value) : null;
-        return new BadgeProgress(rule, reached, rule.Condition == "monthEnds" ? streak : 0,
-            missing, earlierGap, remaining);
+        return new BadgeProgress(
+            rule,
+            reached,
+            rule.Condition == "monthEnds" ? streak : 0,
+            missing,
+            earlierGap,
+            remaining,
+            systemTier);
     }
 }

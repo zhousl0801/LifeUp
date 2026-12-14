@@ -2,12 +2,15 @@
 import { storeToRefs } from 'pinia'
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { fetchBadges, type BadgeOverview } from '../api/badges'
 import { fetchCategories } from '../api/categories'
 import { fetchAssetTrend, fetchDayChange, fetchMonthChange } from '../api/ledger'
 import { refreshQuotes } from '../api/quotes'
 import { expireMemoryReads, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
+import BadgeSeal from '../components/BadgeSeal.vue'
+import HomeBadgeSheet from '../components/HomeBadgeSheet.vue'
 import MonthlyReviewSheet from '../components/MonthlyReviewSheet.vue'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
 import AppNav from '../components/AppNav.vue'
@@ -20,6 +23,7 @@ import HomeSkeleton from '../components/HomeSkeleton.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import { useHomePreferencesStore } from '../stores/homePreferences'
 import { useLedgerStore } from '../stores/ledger'
+import { getHighestSystemBadge } from '../utils/badgeStatus'
 import { addAmounts, amountTone, calculatePercent, formatBusinessDate, formatMoney, formatSignedMoney, subtractAmounts, todayInBusinessTimeZone } from '../utils/format'
 import { buildAssetTrend, trendAmountLabel } from '../utils/trend'
 import type { DayInvestmentChange, MonthChange } from '../types/ledger'
@@ -65,6 +69,10 @@ const monthChangeLoading = shallowRef(false)
 const changeSheetOpen = ref(false)
 let dayChangeSequence = 0
 let monthChangeSequence = 0
+const badgeOverview = ref<BadgeOverview | null>(readCachedSnapshot<BadgeOverview>('/api/ledger/badges') ?? null)
+const badgeSheetOpen = shallowRef(false)
+let badgeSequence = 0
+const highestBadge = computed(() => badgeOverview.value ? getHighestSystemBadge(badgeOverview.value.badges) : null)
 const quoteRefreshing = ref(false)
 const quoteError = ref('')
 
@@ -235,9 +243,25 @@ function invalidateOverviewDetails(): void {
   trendSequence++
   dayChangeSequence++
   monthChangeSequence++
+  badgeSequence++
   pendingTrendRange.value = null
   dayChangeLoading.value = false
   monthChangeLoading.value = false
+}
+
+async function loadBadges(fresh = false): Promise<void> {
+  const sequence = ++badgeSequence
+  try {
+    const result = await fetchBadges(fresh)
+    if (sequence === badgeSequence) {
+      badgeOverview.value = result
+    }
+  } catch {
+    if (sequence === badgeSequence && !readCachedSnapshot('/api/ledger/badges')) {
+      badgeOverview.value = null
+      badgeSheetOpen.value = false
+    }
+  }
 }
 
 async function loadLedger(refreshStaleOnly = false): Promise<void> {
@@ -259,6 +283,7 @@ async function loadLedger(refreshStaleOnly = false): Promise<void> {
     invalidateOverviewDetails()
     dayChange.value = null
     monthChange.value = null
+    badgeOverview.value = null
     trendSelection.value = null
     if (active) await router.replace({ name: 'setup' })
     return
@@ -269,6 +294,9 @@ async function loadLedger(refreshStaleOnly = false): Promise<void> {
     void fetchCategories().catch(() => {
       // The entry page can retry independently if warming the cache fails.
     })
+    if (!refreshStaleOnly || !badgeOverview.value || !isReadCacheFresh('/api/ledger/badges')) {
+      void loadBadges()
+    }
     await detailPromise
   }
 }
@@ -364,6 +392,7 @@ async function syncQuotes(): Promise<void> {
     const failed = run.fundFailed + run.goldFailed + run.stockFailed
     const succeeded = run.fundSucceeded + run.goldSucceeded + run.stockSucceeded
 
+    void loadBadges(true)
     const [status] = await Promise.all([
       loadOverview(), loadTrend(pendingTrendRange.value ?? trendRange.value), loadChanges()
     ])
@@ -432,6 +461,22 @@ onBeforeUnmount(() => {
       <header class="hero-top">
         <div class="hero-brand">
           <h1>总览</h1>
+          <button
+            v-if="!showSkeleton && overview && highestBadge"
+            type="button"
+            class="home-badge-pill"
+            :class="amountsMasked ? 'is-masked' : `tier-${highestBadge.systemTier}`"
+            :data-tier="amountsMasked ? undefined : highestBadge.systemTier"
+            :aria-label="amountsMasked ? '资产勋章，点击查看详情' : `最高历史勋章 ${highestBadge.systemTier}，点击查看详情`"
+            @click="badgeSheetOpen = true"
+          >
+            <BadgeSeal
+              :tier="highestBadge.systemTier"
+              :masked="amountsMasked"
+              size="xs"
+            />
+            <span class="home-badge-label">{{ amountsMasked ? '勋章' : highestBadge.systemTier }}</span>
+          </button>
         </div>
         <div class="hero-actions">
           <span v-if="!showSkeleton && overview" class="hero-date">{{ formatBusinessDate(updateDate) }}</span>
@@ -716,6 +761,12 @@ onBeforeUnmount(() => {
       </div>
       <p v-else class="hint">{{ activeChangeError || '资产变化暂时无法读取。' }}</p>
     </BottomSheet>
+
+    <HomeBadgeSheet
+      :open="badgeSheetOpen"
+      :overview="badgeOverview"
+      @close="badgeSheetOpen = false"
+    />
   </main>
 </template>
 
@@ -776,6 +827,13 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
 }
 
+.hero-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .hero-brand h1 {
   margin: 0;
   color: var(--color-hero-text);
@@ -783,6 +841,79 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: -0.5px;
   line-height: 1.15;
+}
+
+.home-badge-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--pill-border, var(--color-hero-border));
+  background: var(--pill-bg, var(--color-hero-chip));
+  color: var(--pill-fg, var(--color-hero-text-secondary));
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
+}
+
+.home-badge-pill::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.home-badge-pill:active {
+  transform: scale(0.95);
+  transition-duration: var(--motion-press-in);
+}
+
+.home-badge-pill.tier-A5 {
+  --pill-fg: var(--color-tint-emerald-fg);
+  --pill-bg: var(--color-tint-emerald-bg);
+  --pill-border: color-mix(in srgb, var(--color-tint-emerald-fg) 24%, transparent);
+}
+
+.home-badge-pill.tier-A6 {
+  --pill-fg: var(--color-tint-sky-fg);
+  --pill-bg: var(--color-tint-sky-bg);
+  --pill-border: color-mix(in srgb, var(--color-tint-sky-fg) 24%, transparent);
+}
+
+.home-badge-pill.tier-A7 {
+  --pill-fg: var(--color-tint-violet-fg);
+  --pill-bg: var(--color-tint-violet-bg);
+  --pill-border: color-mix(in srgb, var(--color-tint-violet-fg) 24%, transparent);
+}
+
+.home-badge-pill.tier-A8 {
+  --pill-fg: var(--color-tint-amber-fg);
+  --pill-bg: var(--color-tint-amber-bg);
+  --pill-border: color-mix(in srgb, var(--color-tint-amber-fg) 26%, transparent);
+}
+
+.home-badge-pill.tier-A9 {
+  --pill-fg: var(--color-tint-rose-fg);
+  --pill-bg: var(--color-tint-rose-bg);
+  --pill-border: color-mix(in srgb, var(--color-tint-rose-fg) 26%, transparent);
+}
+
+.home-badge-pill.is-masked {
+  --pill-fg: var(--color-hero-text-secondary);
+  --pill-bg: var(--color-hero-chip);
+  --pill-border: var(--color-hero-border);
+}
+
+.home-badge-pill.is-masked :deep(.badge-seal.is-masked) {
+  --seal-fg: var(--color-hero-text-secondary);
+  --seal-bg: transparent;
+  --seal-border: transparent;
 }
 
 .hero-actions {

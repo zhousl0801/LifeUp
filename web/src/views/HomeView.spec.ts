@@ -11,6 +11,7 @@ import type { AssetTrend } from '../types/trend'
 
 const mocks = vi.hoisted(() => ({
   ledger: vi.fn(),
+  badges: vi.fn(),
   funds: vi.fn(),
   trend: vi.fn(),
   dayChange: vi.fn(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn()
 }))
 
+vi.mock('../api/badges', () => ({ fetchBadges: mocks.badges }))
 vi.mock('../api/funds', () => ({ fetchFundOverview: mocks.funds }))
 vi.mock('../api/categories', () => ({ fetchCategories: vi.fn().mockResolvedValue([]) }))
 
@@ -135,6 +137,7 @@ const { messages, clear } = useMessages()
 beforeEach(() => {
   clear()
   vi.clearAllMocks()
+  mocks.badges.mockResolvedValue({ version: 1, startDate: shift(today, -30), badges: [] })
   mocks.dayChange.mockResolvedValue(structuredClone(monthChange))
   mocks.change.mockResolvedValue(structuredClone(monthChange))
 })
@@ -907,5 +910,137 @@ test('rechecks the seven-day threshold and uses card skeletons when resuming acr
     view.unmount()
     visibility.mockRestore()
     vi.useRealTimers()
+  }
+})
+
+function badgeOverview(reachedA6On: string | null, remainingA6: number | null = 0) {
+  return {
+    version: 1,
+    startDate: shift(today, -30),
+    badges: [
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000005', name: 'A5', icon: '✦', threshold: 10_000, condition: 'first', months: 1 },
+        reachedOn: reachedA6On ? shift(today, -20) : null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 0, systemTier: 'A5'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000006', name: 'A6', icon: '✦', threshold: 100_000, condition: 'first', months: 1 },
+        reachedOn: reachedA6On, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: remainingA6, systemTier: 'A6'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000007', name: 'A7', icon: '✦', threshold: 1_000_000, condition: 'first', months: 1 },
+        reachedOn: null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 644_148.25, systemTier: 'A7'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000008', name: 'A8', icon: '✦', threshold: 10_000_000, condition: 'first', months: 1 },
+        reachedOn: null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 9_644_148.25, systemTier: 'A8'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000009', name: 'A9', icon: '✦', threshold: 100_000_000, condition: 'first', months: 1 },
+        reachedOn: null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 99_644_148.25, systemTier: 'A9'
+      }
+    ]
+  }
+}
+
+test('shows no badge pill when unreached, masks highest tier pill by default, and opens drawer with details', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges.mockResolvedValueOnce({ version: 1, startDate: start, badges: [] })
+
+  const unreachedView = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  await flushPromises()
+  expect(unreachedView.find('.home-badge-pill').exists()).toBe(false)
+  unreachedView.unmount()
+
+  mocks.badges.mockResolvedValueOnce(badgeOverview(shift(today, -5), 0))
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const pill = view.get('.home-badge-pill')
+    expect(pill.classes()).toContain('is-masked')
+    expect(pill.attributes('data-tier')).toBeUndefined()
+    expect(pill.attributes('aria-label')).toBe('资产勋章，点击查看详情')
+    expect(pill.text()).toBe('勋章')
+    expect(pill.text()).not.toContain('A6')
+
+    await pill.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).not.toContain('A6')
+    expect(dialog.textContent).not.toContain('644,148.25')
+    expect(dialog.textContent).toContain('已隐藏')
+
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="显示所有页面金额"]')!.click()
+    await flushPromises()
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBe('A6')
+    expect(view.get('.home-badge-pill').text()).toBe('A6')
+    expect(dialog.textContent).toContain('A6')
+    expect(dialog.textContent).toContain(`达成于 ${shift(today, -5)}`)
+    expect(dialog.textContent).toContain('A7')
+    expect(dialog.textContent).toContain('644,148.25')
+    expect(dialog.textContent).toContain('全部等级')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('does not block home skeleton or quote refresh when badges fail or load slowly', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges.mockRejectedValue(new Error('badges offline'))
+  mocks.quotes.mockResolvedValue({
+    updated: 1, fundSucceeded: 1, fundFailed: 0, goldSucceeded: 0, goldFailed: 0, stockSucceeded: 0, stockFailed: 0
+  })
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.find('.home-skeleton').exists()).toBe(false)
+    expect(view.find('.home-badge-pill').exists()).toBe(false)
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+
+    await view.find('.sync-button').trigger('click')
+    await flushPromises()
+    expect(view.find('.sync-note.error').exists()).toBe(false)
+    expect(messages.value.at(-1)?.text ?? '').toContain('已更新 1 项行情')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('reloads badges on KeepAlive reactivation when cache is invalidated', async () => {
+  const { KeepAlive, defineComponent, h, ref } = await import('vue')
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges
+    .mockResolvedValueOnce({ version: 1, startDate: start, badges: [] })
+    .mockResolvedValueOnce(badgeOverview(today, 0))
+
+  const showHome = ref(true)
+  const Host = defineComponent({
+    setup() {
+      return () => h(KeepAlive, null, showHome.value ? [h(HomeView)] : [h('div', 'other')])
+    }
+  })
+
+  const pinia = createPinia()
+  const wrapper = mount(Host, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    expect(wrapper.find('.home-badge-pill').exists()).toBe(false)
+
+    showHome.value = false
+    await flushPromises()
+    clearReadCache()
+    showHome.value = true
+    await flushPromises()
+
+    expect(wrapper.find('.home-badge-pill').exists()).toBe(true)
+    expect(mocks.badges).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
   }
 })
