@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { ApiError, activeWriteCount, apiRequest, clearReadCache, expireMemoryReads, isRetryableStartupError, readCachedSnapshot, readOnlyRequest } from './client'
+import { activeWriteCount, apiRequest, clearReadCache, expireMemoryReads, readCachedSnapshot, readOnlyRequest } from './client'
 import { fetchCategories } from './categories'
 
 beforeEach(() => {
@@ -19,17 +19,6 @@ test('classifies fetch, non-JSON success, and HTTP failures', async () => {
     status: 200, kind: 'invalid-response', message: '服务暂未就绪，请稍后重试。'
   })
   await expect(readOnlyRequest('/startup')).rejects.toMatchObject({ status: 503, kind: 'http' })
-})
-
-test.each([
-  ...[408, 429, 502, 503, 504].map(status => [new ApiError(status, ''), true] as const),
-  ...[401, 403, 404, 500].map(status => [new ApiError(status, ''), false] as const),
-  [new ApiError(200, '', 'invalid-response'), true],
-  [new ApiError(0, '', 'timeout'), true],
-  [new ApiError(0, '', 'network'), false],
-  [new Error('unexpected'), false]
-] as const)('classifies startup retry eligibility for %o as %s', (error, retryable) => {
-  expect(isRetryableStartupError(error)).toBe(retryable)
 })
 
 test('known validation failure permits corrected content with the same unused ID', async () => {

@@ -40,6 +40,10 @@ body {
   transition: background-color var(--motion-feedback) var(--ease-move);
 }
 
+.status-bar-scrim.status-bar-scrim-startup {
+  transition: none;
+}
+
 .status-bar-scrim-probe {
   position: absolute;
   width: 0;

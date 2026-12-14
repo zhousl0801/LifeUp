@@ -1,6 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { KeepAlive, h, ref } from 'vue'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import HomeView from './HomeView.vue'
 import { ApiError, clearReadCache, readCachedSnapshot } from '../api/client'
@@ -648,7 +647,7 @@ test('mounts the baseline chart while trend is loading and reuses cached trend o
   returned.unmount()
 })
 
-test('a new store renders the persisted overview and chart while both requests are pending', async () => {
+test('a new store renders modern card skeletons while refreshing a persisted snapshot', async () => {
   const start = shift(today, -30)
   const ledgerKey = 'lifeup.api.cache.v1:/api/ledger'
   const trendKey = 'lifeup.api.cache.v1:/api/ledger/trend?range=week'
@@ -665,15 +664,23 @@ test('a new store renders the persisted overview and chart while both requests a
   const view = mount(HomeView, { global: { plugins: [createPinia()] } })
   try {
     await view.vm.$nextTick()
-    expect(view.find('.chart-stub').exists()).toBe(true)
-    expect(view.get('.hero-sync-pill').text()).toBe('同步中…')
+    expect(view.find('.home-hero .skeleton-hero').exists()).toBe(true)
+    expect(view.find('.skeleton-cards .skeleton-month-flow').exists()).toBe(true)
+    expect(view.findAll('.skeleton-asset-cards .skeleton-asset-card')).toHaveLength(5)
+    expect(view.find('.hero-sync-pill').exists()).toBe(false)
     expect(view.find('.home-status-strip').exists()).toBe(false)
-    expect(view.get('.chart-readout').text()).not.toContain('正在读取')
+    expect(view.find('.hero-date').exists()).toBe(false)
+    expect(view.get('.sync-button').attributes('disabled')).toBeDefined()
     expect(mocks.ledger).toHaveBeenCalledTimes(1)
     expect(mocks.trend).toHaveBeenCalledWith('week')
+
+    resolveLedger(overview(start))
+    await flushPromises()
+    expect(view.find('.home-skeleton').exists()).toBe(false)
+    expect(view.find('.chart-stub').exists()).toBe(true)
     await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     expect(view.get('.chart-readout').text()).toContain('¥360,000.00')
-    resolveLedger(overview(start))
+
     resolveTrend({ ...trend(start), range: 'week', points: [point(today, { totalAssets: 365000 })] })
     await flushPromises()
     expect(view.get('.chart-readout').text()).toContain('¥365,000.00')
@@ -684,11 +691,14 @@ test('a new store renders the persisted overview and chart while both requests a
   }
 })
 
-test('marks an old overview on failure and retries without writing quotes', async () => {
+test('marks an old overview on failure and switches cleanly to card skeletons on retry without writing quotes', async () => {
   const start = shift(today, -30)
   const key = 'lifeup.api.cache.v1:/api/ledger'
   localStorage.setItem(key, JSON.stringify({ at: Date.now(), data: overview(start, { asOfDate: shift(today, -1) }) }))
-  mocks.ledger.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(overview(start))
+  let resolveRetry!: (data: ReturnType<typeof overview>) => void
+  mocks.ledger
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveRetry = resolve }))
   mocks.trend.mockResolvedValue(trend(start))
   mocks.dayChange.mockResolvedValueOnce({
     ...monthChange,
@@ -713,10 +723,18 @@ test('marks an old overview on failure and retries without writing quotes', asyn
     expect(view.get('.hero-date').text()).not.toBe(view.get('.chart-readout span').text())
     await view.get('.hero-change').trigger('click')
     expect(document.body.textContent).toContain('总览未更新，请重试后查看变化。')
+
     await view.get('.home-status-strip button').trigger('click')
+    await view.vm.$nextTick()
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+    expect(view.find('.hero-sync-pill').exists()).toBe(false)
+    expect(view.findAll('.home-skeleton')).toHaveLength(2)
+
+    resolveRetry(overview(start))
     await flushPromises()
     expect(view.find('.home-status-strip').exists()).toBe(false)
-    expect(view.get('.asset-cards .card-cash').element).toBe(cash.element)
+    expect(view.find('.home-skeleton').exists()).toBe(false)
+    expect(view.get('.asset-cards .card-cash .card-balance').text()).toContain('244,685.00')
     expect(mocks.quotes).not.toHaveBeenCalled()
     expect(view.find('.month-flow a').exists()).toBe(true)
   } finally {
@@ -779,7 +797,7 @@ test('renders the hero and full card skeletons immediately without a cached over
     expect(view.find('.home-hero .skeleton-cards').exists()).toBe(false)
     expect(view.find('.skeleton-cards .skeleton-month-flow').exists()).toBe(true)
     expect(view.findAll('.skeleton-asset-cards .skeleton-asset-card')).toHaveLength(5)
-    expect(view.get('.hero-sync-pill').text()).toBe('同步中…')
+    expect(view.find('.hero-sync-pill').exists()).toBe(false)
     expect(view.get('.sync-button').attributes('disabled')).toBeDefined()
     resolveLedger(overview(start))
     await flushPromises()
@@ -790,9 +808,32 @@ test('renders the hero and full card skeletons immediately without a cached over
   }
 })
 
+test('uses inline skeletons instead of partial loading messages while day change and trend are still loading', async () => {
+  const start = shift(today, -30)
+  let resolveDayChange!: (value: MonthChange) => void
+  let resolveTrend!: (value: AssetTrend) => void
+  mocks.ledger.mockResolvedValueOnce(overview(start))
+  mocks.dayChange.mockImplementationOnce(() => new Promise(resolve => { resolveDayChange = resolve }))
+  mocks.trend.mockImplementationOnce(() => new Promise(resolve => { resolveTrend = resolve }))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.find('.change-skeleton').exists()).toBe(true)
+    expect(view.find('.hero-change.muted').exists()).toBe(false)
+    expect(view.find('.chart-readout .readout-skeleton').exists()).toBe(true)
+    expect(view.find('.chart-readout .sr-only').text()).toContain('正在读取7日趋势')
+
+    resolveDayChange({ ...monthChange, hasComparableData: true, comparableChange: 250, comparableBase: 10000 })
+    resolveTrend(trend(start))
+    await flushPromises()
+    expect(view.find('.change-skeleton').exists()).toBe(false)
+    expect(view.find('.chart-readout .readout-skeleton').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
 test('pauses the skeleton on a network failure and restores cards on manual retry', async () => {
-  const fetchMock = vi.fn()
-  vi.stubGlobal('fetch', fetchMock)
   mocks.ledger.mockRejectedValueOnce(new ApiError(0, '网络异常', 'network'))
     .mockResolvedValueOnce(overview(shift(today, -30)))
   const view = mount(HomeView, { global: { plugins: [createPinia()] } })
@@ -806,113 +847,7 @@ test('pauses the skeleton on a network failure and restores cards on manual retr
     await flushPromises()
     expect(view.find('.home-status-strip').exists()).toBe(false)
     expect(view.find('.asset-cards').exists()).toBe(true)
-    expect(fetchMock).not.toHaveBeenCalled()
     expect(mocks.quotes).not.toHaveBeenCalled()
-  } finally {
-    view.unmount()
-  }
-})
-
-test.each([new ApiError(503, '服务暂不可用'), new ApiError(0, '请求超时', 'timeout')])(
-  'probes health after a retryable overview failure and rereads the overview after recovery',
-  async (failure) => {
-    vi.useFakeTimers()
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response('<html>Starting</html>'))
-      .mockResolvedValueOnce(Response.json({ status: 'ok' }))
-    vi.stubGlobal('fetch', fetchMock)
-    mocks.ledger.mockRejectedValueOnce(failure).mockResolvedValueOnce(overview(shift(today, -30)))
-    const view = mount(HomeView, { global: { plugins: [createPinia()] } })
-    try {
-      await vi.advanceTimersByTimeAsync(0)
-      expect(view.get('.hero-sync-pill').text()).toBe('连接中…')
-      expect(view.find('.home-skeleton.is-paused').exists()).toBe(false)
-      expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/health$/), expect.objectContaining({ cache: 'no-store' }))
-      expect(mocks.ledger).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(3_999)
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(1)
-      expect(mocks.ledger).toHaveBeenCalledTimes(2)
-      expect(mocks.trend).toHaveBeenCalledTimes(2)
-      expect(mocks.dayChange).toHaveBeenCalledTimes(2)
-      expect(mocks.change).toHaveBeenCalledTimes(2)
-      expect(view.find('.hero-sync-pill').exists()).toBe(false)
-      expect(view.find('.asset-cards').exists()).toBe(true)
-    } finally {
-      view.unmount()
-    }
-  }
-)
-
-test('stops retrying at the original budget even when health repeatedly succeeds', async () => {
-  vi.useFakeTimers()
-  const fetchMock = vi.fn(async () => Response.json({ status: 'ok' }))
-  vi.stubGlobal('fetch', fetchMock)
-  mocks.ledger.mockRejectedValue(new ApiError(503, '服务暂不可用'))
-  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
-  try {
-    await vi.advanceTimersByTimeAsync(59_999)
-    expect(view.get('.hero-sync-pill').text()).toBe('连接中…')
-    expect(mocks.ledger).toHaveBeenCalledTimes(16)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(view.get('.home-status-strip').text()).toContain('服务暂不可用')
-    expect(view.findAll('.home-skeleton.is-paused')).toHaveLength(2)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(fetchMock).toHaveBeenCalledTimes(15)
-  } finally {
-    view.unmount()
-  }
-})
-
-test.each([new ApiError(401, '未授权'), new TypeError('Failed to fetch')])(
-  'stops reconnecting when the health request fails permanently',
-  async (failure) => {
-    vi.useFakeTimers()
-    const fetchMock = vi.fn().mockRejectedValue(failure)
-    vi.stubGlobal('fetch', fetchMock)
-    mocks.ledger.mockRejectedValueOnce(new ApiError(503, '服务暂不可用'))
-    const view = mount(HomeView, { global: { plugins: [createPinia()] } })
-    try {
-      await vi.advanceTimersByTimeAsync(0)
-      expect(view.get('.home-status-strip').text()).toContain('服务暂不可用')
-      expect(view.findAll('.home-skeleton.is-paused')).toHaveLength(2)
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      expect(mocks.ledger).toHaveBeenCalledTimes(1)
-    } finally {
-      view.unmount()
-    }
-  }
-)
-
-test('pauses health requests and budget while hidden, then probes immediately on return', async () => {
-  vi.useFakeTimers()
-  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
-  const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
-    init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-  }))
-  vi.stubGlobal('fetch', fetchMock)
-  mocks.ledger.mockRejectedValueOnce(new ApiError(503, '服务暂不可用'))
-  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
-  try {
-    await vi.advanceTimersByTimeAsync(50_000)
-    expect(fetchMock.mock.lastCall?.[1].signal?.aborted).toBe(false)
-    visibility.mockReturnValue('hidden')
-    document.dispatchEvent(new Event('visibilitychange'))
-    expect(fetchMock.mock.lastCall?.[1].signal?.aborted).toBe(true)
-    const attempts = fetchMock.mock.calls.length
-    await vi.advanceTimersByTimeAsync(90_000)
-    expect(fetchMock).toHaveBeenCalledTimes(attempts)
-
-    visibility.mockReturnValue('visible')
-    document.dispatchEvent(new Event('visibilitychange'))
-    expect(fetchMock).toHaveBeenCalledTimes(attempts + 1)
-    await vi.advanceTimersByTimeAsync(9_999)
-    expect(view.get('.hero-sync-pill').text()).toBe('连接中…')
-    await vi.advanceTimersByTimeAsync(1)
-    expect(fetchMock.mock.lastCall?.[1].signal?.aborted).toBe(true)
-    expect(view.get('.home-status-strip').text()).toContain('服务暂不可用')
-    expect(mocks.ledger).toHaveBeenCalledTimes(1)
   } finally {
     view.unmount()
   }
@@ -932,7 +867,6 @@ test('routes a missing ledger to setup and discards a late trend response', asyn
     await flushPromises()
     expect(mocks.replace).toHaveBeenCalledWith({ name: 'setup' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(useLedgerStore(pinia).lastErrorRetryable).toBe(false)
     expect(view.findAll('.home-skeleton')).toHaveLength(2)
     resolveTrend(Response.json(trend(start)))
     await flushPromises()
@@ -944,45 +878,15 @@ test('routes a missing ledger to setup and discards a late trend response', asyn
   }
 })
 
-test.each(['deactivation', 'unmount'] as const)('cancels the health request and timers on %s', async (exit) => {
-  vi.useFakeTimers()
-  const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
-    init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-  }))
-  vi.stubGlobal('fetch', fetchMock)
-  mocks.ledger.mockRejectedValueOnce(new ApiError(503, '服务暂不可用'))
-  const showHome = ref(true)
-  const OtherTab = { render: () => h('div') }
-  const view = mount({ render: () => h(KeepAlive, null, () => h(showHome.value ? HomeView : OtherTab)) }, {
-    global: { plugins: [createPinia()] }
-  })
-  let unmounted = false
-  try {
-    await vi.advanceTimersByTimeAsync(0)
-    const signal = fetchMock.mock.lastCall?.[1].signal
-    expect(signal?.aborted).toBe(false)
-    if (exit === 'unmount') {
-      view.unmount()
-      unmounted = true
-    } else {
-      showHome.value = false
-      await view.vm.$nextTick()
-    }
-    expect(signal?.aborted).toBe(true)
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(mocks.ledger).toHaveBeenCalledTimes(1)
-  } finally {
-    if (!unmounted) view.unmount()
-  }
-})
-
-test('rechecks the seven-day threshold and the latest review when resuming across midnight', async () => {
+test('rechecks the seven-day threshold and uses card skeletons when resuming across midnight', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-31T15:59:59Z'))
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   const start = '2026-10-25'
-  mocks.ledger.mockResolvedValue(overview(start))
+  let resolveNextDay!: (data: ReturnType<typeof overview>) => void
+  mocks.ledger
+    .mockResolvedValueOnce(overview(start))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveNextDay = resolve }))
   mocks.trend.mockResolvedValue(trend(start))
   const view = mount(HomeView, { global: { plugins: [createPinia()], stubs: { AppNav: true } } })
   try {
@@ -991,6 +895,10 @@ test('rechecks the seven-day threshold and the latest review when resuming acros
     expect(view.find('.home-review').exists()).toBe(false)
     vi.setSystemTime(new Date('2026-10-31T16:00:01Z'))
     document.dispatchEvent(new Event('visibilitychange'))
+    await view.vm.$nextTick()
+    expect(view.findAll('.home-skeleton')).toHaveLength(2)
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+    resolveNextDay(overview(start))
     await flushPromises()
     expect(view.find('.trend-wait').exists()).toBe(false)
     expect(view.get('.home-review').text()).toContain('10 月积累回顾')

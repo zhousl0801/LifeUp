@@ -14,13 +14,6 @@ export class ApiError extends Error {
   }
 }
 
-export function isRetryableStartupError(error: unknown): boolean {
-  return error instanceof ApiError && (
-    error.kind === 'timeout' || error.kind === 'invalid-response'
-    || (error.kind === 'http' && [408, 429, 502, 503, 504].includes(error.status))
-  )
-}
-
 interface ProblemDetails {
   title?: string
   detail?: string
