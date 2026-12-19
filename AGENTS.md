@@ -38,3 +38,7 @@ LifeUp 是个人自用的单账本资产观察与日常记账 Web App / PWA（�
 3. **交付与设计偏好**：
    - 前端页面或交互改动前，优先提供可视化布局示意与交互说明；
    - 后端改动优先配架构/流程图；复杂改动给变更明细表，严禁为跑通测试堆砌过度防御或假兜底逻辑。
+
+## Codex 云开发环境
+
+在可写的 /workspace 云环境中，以当前 LifeUp 仓库为准。需要本地开发服务时，从仓库根目录运行 `bash scripts/cloud/ready.sh`，检查输出的健康状态。运行 .NET 命令前可加载 `source /workspace/.setup/env.sh`。详细依赖和恢复步骤见 [云环境说明](scripts/cloud/README.md)。
