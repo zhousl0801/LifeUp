@@ -86,6 +86,13 @@ builder.Services.AddScoped<GoldService>();
 builder.Services.AddScoped<StockService>();
 builder.Services.AddScoped<FundService>();
 builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient<FullFundReports>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(9);
+    client.MaxResponseContentBufferSize = 16 * 1024 * 1024;
+    client.DefaultRequestHeaders.Referrer = new Uri("https://fundf10.eastmoney.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("LifeUp/1.0");
+});
 builder.Services.AddHttpClient<IFundDisclosureProvider, EastmoneyDisclosureProvider>(client => client.Timeout = TimeSpan.FromSeconds(6));
 builder.Services.AddScoped<FundGroupService>();
 builder.Services.AddScoped<FundReturnService>();
@@ -94,6 +101,7 @@ builder.Services.Configure<QuoteRefreshOptions>(builder.Configuration.GetSection
 builder.Services.AddSingleton<QuoteRefreshMonitor>();
 builder.Services.AddScoped<QuoteRefreshService>();
 builder.Services.AddHostedService<QuoteRefreshSchedulerService>();
+builder.Services.AddHostedService<FundReportRefreshService>();
 builder.Services.AddScoped<HistoryService>();
 builder.Services.AddScoped<PlanService>();
 builder.Services.AddScoped<PlanExecutionService>();

@@ -165,7 +165,19 @@ export function refreshFundQuote(positionId: string): Promise<FundQuoteRefreshRe
   })
 }
 
+export type ExposureMode = 'full' | 'latest'
+
 export interface FundExposure {
+  mode: ExposureMode
+  reports: {
+    fund: string
+    code: string
+    date: string
+    count: number
+    percent: number
+    documentId?: string | null
+    fromPdf: boolean
+  }[]
   total: number
   uncovered: number
   items: {
@@ -178,8 +190,8 @@ export interface FundExposure {
   warnings: { fund: string; code: string; reason: string }[]
 }
 
-export function fetchFundExposure(ids: Set<string>, signal: AbortSignal) {
-  return apiRequest<FundExposure>('/api/ledger/funds/exposure', {
+export function fetchFundExposure(ids: Set<string>, signal: AbortSignal, mode: ExposureMode) {
+  return apiRequest<FundExposure>(`/api/ledger/funds/exposure?mode=${mode}`, {
     method: 'POST', body: JSON.stringify([...ids]), signal
   })
 }

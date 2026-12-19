@@ -1232,6 +1232,31 @@ namespace LifeUp.Infrastructure.Persistence.Migrations
                     b.ToTable("plan_occurrences", (string)null);
                 });
 
+            modelBuilder.Entity("LifeUp.Infrastructure.Persistence.Configurations.CachedFundReport", b =>
+                {
+                    b.Property<string>("Code")
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)")
+                        .HasColumnName("code");
+
+                    b.Property<DateOnly>("Period")
+                        .HasColumnType("date")
+                        .HasColumnName("period");
+
+                    b.Property<DateTimeOffset>("CheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("checked_at");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("payload");
+
+                    b.HasKey("Code", "Period");
+
+                    b.ToTable("fund_report_cache", (string)null);
+                });
+
             modelBuilder.Entity("LifeUp.Infrastructure.Persistence.PasskeyCredential", b =>
                 {
                     b.Property<Guid>("Id")

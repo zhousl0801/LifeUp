@@ -41,7 +41,7 @@ public class FundExposureTests
 
     private class Benchmarks : IFundDisclosureProvider
     {
-        public Task<FundDisclosure> GetAsync(string code, CancellationToken token)
+        public Task<FundDisclosure> GetAsync(string code, CancellationToken token, bool full = false)
         {
             var name = code switch
             {
@@ -74,7 +74,7 @@ public class FundExposureTests
 
     private class Provider : IFundDisclosureProvider
     {
-        public Task<FundDisclosure> GetAsync(string code, CancellationToken token) =>
+        public Task<FundDisclosure> GetAsync(string code, CancellationToken token, bool full = false) =>
             Task.FromResult(code == "" ? new FundDisclosure(null, [], "缺少代码")
                 : new FundDisclosure(null, [new("stock", "1.600519", "贵州茅台", 5)]));
     }

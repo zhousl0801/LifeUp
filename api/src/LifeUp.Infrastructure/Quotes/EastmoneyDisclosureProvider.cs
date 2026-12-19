@@ -6,13 +6,23 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace LifeUp.Infrastructure.Quotes;
 
-public sealed class EastmoneyDisclosureProvider(HttpClient client, IMemoryCache cache) : IFundDisclosureProvider
+public sealed class EastmoneyDisclosureProvider(HttpClient client, IMemoryCache cache, FullFundReports reports) : IFundDisclosureProvider
 {
-    public async Task<FundDisclosure> GetAsync(string code, CancellationToken token)
+    public async Task<FundDisclosure> GetAsync(string code, CancellationToken token, bool full = false)
     {
         if (code == "QQQ") return Index("纳斯达克100指数");
         if (code.Length == 0) return new(null, [], "缺少基金代码，请补充六位代码");
         if (!Regex.IsMatch(code, @"^[0-9]{6}$")) return new(null, [], "暂不支持该基金代码");
+        if (!full) return await LoadProfileAsync(code, token);
+        return await reports.GetAsync(code, async ct =>
+        {
+            var profile = await LoadProfileAsync(code, ct);
+            return profile.HasStockTable ? null : profile;
+        }, token);
+    }
+
+    private async Task<FundDisclosure> LoadProfileAsync(string code, CancellationToken token)
+    {
         var key = "disclosure:" + code;
         if (cache.TryGetValue<FundDisclosure>(key, out var cached)) return cached!;
         try
@@ -52,7 +62,7 @@ public sealed class EastmoneyDisclosureProvider(HttpClient client, IMemoryCache 
         if (end < 0 || !DateOnly.TryParseExact(
             Regex.Match(html[end..Math.Min(html.Length, end + 500)], @"持仓截止日期[:：]\s*([\d-]*)").Groups[1].Value,
             "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-            return new(null, [], "暂无股票持仓披露");
+            return new(null, [], "暂无股票持仓披露", HasStockTable: start >= 0);
 
         var rows = html[start..end].Split("</tr>").Skip(1).Where(x => x.Contains("<td")).Take(10);
         var assets = new List<ExposureAsset>();
@@ -86,7 +96,7 @@ public sealed class EastmoneyDisclosureProvider(HttpClient client, IMemoryCache 
             assets.Add(new("stock", key, stock, weight));
         }
         if (assets.Count == 0 || assets.Sum(x => x.Percent) > 100 || assets.DistinctBy(x => x.Key).Count() != assets.Count)
-            return new(null, [], "股票持仓数据不可用");
-        return new(date, assets.ToArray(), partial ? "部分股票信息缺失" : null);
+            return new(null, [], "股票持仓数据不可用", HasStockTable: true);
+        return new(date, assets.ToArray(), partial ? "部分股票信息缺失" : null, HasStockTable: true);
     }
 }
