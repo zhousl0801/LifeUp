@@ -10,8 +10,8 @@ test('keeps portfolio weights when filtering shared positions', async () => {
   vi.mocked(fetchFundExposure).mockResolvedValue({
     total: 500, uncovered: 380, warnings: [],
     items: [
-      { kind: 'index', key: 'NDX', name: '纳斯达克100指数', amount: 100,
-        sources: [{ ...source, date: null, code: 'QQQ', percent: 100, amount: 100 }] },
+      { kind: 'index', key: 'QQQ', name: '纳指组合 · QQQ', amount: 100,
+        sources: [{ ...source, date: null, code: '159509', benchmark: '纳斯达克科技市值加权指数', percent: 100, amount: 100 }] },
       { kind: 'stock', key: '116.00700', name: '腾讯控股', amount: 20,
         sources: [source, { ...source, code: '100002' }] }
     ]
@@ -22,6 +22,7 @@ test('keeps portfolio weights when filtering shared positions', async () => {
     await vi.advanceTimersByTimeAsync(210)
     expect(wrapper.text()).toContain('24.00%')
     expect(wrapper.text()).toContain('QQQ')
+    expect(wrapper.get('.source').text()).toContain('纳斯达克科技市值加权指数')
     await wrapper.get('nav button:last-child').trigger('click')
     expect(wrapper.text()).not.toContain('QQQ')
     expect(wrapper.get('summary').text()).toContain('4.00%')

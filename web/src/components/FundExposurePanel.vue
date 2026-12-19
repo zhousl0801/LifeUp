@@ -77,14 +77,14 @@ function pct(value: number) {
         <details v-for="item in rows.slice(0, expanded ? rows.length : 10)" :key="item.kind + item.key" :class="item.kind">
           <summary>
             <span><b>{{ item.name }}</b>
-              <small>{{ item.kind === 'index' ? '指数' : item.key.slice(item.key.indexOf('.') + 1) }}
-                <template v-if="item.name === '纳斯达克100指数'"> · 代表 ETF QQQ</template>
+              <small>{{ item.kind === 'index' ? '指数' : item.key.replace(/^unlisted:.*?\./, '').replace(/^\d+\./, '') }}
+                <template v-if="item.key === 'QQQ' && item.sources.some(s => s.benchmark?.includes('加权'))"> · 含加权指数</template>
                 · {{ item.sources.length }} 只基金</small></span>
             <span class="amount"><b>{{ pct(item.amount) }}</b><small>¥{{ formatMoney(item.amount) }}</small></span>
             <div class="track"><i :style="{ width: pct(item.amount) }"></i></div>
           </summary>
           <div v-for="s in item.sources" :key="s.code" class="source">
-            <span>{{ s.fund }} {{ s.code }}<small>{{ s.date ? s.date + ' 披露 · 基金内 ' + s.percent + '%' : '按跟踪指数归类' }}</small></span>
+            <span>{{ s.fund }} {{ s.code }}<small>{{ s.date ? s.date + ' 披露 · 基金内 ' + s.percent + '%' : s.benchmark || '按跟踪指数归类' }}</small></span>
             <b>¥{{ formatMoney(s.amount) }}</b>
           </div>
         </details>

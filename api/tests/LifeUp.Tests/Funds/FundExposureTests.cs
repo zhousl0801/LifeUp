@@ -25,6 +25,53 @@ public class FundExposureTests
         Assert.Empty(EastmoneyDisclosureProvider.Parse("error").Assets);
     }
 
+    [Fact]
+    public void ReadsOverseasStockWithoutQuoteLink()
+    {
+        var report = EastmoneyDisclosureProvider.Parse("""
+            股票名称</th></tr><tr><td><div title="三菱日联金融集团">三菱日联金</div></td>
+            <td><span>4.39%</span></td><td stockcode="stock_8306">--</td></tr>
+            </table>持仓截止日期: 2026-03-31
+            """);
+        var stock = Assert.Single(report.Assets);
+        Assert.Equal("三菱日联金融集团", stock.Name);
+        Assert.Equal(4.39m, stock.Percent);
+        Assert.EndsWith(".8306", stock.Key);
+    }
+
+    private class Benchmarks : IFundDisclosureProvider
+    {
+        public Task<FundDisclosure> GetAsync(string code, CancellationToken token)
+        {
+            var name = code switch
+            {
+                "159509" => "纳斯达克科技市值加权指数",
+                "270042" => "纳斯达克100指数",
+                "QQQ" => "纳指加权",
+                _ => "纳斯达克综合指数"
+            };
+            return Task.FromResult(EastmoneyDisclosureProvider.Parse($"跟踪标的：</a>{name} | "));
+        }
+    }
+
+    [Fact]
+    public async Task CombinesWeightedNasdaqWithQqqButKeepsSourceBenchmarks()
+    {
+        static FundPositionDto Position(string code) =>
+            new(Guid.NewGuid(), code, code, null, null, 1, 100, 100, default, 100, 0, 0);
+        var report = await FundExposure.AnalyzeAsync(
+            [Position("159509.SZ"), Position("SZ159509"), Position("270042.OF"), Position("QQQ"), Position("OTHER")],
+            new Benchmarks(), default);
+        Assert.Equal(2, report.Items.Length);
+        var qqq = report.Items[0];
+        Assert.Equal("QQQ", qqq.Key);
+        Assert.Equal(400, qqq.Amount);
+        Assert.Equal(3, qqq.Sources.Length);
+        Assert.Equal("纳斯达克科技市值加权指数", qqq.Sources[0].Benchmark);
+        Assert.Equal("纳斯达克综合指数", report.Items[1].Name);
+        Assert.Equal(0, report.Uncovered);
+    }
+
     private class Provider : IFundDisclosureProvider
     {
         public Task<FundDisclosure> GetAsync(string code, CancellationToken token) =>

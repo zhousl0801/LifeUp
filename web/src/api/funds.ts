@@ -173,7 +173,7 @@ export interface FundExposure {
     key: string
     name: string
     amount: number
-    sources: { fund: string; code: string; date: string | null; percent: number; amount: number }[]
+    sources: { benchmark?: string | null; fund: string; code: string; date: string | null; percent: number; amount: number }[]
   }[]
   warnings: { fund: string; code: string; reason: string }[]
 }
