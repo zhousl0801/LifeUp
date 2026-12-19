@@ -1044,3 +1044,44 @@ test('reloads badges on KeepAlive reactivation when cache is invalidated', async
     wrapper.unmount()
   }
 })
+
+test('shows the last stock session alongside an earlier NAV without changing monthly returns', async () => {
+  const start = shift(today, -30)
+  const date = shift(today, -3)
+  mocks.ledger.mockResolvedValue(overview(start, {
+    stock: { isConfigured: true, amount: 1050, note: null, notHeld: false }
+  }))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.dayChange.mockResolvedValue({
+    ...monthChange, to: today, hasComparableData: true, comparableChange: -10, comparableBase: 10000,
+    assetChanges: [{ assetType: 'stock', change: 0, baselineAmount: 1050, isNew: false }],
+    priorFundDisclosure: { date: shift(today, -2), profit: -20, covered: 1, total: 1, complete: true },
+    priorStockProfit: { date, profit: 50, complete: false }
+  })
+  mocks.change.mockResolvedValue({
+    ...monthChange, hasComparableData: true, comparableChange: 100,
+    assetChanges: [{ assetType: 'stock', change: 100, baselineAmount: 950, isNew: false }]
+  })
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.get('.hero-change-context').findAll('time').map(t => t.attributes('datetime')))
+      .toEqual([shift(today, -2), date])
+    expect(view.get('.card-stock').text()).not.toContain('+50.00')
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.get('.hero-change b').text()).toBe('+20.00')
+    expect(view.get('.card-stock').text()).toContain('+50.00')
+    expect(view.get('.card-stock').text()).toContain('+5.00%')
+    await view.get('.hero-change').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('.stock-disclosure')?.textContent).toContain('估算')
+    expect(document.querySelector('.breakdown-total b')?.textContent).toBe('+20.00')
+    document.querySelector<HTMLButtonElement>('.sheet-close')!.click()
+    await flushPromises()
+    await view.findAll('.change-scope button').find(button => button.text() === '本月')!.trigger('click')
+    expect(view.find('.hero-change-context').exists()).toBe(false)
+    expect(view.get('.card-stock').text()).toContain('+100.00')
+  } finally {
+    view.unmount()
+  }
+})

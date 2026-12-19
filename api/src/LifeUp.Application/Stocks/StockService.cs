@@ -842,6 +842,22 @@ public sealed class StockService
         }
     }
 
+    internal static PriorStockProfitDto? CalculatePriorStockProfit(LedgerReplayData data, DateOnly today)
+    {
+        var latest = data.Stocks.Max(position => (DateOnly?)position.PriceDate);
+        if (latest is null || latest >= today || latest < data.Ledger.StartDate)
+        {
+            return null;
+        }
+
+        // 同一日期的盈亏才能相加，停牌或缺行情的持仓不混入旧日收益。
+        var positions = data.Stocks.Where(position => position.PriceDate == latest).ToList();
+        var profits = CalculateTodayProfits(data, positions);
+        return profits.Count == 0
+            ? null
+            : new PriorStockProfitDto(latest.Value, profits.Values.Sum(), profits.Count == data.Stocks.Count);
+    }
+
     private static Dictionary<Guid, decimal> CalculateTodayProfits(
         LedgerReplayData replayData,
         IReadOnlyList<StockPosition> positions)

@@ -147,22 +147,27 @@ const priorFundDisclosure = computed(() => {
 
   return disclosure
 })
+const priorStockProfit = computed(() => {
+  if (!activeChangeCompatible.value || changeScope.value !== 'day') return null
+  const stock = dayChange.value?.priorStockProfit
+  return stock && stock.date < (dayChange.value?.to ?? today.value) ? stock : null
+})
 const displayedChange = computed(() => {
   const change = activeChange.value
   if (!activeChangeCompatible.value || !change?.hasComparableData || change.comparableChange === null) return null
 
-  return addAmounts(change.comparableChange, priorFundDisclosure.value?.profit ?? 0)
+  return addAmounts(change.comparableChange, priorFundDisclosure.value?.profit ?? 0, priorStockProfit.value?.profit ?? 0)
 })
 const displayedAssetChanges = computed(() => {
   if (!activeChangeCompatible.value) return undefined
   const changes = activeChange.value?.assetChanges
   if (!changes) return changes
 
-  const prior = priorFundDisclosure.value
-  if (!prior) return changes
-
+  const priorByType = { fund: priorFundDisclosure.value, stock: priorStockProfit.value }
   return changes.map((item) => {
-    if (item.assetType !== 'fund' || item.isNew) return item
+    if (item.isNew || (item.assetType !== 'fund' && item.assetType !== 'stock')) return item
+    const prior = priorByType[item.assetType]
+    if (!prior) return item
 
     const change = item.change === null ? prior.profit : addAmounts(item.change, prior.profit)
     const baselineAmount = item.baselineAmount != null
@@ -171,7 +176,7 @@ const displayedAssetChanges = computed(() => {
     return { ...item, change, baselineAmount }
   })
 })
-const changeContextDate = computed(() => displayedChange.value !== null ? priorFundDisclosure.value?.date : undefined)
+const hasChangeContext = computed(() => displayedChange.value !== null && !!(priorFundDisclosure.value || priorStockProfit.value))
 const dayDetailGroups = computed(() => {
   const detail = dayChange.value?.dayBreakdown
   if (!detail || changeScope.value !== 'day') return []
@@ -524,7 +529,7 @@ onBeforeUnmount(() => {
               type="button"
               class="hero-change"
               :aria-expanded="changeSheetOpen"
-              :aria-describedby="changeContextDate ? 'hero-change-context' : undefined"
+              :aria-describedby="hasChangeContext ? 'hero-change-context' : undefined"
               @click="openChangeSheet"
             >
               <span v-if="!amountsMasked" class="change-arrow" aria-hidden="true" :class="amountTone(displayedChange)">{{ displayedChange > 0 ? '▲' : displayedChange < 0 ? '▼' : '—' }}</span>
@@ -574,8 +579,10 @@ onBeforeUnmount(() => {
               >本月</button>
             </div>
           </div>
-          <p v-if="changeContextDate" id="hero-change-context" class="hero-change-context">
-            含 <time :datetime="changeContextDate">{{ formatBusinessDate(changeContextDate) }}</time>净值收益
+          <p v-if="hasChangeContext" id="hero-change-context" class="hero-change-context">
+            含 <template v-if="priorFundDisclosure"><time :datetime="priorFundDisclosure.date">{{ formatBusinessDate(priorFundDisclosure.date) }}</time>净值收益</template>
+            <template v-if="priorFundDisclosure && priorStockProfit"> · </template>
+            <template v-if="priorStockProfit"><time :datetime="priorStockProfit.date">{{ formatBusinessDate(priorStockProfit.date) }}</time>股票盈亏{{ priorStockProfit.complete ? '' : '（估算）' }}</template>
           </p>
         </div>
 
@@ -753,11 +760,24 @@ onBeforeUnmount(() => {
             <template v-if="displayedChange !== null"> · 计入总览合计</template>
           </p>
         </section>
+        <section v-if="priorStockProfit" class="stock-disclosure">
+          <div class="breakdown-row">
+            <span>最近交易日股票盈亏</span>
+            <b :class="amountsMasked ? '' : amountTone(priorStockProfit.profit)">
+              {{ amountsMasked ? '••••' : formatSignedMoney(priorStockProfit.profit) }}
+            </b>
+          </div>
+          <p class="sheet-note">
+            <time :datetime="priorStockProfit.date">{{ formatBusinessDate(priorStockProfit.date) }}</time>行情
+            <template v-if="!priorStockProfit.complete"> · 部分持仓缺少行情，盈亏为估算</template>
+            <template v-if="displayedChange !== null"> · 计入总览合计</template>
+          </p>
+        </section>
         <div v-if="displayedChange !== null" class="breakdown-total">
           <span>{{ changeScope === 'day' ? '当日变化合计' : '本月变化' }}</span>
           <b :class="amountsMasked ? '' : amountTone(displayedChange)">{{ amountsMasked ? '••••' : formatSignedMoney(displayedChange) }}</b>
         </div>
-        <p v-if="changeContextDate && changePercent !== null" class="sheet-note">变化比例以昨日可比资产为基数。</p>
+        <p v-if="hasChangeContext && changePercent !== null" class="sheet-note">变化比例以昨日可比资产为基数。</p>
         <p v-if="changeScope === 'month' && activeChange.hasComparableData && activeChange.marketValueChange === null" class="sheet-note">
           资产范围有变或核对依据不足，暂时无法拆分内部划转和投资收益。
         </p>

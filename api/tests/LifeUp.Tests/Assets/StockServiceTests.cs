@@ -196,6 +196,40 @@ public sealed class StockServiceTests
         Assert.Equal(1050m, context.Repository.StockPositions[0].Value);
     }
 
+    [Theory]
+    [InlineData(17, 10, 16)] // Saturday
+    [InlineData(18, 10, 16)] // Sunday
+    [InlineData(19, 10, 16)] // Before the next quote
+    [InlineData(5, 9, 30)] // National Day holiday
+    public async Task DayChange_CarriesLastSessionProfitOnlyUntilTheNextQuote(int day, int quoteMonth, int quoteDay)
+    {
+        var context = await CreateContextAsync(historyDays: 31);
+        var session = new DateOnly(2026, quoteMonth, quoteDay);
+        await context.Stocks.BuyAsync(BuyRequest(session.AddDays(-1), 100m, 10m, 0m), CancellationToken.None);
+        var id = context.Repository.StockPositions.Single().Id;
+        var stocks = context.WithQuotes(new ScriptedStockProvider
+        {
+            Price = 10.5m, PriceDate = session, PreviousClose = 10m
+        }).Stocks;
+        await stocks.RefreshQuoteAsync(id, CancellationToken.None);
+
+        var dates = new BusinessDateProvider(new FixedTimeProvider(Now.AddDays(day - 21)));
+        var changes = new MonthChangeService(context.Repository, dates);
+        var daily = await changes.GetAsync(ChangeScope.Day, CancellationToken.None);
+        Assert.Equal(new PriorStockProfitDto(session, 50m, true), daily!.PriorStockProfit);
+        Assert.Equal(0m, daily.ComparableChange);
+        Assert.Null((await changes.GetAsync(ChangeScope.Month, CancellationToken.None))!.PriorStockProfit);
+
+        await context.WithQuotes(new ScriptedStockProvider
+        {
+            Price = 10.3m, PriceDate = Today, PreviousClose = 10.5m
+        }).Stocks.RefreshQuoteAsync(id, CancellationToken.None);
+        var current = await new MonthChangeService(context.Repository, context.Dates)
+            .GetAsync(ChangeScope.Day, CancellationToken.None);
+        Assert.Null(current!.PriorStockProfit);
+        Assert.Equal(-20m, current.DayBreakdown!.Stock!.Profit);
+    }
+
     [Fact]
     public async Task GetOverviewAsync_CalculatesTodayProfitWithoutTodaysTrades()
     {
@@ -408,13 +442,13 @@ public sealed class StockServiceTests
         }
     }
 
-    private static async Task<TestContext> CreateContextAsync(decimal cashBalance = 10000m)
+    private static async Task<TestContext> CreateContextAsync(decimal cashBalance = 10000m, int historyDays = 10)
     {
         var repository = new FakeLedgerRepository();
         var provider = new BusinessDateProvider(new FixedTimeProvider(Now));
         var ledger = new LedgerService(repository, provider);
         await ledger.InitializeAsync(
-            new InitializeLedgerRequest(Today.AddDays(-10), cashBalance),
+            new InitializeLedgerRequest(Today.AddDays(-historyDays), cashBalance),
             CancellationToken.None);
         var stocks = new StockService(repository, provider);
 

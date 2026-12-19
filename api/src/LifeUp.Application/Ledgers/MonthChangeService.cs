@@ -1,5 +1,6 @@
 using LifeUp.Application.Funds;
 using LifeUp.Application.History;
+using LifeUp.Application.Stocks;
 using LifeUp.Domain.Assets;
 using LifeUp.Domain.Ledgers;
 
@@ -299,7 +300,8 @@ public sealed class MonthChangeService
             today, today, comparableChange, cashIncome - cashExpense, providentDeposit, investmentProfit,
             reconciliationDifference, hasComparableData, notes.Distinct().ToList(),
             BuildAssetChanges(beforeValues, nowValues, hasBaseline), comparableChange, comparableBase, addedRecords,
-            investmentProfit, netDeposit, hasComparableData, breakdown, priorFundDisclosure);
+            investmentProfit, netDeposit, hasComparableData, breakdown, priorFundDisclosure,
+            StockService.CalculatePriorStockProfit(data, today));
     }
 
     private static IReadOnlyList<AssetChangeDto> BuildAssetChanges(

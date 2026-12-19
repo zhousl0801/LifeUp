@@ -70,6 +70,7 @@ export interface MonthChange {
   netDeposit: number | null
   hasComparableData: boolean
   dayBreakdown?: DayChangeBreakdown | null
+  priorStockProfit?: { date: string; profit: number; complete: boolean } | null
   priorFundDisclosure?: PriorFundDisclosure | null
 }
 

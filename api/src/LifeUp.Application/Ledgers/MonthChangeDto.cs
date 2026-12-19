@@ -45,6 +45,8 @@ public sealed record PriorFundDisclosureDto(
     int Total,
     bool Complete);
 
+public sealed record PriorStockProfitDto(DateOnly Date, decimal Profit, bool Complete);
+
 public sealed record MonthChangeDto(
     DateOnly From,
     DateOnly To,
@@ -63,7 +65,8 @@ public sealed record MonthChangeDto(
     decimal? NetDeposit = null,
     bool HasComparableData = false,
     DayChangeBreakdownDto? DayBreakdown = null,
-    PriorFundDisclosureDto? PriorFundDisclosure = null)
+    PriorFundDisclosureDto? PriorFundDisclosure = null,
+    PriorStockProfitDto? PriorStockProfit = null)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public MonthlyReviewDetails? Review { get; init; }
