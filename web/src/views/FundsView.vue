@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useStartup } from '../composables/useStartup'
 import { navigateBack } from '../utils/navigation'
 import Decimal from 'decimal.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -19,7 +20,7 @@ import {
 } from '../api/funds'
 import { fetchPlanOverview } from '../api/plans'
 import { fetchQuoteStatus, refreshQuotes, type QuoteStatus } from '../api/quotes'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { clearReadCache, ApiError, getApiErrorMessage } from '../api/client'
 import { useFundSearch } from '../composables/useFundSearch'
 import { toast } from '../composables/useMessage'
 import AppNav from '../components/AppNav.vue'
@@ -509,13 +510,26 @@ watch(
   }
 )
 
+const startup = useStartup()
 onMounted(async () => {
-  await loadOverview()
+  const read = loadOverview()
+  const getRefresh = startup?.register(read)
+  await read
   if (unmounted) {
     return
   }
 
-  void loadQuoteStatus()
+  const refresh = overview.value && getRefresh?.()
+  if (refresh) {
+    quoteRefreshing.value = true
+    void refresh.then(async () => {
+      if (!unmounted) await Promise.all([loadOverview(), loadQuoteStatus(false)])
+    }).catch(() => {
+      if (!unmounted) toast.info('行情刷新失败，请稍后重试。')
+    }).finally(() => { quoteRefreshing.value = false })
+  } else {
+    void loadQuoteStatus()
+  }
   startQuoteStatusPolling()
 
   if (activeView.value === 'plans') {
@@ -546,14 +560,14 @@ async function loadOverview(): Promise<void> {
       form.positionId = overview.value.positions[0]!.id
     }
   } catch (error) {
-    overview.value = null
-
     if (error instanceof ApiError && error.status === 404) {
+      overview.value = null
       await router.replace({ name: 'setup' })
       return
     }
 
-    errorMessage.value = getApiErrorMessage(error, '基金数据加载失败，请重试。')
+    if (overview.value) toast.info('基金数据暂时无法更新，已保留上次结果。')
+    else errorMessage.value = getApiErrorMessage(error, '基金数据加载失败，请重试。')
   } finally {
     isLoading.value = false
   }
@@ -566,6 +580,7 @@ async function loadQuoteStatus(reloadOnCompletion = true): Promise<void> {
     quoteStatus.value = status
 
     if (reloadOnCompletion && wasUpdating && !status.isRunning) {
+      clearReadCache()
       await loadOverview()
     }
   } catch {

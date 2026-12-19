@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useStartup } from '../composables/useStartup'
 import { navigateBack } from '../utils/navigation'
 import Decimal from 'decimal.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -302,12 +303,27 @@ const canSubmit = computed(() => {
 let unmounted = false
 let searchSequence = 0
 
+const startup = useStartup()
 onMounted(async () => {
-  await loadOverview()
+  const read = loadOverview()
+  const getRefresh = startup?.register(read)
+  await read
   if (unmounted) return
-  await loadLedgerStartDate()
-  if (unmounted) return
-  await refreshOnEnter()
+  void loadLedgerStartDate()
+  const refresh = overview.value && getRefresh?.()
+  if (!refresh) {
+    await refreshOnEnter()
+    return
+  }
+  isRefreshing.value = true
+  try {
+    await refresh
+    if (!unmounted) await loadOverview()
+  } catch (error) {
+    errorMessage.value = getApiErrorMessage(error, '行情刷新失败，请稍后重试。')
+  } finally {
+    isRefreshing.value = false
+  }
 })
 
 onBeforeUnmount(() => {
@@ -336,9 +352,8 @@ async function loadOverview(): Promise<void> {
       }
     }
   } catch (error) {
-    overview.value = null
-
     if (error instanceof ApiError && error.status === 404) {
+      overview.value = null
       await router.replace({ name: 'setup' })
       return
     }

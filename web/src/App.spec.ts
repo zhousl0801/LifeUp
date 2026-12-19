@@ -1,3 +1,4 @@
+import { useStartup } from './composables/useStartup'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App.vue'
@@ -104,4 +105,42 @@ test('stops automatic checks at the deadline and can reconnect manually', async 
   await vi.advanceTimersByTimeAsync(0)
   expect(app.find('[data-test="page"]').exists()).toBe(true)
   app.unmount()
+})
+
+test('keeps startup visible through the first read and follows an existing quote job without blocking entry', async () => {
+  vi.useFakeTimers()
+  const run = { scope: 'all', updated: 2 }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(healthyResponse())
+    .mockResolvedValueOnce(Response.json({}, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ isRunning: true }))
+    .mockResolvedValueOnce(Response.json({ isRunning: false, lastRun: run }))
+  vi.stubGlobal('fetch', fetchMock)
+  let finishRead!: () => void
+  const read = new Promise<void>(resolve => { finishRead = resolve })
+  let refresh: Promise<unknown> | undefined
+  const app = mount(App, {
+    attachTo: document.body,
+    global: { stubs: { RouterView: {
+      setup() {
+        const getRefresh = useStartup()!.register(read)
+        void read.then(() => { refresh = getRefresh() })
+      },
+      template: '<div data-test="page" />'
+    } } }
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(700)
+    expect(app.text()).toContain('正在读取账本')
+    expect(app.get('[data-test="page"]').isVisible()).toBe(false)
+    finishRead()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(app.get('[data-test="page"]').isVisible()).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await refresh).toEqual(run)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  } finally {
+    app.unmount()
+  }
 })

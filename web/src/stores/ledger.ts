@@ -26,7 +26,7 @@ export const useLedgerStore = defineStore('ledger', () => {
     trendCache.value = {}
   }
 
-  async function load(): Promise<LedgerLoadStatus> {
+  async function load(keepOverview = false): Promise<LedgerLoadStatus> {
     isLoading.value = true
     errorMessage.value = null
 
@@ -35,15 +35,16 @@ export const useLedgerStore = defineStore('ledger', () => {
       lastLoadStatus.value = 'ready'
       return 'ready'
     } catch (error) {
-      overview.value = null
+      if (!keepOverview) overview.value = null
 
       if (error instanceof ApiError && error.status === 404) {
+        overview.value = null
         clearTrendCache()
         lastLoadStatus.value = 'missing'
         return 'missing'
       }
 
-      errorMessage.value = getApiErrorMessage(error, '无法连接服务器，请检查网络或后端服务。')
+      if (!overview.value) errorMessage.value = getApiErrorMessage(error, '无法连接服务器，请检查网络或后端服务。')
       lastLoadStatus.value = 'error'
       return 'error'
     } finally {

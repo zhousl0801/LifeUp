@@ -1,3 +1,5 @@
+import { provideStartup } from '../composables/useStartup'
+import { h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -633,4 +635,41 @@ test('mounts the baseline chart while trend is loading and reuses cached trend o
   await flushPromises()
   expect(returned.get('.chart-readout').text()).toContain('¥365,000.00')
   returned.unmount()
+})
+
+test('opens with all saved home data while slow quotes refresh, then reloads all panels', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  let finishChanges!: () => void
+  mocks.change.mockReturnValueOnce(new Promise(resolve => {
+    finishChanges = () => resolve(monthChange)
+  }))
+  let finishQuotes!: () => void
+  mocks.quotes.mockReturnValueOnce(new Promise(resolve => {
+    finishQuotes = () => resolve({ updated: 2, fundFailed: 0, stockFailed: 0, goldFailed: 0 })
+  }))
+  let ready = false
+  const view = mount({
+    setup() {
+      const startup = provideStartup()
+      void nextTick().then(() => startup.finish()).then(() => { ready = true })
+      return () => h(HomeView)
+    }
+  }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  expect(ready).toBe(false)
+  finishChanges()
+  await flushPromises()
+  expect(ready).toBe(true)
+  expect(view.find('.chart-stub').exists()).toBe(true)
+  expect(mocks.quotes).toHaveBeenCalledWith('all')
+  expect(view.get('.sync-button').attributes('disabled')).toBeDefined()
+  finishQuotes()
+  await flushPromises()
+  for (const read of [mocks.ledger, mocks.trend, mocks.dayChange, mocks.change]) {
+    expect(read).toHaveBeenCalledTimes(2)
+  }
+  expect(view.get('.sync-button').attributes('disabled')).toBeUndefined()
+  view.unmount()
 })

@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { useStartup } from '../composables/useStartup'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { fetchAssetTrend, fetchDayChange, fetchMonthChange } from '../api/ledger'
-import { refreshQuotes } from '../api/quotes'
+import { refreshQuotes, type QuoteRefreshRun } from '../api/quotes'
 import { getApiErrorMessage } from '../api/client'
 import { toast } from '../composables/useMessage'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
@@ -29,6 +30,8 @@ const rangeOptions: { value: TrendRange; label: string }[] = [
   { value: 'all', label: '全部' }
 ]
 
+const startup = useStartup()
+let disposed = false
 const router = useRouter()
 const ledgerStore = useLedgerStore()
 const { overview, isLoading, errorMessage, trendRange, trendCache } = storeToRefs(ledgerStore)
@@ -252,7 +255,6 @@ async function loadDayChange(): Promise<void> {
     }
   } catch {
     if (sequence === dayChangeSequence) {
-      dayChange.value = null
       dayChangeError.value = '当日变化暂时无法读取，请稍后重试。'
     }
   }
@@ -269,13 +271,12 @@ async function loadMonthChange(): Promise<void> {
     }
   } catch {
     if (sequence === monthChangeSequence) {
-      monthChange.value = null
       monthChangeError.value = '本月变化暂时无法读取，请稍后重试。'
     }
   }
 }
 
-async function syncQuotes(): Promise<void> {
+async function syncQuotes(background?: Promise<QuoteRefreshRun>): Promise<void> {
   if (quoteRefreshing.value) {
     return
   }
@@ -284,12 +285,13 @@ async function syncQuotes(): Promise<void> {
   quoteError.value = ''
 
   try {
-    const run = await refreshQuotes('all')
+    const run = await (background ?? refreshQuotes('all'))
+    if (disposed) return
     const failed = run.fundFailed + run.goldFailed + run.stockFailed
     const succeeded = run.fundSucceeded + run.goldSucceeded + run.stockSucceeded
 
     const [status] = await Promise.all([
-      loadOverview(), loadTrend(pendingTrendRange.value ?? trendRange.value), loadChanges()
+      ledgerStore.load(true), loadTrend(pendingTrendRange.value ?? trendRange.value), loadChanges()
     ])
     if (status !== 'ready' || trendError.value || dayChangeError.value || monthChangeError.value) {
       quoteError.value = failed > 0
@@ -298,6 +300,7 @@ async function syncQuotes(): Promise<void> {
       return
     }
 
+    if (background && !failed) return
     if (failed > 0) toast.info(`刷新完成：成功 ${succeeded}，失败 ${failed}`)
     else if (succeeded === 0) toast.info('暂无可刷新行情')
     else if (run.updated === 0) toast.info('行情已是最新')
@@ -310,10 +313,17 @@ async function syncQuotes(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadLedger()
+  const read = loadLedger()
+  const getRefresh = startup?.register(read)
+  void read.then(() => {
+    if (disposed || !overview.value) return
+    const refresh = getRefresh?.()
+    if (refresh) void syncQuotes(refresh)
+  })
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   trendSequence++
   dayChangeSequence++
   monthChangeSequence++
@@ -329,7 +339,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="hero-actions">
           <span class="hero-date">{{ formatBusinessDate(updateDate) }}</span>
-          <QuoteRefreshButton :refreshing="quoteRefreshing" on-hero @refresh="syncQuotes" />
+          <QuoteRefreshButton :refreshing="quoteRefreshing" on-hero @refresh="syncQuotes()" />
         </div>
       </header>
 

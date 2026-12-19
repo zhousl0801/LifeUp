@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue'
+import { routerKey } from 'vue-router'
+import { inject, nextTick, shallowRef, watch } from 'vue'
+import { provideStartup } from './composables/useStartup'
 import AppMessage from './components/AppMessage.vue'
 import PendingMutationNotice from './components/PendingMutationNotice.vue'
 import ServiceStartup from './components/ServiceStartup.vue'
@@ -8,17 +10,31 @@ import { syncStatusBarColor } from './utils/theme'
 
 const serviceReady = shallowRef(false)
 
-// 服务就绪后首个页面才渲染，渲染完成再同步一次状态栏颜色；后续路由切换由 router.afterEach 负责。
-watch(serviceReady, syncStatusBarColor, { flush: 'post' })
+const router = inject(routerKey, null)
+const startup = provideStartup()
+const pageReady = shallowRef(false)
+
+async function openPage() {
+  await router?.isReady()
+  serviceReady.value = true
+  await nextTick()
+  try {
+    await startup.finish()
+  } finally {
+    pageReady.value = true
+  }
+}
+
+watch(pageReady, syncStatusBarColor, { flush: 'post' })
 </script>
 
 <template>
   <div class="status-bar-scrim" aria-hidden="true"></div>
   <UpdateBanner />
   <AppMessage />
-  <template v-if="serviceReady">
+  <div v-if="serviceReady" :style="{ display: pageReady ? 'contents' : 'none' }">
     <PendingMutationNotice />
     <RouterView />
-  </template>
-  <ServiceStartup v-else @ready="serviceReady = true" />
+  </div>
+  <ServiceStartup v-if="!pageReady" :connected="serviceReady" @ready="openPage" />
 </template>

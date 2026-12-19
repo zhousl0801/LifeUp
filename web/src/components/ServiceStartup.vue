@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { ApiError, readOnlyRequest } from '../api/client'
 
+defineProps<{ connected: boolean }>()
 const emit = defineEmits<{ ready: [] }>()
 const state = shallowRef<'checking' | 'waiting' | 'unavailable'>('checking')
 const waitingDelayMs = 650
@@ -35,7 +36,7 @@ async function checkService(signal: AbortSignal): Promise<void> {
     })
     if (signal.aborted) return
     if (health?.status === 'ok') {
-      stopChecking()
+      window.clearTimeout(deadlineTimer)
       emit('ready')
       return
     }
@@ -73,8 +74,8 @@ onBeforeUnmount(stopChecking)
     <div class="startup-status">
       <div role="status">
         <span v-if="state === 'waiting'" class="loading-orbit startup-orbit" aria-hidden="true" />
-        <h1 class="startup-title">{{ state === 'waiting' ? '正在连接服务' : '暂时无法连接' }}</h1>
-        <p class="startup-detail">
+        <h1 class="startup-title">{{ connected ? '正在读取账本' : state === 'waiting' ? '正在连接服务' : '暂时无法连接' }}</h1>
+        <p v-if="!connected" class="startup-detail">
           {{ state === 'waiting' ? '服务启动可能需要约一分钟，连上后会自动加载。' : '请检查网络，或稍后再试。' }}
         </p>
       </div>

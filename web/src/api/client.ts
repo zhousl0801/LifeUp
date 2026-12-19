@@ -33,6 +33,7 @@ export function clearReadCache(): void {
 }
 
 export interface ApiRequestInit extends RequestInit {
+  timeoutMs?: number
   skipCacheInvalidation?: boolean
 }
 
@@ -112,7 +113,7 @@ async function performRequest<T>(path: string, init?: ApiRequestInit, skipCacheR
   const timeout = window.setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, requestTimeoutMs)
+  }, init?.timeoutMs ?? requestTimeoutMs)
   const externalSignal = init?.signal
   const onExternalAbort = () => controller.abort()
 

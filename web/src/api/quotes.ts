@@ -63,12 +63,15 @@ export interface QuoteStatus {
 }
 
 export function fetchQuoteStatus(): Promise<QuoteStatus> {
-  return apiRequest<QuoteStatus>('/api/ledger/quotes/status')
+  return apiRequest<QuoteStatus>('/api/ledger/quotes/status', {
+    headers: { Accept: 'application/json' }, cache: 'no-store', skipCacheInvalidation: true
+  })
 }
 
 export function refreshQuotes(scope: QuoteRefreshScope): Promise<QuoteRefreshRun> {
   return apiRequest<QuoteRefreshRun>('/api/ledger/quotes/refresh', {
     method: 'POST',
+    timeoutMs: 60_000,
     body: JSON.stringify({ scope })
   })
 }
