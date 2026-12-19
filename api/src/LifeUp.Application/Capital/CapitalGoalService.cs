@@ -6,6 +6,7 @@ namespace LifeUp.Application.Capital;
 public sealed class CapitalGoalService
 {
     private readonly ILedgerRepository _ledgerRepository;
+    private readonly DerivedReadCache? _cache;
     private readonly LedgerService _ledgerService;
     private readonly TrendService _trendService;
     private readonly MonthChangeService _monthChangeService;
@@ -20,7 +21,8 @@ public sealed class CapitalGoalService
         MonthChangeService monthChangeService,
         CapitalDefaultResolver defaultResolver,
         CapitalProjectionCalculator calculator,
-        BusinessDateProvider dates)
+        BusinessDateProvider dates,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _ledgerService = ledgerService;
@@ -29,18 +31,28 @@ public sealed class CapitalGoalService
         _defaultResolver = defaultResolver;
         _calculator = calculator;
         _dates = dates;
+        _cache = cache;
     }
 
-    public async Task<CapitalOverviewDto?> GetAsync(CancellationToken cancellationToken)
+    public Task<CapitalOverviewDto?> GetAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var today = _dates.Today;
+        var cacheKey = $"capital:{_ledgerRepository.CacheVersion}:{today.DayNumber}";
+        return _cache is null
+            ? GetCurrentGoalAsync(today, cancellationToken)
+            : _cache.GetOrCreateAsync(cacheKey, () => GetCurrentGoalAsync(today, cancellationToken));
+    }
+
+    private async Task<CapitalOverviewDto?> GetCurrentGoalAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
             return null;
         }
 
-        return await BuildOverviewAsync(ledger, ledger.GetCapitalGoal(), cancellationToken);
+        return await BuildOverviewAsync(ledger, ledger.GetCapitalGoal(), today, cancellationToken);
     }
 
     public async Task<CapitalOverviewDto?> SaveAsync(CapitalGoal? goal, CancellationToken cancellationToken)
@@ -57,7 +69,7 @@ public sealed class CapitalGoalService
             await _ledgerRepository.SaveChangesAsync(cancellationToken);
         }
 
-        return await BuildOverviewAsync(ledger, goal, cancellationToken);
+        return await BuildOverviewAsync(ledger, goal, _dates.Today, cancellationToken);
     }
 
     public async Task<CapitalOverviewDto?> PreviewAsync(CapitalGoal? goal, CancellationToken cancellationToken)
@@ -69,17 +81,20 @@ public sealed class CapitalGoalService
             return null;
         }
 
-        return await BuildOverviewAsync(ledger, goal, cancellationToken);
+        return await BuildOverviewAsync(ledger, goal, _dates.Today, cancellationToken);
     }
 
     private async Task<CapitalOverviewDto> BuildOverviewAsync(
         Ledger ledger,
         CapitalGoal? goal,
+        DateOnly today,
         CancellationToken cancellationToken)
     {
-        var overview = await _ledgerService.GetOverviewAsync(cancellationToken)
+        goal = goal?.Normalize();
+        var overview = await _ledgerService.GetOverviewAsync(today, cancellationToken)
             ?? throw new InvalidOperationException("账本概览不可用。");
-        var effective = await _defaultResolver.ResolveAsync(ledger, goal, cancellationToken);
+        var resolved = await _defaultResolver.ResolveWithExpensesAsync(ledger, goal, today, cancellationToken);
+        var effective = resolved.Effective;
         var cash = overview.Cash.Amount ?? 0m;
         var investment = (overview.Fund.Amount ?? 0m)
             + (overview.Gold.Amount ?? 0m)
@@ -93,8 +108,12 @@ public sealed class CapitalGoalService
             provident,
             overview.CoverageComplete,
             overview.CoverageComplete ? null : "部分资产未录入或估值不足，按已记录资产推演。");
-        var projection = _calculator.Calculate(new CapitalProjectionInput(
-            _dates.Today,
+        var goalMode = goal?.GoalMode ?? "fire";
+        var activeMode = goal?.FireMode ?? "standard";
+        var isLean = activeMode == "lean";
+        var withdrawalRatePercent = goal?.SafeWithdrawalRatePercent ?? CapitalProjectionCalculator.DefaultSafeWithdrawalRatePercent;
+        var standardInput = new CapitalProjectionInput(
+            today,
             cash,
             investment,
             provident,
@@ -107,9 +126,43 @@ public sealed class CapitalGoalService
             effective.InvestmentAnnualReturnPercent.Value,
             effective.ProvidentAnnualReturnPercent.Value,
             effective.AnnualBonus.Value,
-            (int)effective.BonusPayoutMonth.Value));
-        var milestones = await BuildMilestonesAsync(goal?.TargetAmount, overview.CoverageComplete, cancellationToken);
-        var actual = await BuildActualMonthAsync(effective, cancellationToken);
+            (int)effective.BonusPayoutMonth.Value,
+            resolved.StandardMonthlyExpense,
+            withdrawalRatePercent);
+        var leanInput = standardInput with { FireMonthlyExpense = resolved.LeanMonthlyExpense };
+        var activeInput = isLean ? leanInput : standardInput;
+        var standardProjection = _calculator.CalculateFire(standardInput);
+        var leanProjection = _calculator.CalculateFire(leanInput);
+        var activeProjection = isLean ? leanProjection : standardProjection;
+        var coast = CapitalProjectionCalculator.CalculateCoast(activeInput, activeProjection, goal?.CoastTargetYear);
+        var annualPassive = current.Total * withdrawalRatePercent / 100m;
+        var monthlyPassive = Round(annualPassive / 12m);
+        var standard = BuildFireMode(resolved.StandardMonthlyExpense, resolved.StandardExpenseSource, monthlyPassive, standardProjection);
+        var lean = BuildFireMode(resolved.LeanMonthlyExpense, resolved.LeanExpenseSource, monthlyPassive, leanProjection);
+        var hasCustomTarget = goalMode == "custom" && goal?.TargetAmount is not null;
+        var trend = activeProjection.TargetAmount > 0m || hasCustomTarget
+            ? await _trendService.GetAsync(TrendRange.All, today, cancellationToken)
+            : null;
+        var trendPoints = trend?.Points ?? [];
+        var fireMilestones = FireMilestoneBuilder.Build(
+            current, trendPoints, activeMode, isLean ? lean : standard, lean, coast, activeProjection);
+        var annualInflow = 12m * (effective.MonthlyIncome.Value + effective.MonthlyProvidentDeposit.Value)
+            + effective.AnnualBonus.Value;
+        var savingsRatePercent = annualInflow > 0m
+            ? CapitalProjectionCalculator.Round1((annualInflow - 12m * effective.MonthlyExpense.Value) / annualInflow * 100m)
+            : 0m;
+        var insights = FireInsightBuilder.Build(
+            _calculator, activeInput, current, activeMode, standard, lean, coast,
+            savingsRatePercent, monthlyPassive, resolved.Categories, fireMilestones);
+        var fire = new FireOverviewDto(
+            goalMode, activeMode, withdrawalRatePercent, savingsRatePercent, resolved.ExpenseWindowMonths,
+            monthlyPassive, Round(annualPassive), standard, lean, coast, fireMilestones, resolved.Categories, insights);
+
+        var projection = goalMode == "custom" ? _calculator.Calculate(activeInput) : activeProjection;
+        var milestones = hasCustomTarget && goal?.TargetAmount is decimal target
+            ? BuildCustomMilestones(target, trendPoints, current.CoverageComplete)
+            : [];
+        var actual = await BuildActualMonthAsync(effective, resolved.ActualMonthExpense, today, cancellationToken);
         var projectionDto = new CapitalProjectionDto(
             projection.Status,
             projection.TargetAmount,
@@ -124,7 +177,9 @@ public sealed class CapitalGoalService
                     point.Month,
                     point.Capital,
                     point.NetAccumulation,
-                    point.Return))
+                    point.Return,
+                    point.PassiveAnnualCashflow,
+                    point.ExpectedAnnualExpense))
                 .ToList(),
             projection.Years
                 .Select(year => new CapitalYearRowDto(
@@ -134,7 +189,9 @@ public sealed class CapitalGoalService
                     year.ProvidentDeposit,
                     year.Return,
                     year.Total,
-                    year.IsGoalYear))
+                    year.IsGoalYear,
+                    year.PassiveMonthlyCashflow,
+                    year.FreedomPercent))
                 .ToList(),
             milestones,
             projection.Notes);
@@ -145,27 +202,28 @@ public sealed class CapitalGoalService
             current,
             projectionDto,
             actual,
-            ledger.GetSalaryProfile() is not null);
+            ledger.GetSalaryProfile() is not null,
+            fire);
     }
 
-    private async Task<IReadOnlyList<CapitalMilestoneDto>> BuildMilestonesAsync(
-        decimal? targetAmount,
-        bool coverageComplete,
-        CancellationToken cancellationToken)
+    private static FireModeDto BuildFireMode(
+        decimal monthlyExpense,
+        string expenseSource,
+        decimal monthlyPassive,
+        CapitalProjectionResult projection)
     {
-        if (targetAmount is not decimal target)
-        {
-            return [];
-        }
+        return new FireModeDto(
+            monthlyExpense, expenseSource, monthlyExpense * 12m, projection.TargetAmount ?? 0m,
+            Math.Max(0m, Round(monthlyExpense - monthlyPassive)), projection.ProgressPercent,
+            projection.Status, projection.EtaMonth, projection.MonthsRemaining);
+    }
 
-        var trend = await _trendService.GetAsync(TrendRange.All, cancellationToken);
-
-        if (trend is null)
-        {
-            return [];
-        }
-
-        return CapitalMilestoneBuilder.Build(target, trend.Points, coverageComplete)
+    private static IReadOnlyList<CapitalMilestoneDto> BuildCustomMilestones(
+        decimal target,
+        IReadOnlyList<AssetTrendPointDto> trend,
+        bool coverageComplete)
+    {
+        return CapitalMilestoneBuilder.Build(target, trend, coverageComplete)
             .Select(milestone => new CapitalMilestoneDto(
                 milestone.ThresholdAmount,
                 milestone.ProgressPercent,
@@ -176,12 +234,14 @@ public sealed class CapitalGoalService
 
     private async Task<CapitalActualMonthDto> BuildActualMonthAsync(
         CapitalEffectiveInputs effective,
+        decimal actualExpense,
+        DateOnly today,
         CancellationToken cancellationToken)
     {
-        var change = await _monthChangeService.GetAsync(ChangeScope.Month, cancellationToken);
+        var change = await _monthChangeService.GetAsync(ChangeScope.Month, today, cancellationToken);
         var isComplete = change?.HasComparableData ?? false;
         var bonusMonth = (int)effective.BonusPayoutMonth.Value;
-        var includesBonus = effective.AnnualBonus.Value > 0m && _dates.Today.Month == bonusMonth;
+        var includesBonus = effective.AnnualBonus.Value > 0m && today.Month == bonusMonth;
         var expectedNetDeposit = Round(
             effective.MonthlyIncome.Value
             - effective.MonthlyExpense.Value
@@ -197,13 +257,14 @@ public sealed class CapitalGoalService
         }
 
         return new CapitalActualMonthDto(
-            _dates.Today.ToString("yyyy-MM"),
+            today.ToString("yyyy-MM"),
             change?.ComparableChange,
             change?.NetDeposit,
             change?.MarketValueChange,
             expectedNetDeposit,
             isComplete,
-            note);
+            note,
+            actualExpense);
     }
 
     private static decimal Round(decimal value)

@@ -1,12 +1,16 @@
 import { ref } from 'vue'
 
+export type ApiErrorKind = 'http' | 'timeout' | 'network' | 'invalid-response'
+
 export class ApiError extends Error {
   readonly status: number
+  readonly kind: ApiErrorKind
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, kind: ApiErrorKind = 'http') {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.kind = kind
   }
 }
 
@@ -18,18 +22,163 @@ interface ProblemDetails {
 
 const baseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
 
-const readCacheTtlMs = 15_000
+const ledgerPath = '/api/ledger'
+const storagePrefix = 'lifeup.api.cache.v1:'
 const readCacheLimit = 50
+const persistedLimit = 24
+const persistedEntryLimit = 64 * 1024
+const persistedMaxAgeMs = 24 * 60 * 60 * 1000
 const requestTimeoutMs = 15_000
-const readCache = new Map<string, { at: number; data: unknown }>()
+const persistentDomains = new Set([
+  '', 'trend', 'day-change', 'month-change', 'categories', 'funds', 'stocks',
+  'gold', 'cash', 'provident', 'provident-fund', 'capital', 'plans', 'badges'
+])
 
-const inFlightReads = new Map<string, Promise<unknown>>()
-let cacheGeneration = 0
+interface ReadEntry {
+  at: number
+  json: string
+}
+
+const readCache = new Map<string, ReadEntry>()
+const inFlightReads = new Map<string, Promise<{ data: unknown; json: string | undefined }>>()
+
+function domain(path: string): string | undefined {
+  const endpoint = path.split('?')[0]
+  if (endpoint === ledgerPath) return ''
+  if (endpoint?.startsWith(`${ledgerPath}/`)) return endpoint.slice(ledgerPath.length + 1).split('/')[0]
+}
+
+function storageKey(path: string): string {
+  return `${storagePrefix}${baseUrl}${path}`
+}
+
+function persistedKeys(): string[] {
+  return Object.keys(localStorage).filter(key => key.startsWith(storagePrefix))
+}
+
+export function readCachedSnapshot<T>(path: string): T | undefined {
+  try {
+    const key = storageKey(path)
+    const stored = localStorage.getItem(key)
+    if (stored === null) return undefined
+    const { at, data } = JSON.parse(stored)
+    if (typeof at === 'number' && Date.now() - at <= persistedMaxAgeMs) return data as T
+    localStorage.removeItem(key)
+  } catch {
+    // Storage may be disabled or contain an unreadable snapshot.
+  }
+}
+
+export function isReadCacheFresh(path: string): boolean {
+  const entry = readCache.get(path)
+  const ttl = domain(path) === 'categories' ? 120_000 : 15_000
+  return entry !== undefined && Date.now() - entry.at <= ttl
+}
+
+function writeCached(path: string, json: string): void {
+  const at = Date.now()
+  readCache.delete(path)
+  readCache.set(path, { at, json })
+  if (readCache.size > readCacheLimit) {
+    const oldest = readCache.keys().next().value
+    if (oldest !== undefined) readCache.delete(oldest)
+  }
+
+  // Persist only the overview endpoints and trend range variants.
+  const resource = domain(path)
+  const endpoint = path.split('?')[0]
+  if (resource === undefined || !persistentDomains.has(resource)
+    || endpoint !== (resource ? `${ledgerPath}/${resource}` : ledgerPath)) return
+
+  try {
+    const key = storageKey(path)
+    const value = `{"at":${at},"data":${json}}`
+    if (value.length > persistedEntryLimit) {
+      localStorage.removeItem(key)
+      return
+    }
+    const keys = persistedKeys()
+    if (!keys.includes(key) && keys.length >= persistedLimit) {
+      const oldest = keys.sort((a, b) =>
+        Number(localStorage.getItem(a)?.match(/^\{"at":(\d+)/)?.[1] ?? 0)
+        - Number(localStorage.getItem(b)?.match(/^\{"at":(\d+)/)?.[1] ?? 0))
+      for (const expired of oldest.slice(0, keys.length - persistedLimit + 1)) localStorage.removeItem(expired)
+    }
+    localStorage.setItem(key, value)
+  } catch {
+    // A full or disabled storage area must not fail the request.
+  }
+}
+
+function invalidateReads(matches: (path: string) => boolean, all = false): void {
+  for (const path of readCache.keys()) if (matches(path)) readCache.delete(path)
+  for (const path of inFlightReads.keys()) if (matches(path)) inFlightReads.delete(path)
+  try {
+    const prefix = `${storagePrefix}${baseUrl}${ledgerPath}`
+    for (const key of persistedKeys()) {
+      if (all || (key.startsWith(prefix) && matches(key.slice(storagePrefix.length + baseUrl.length)))) {
+        localStorage.removeItem(key)
+      }
+    }
+  } catch {
+    // The memory cache still works when storage is unavailable.
+  }
+}
+
+// 跨业务日强制重读，网络不通时仍能使用带日期的本地快照。
+export function expireMemoryReads(): void {
+  readCache.clear()
+  inFlightReads.clear()
+}
 
 export function clearReadCache(): void {
-  cacheGeneration++
-  inFlightReads.clear()
-  readCache.clear()
+  invalidateReads(() => true, true)
+}
+
+export function clearLedgerOverviewDetailsCache(): void {
+  invalidateReads(path => ['trend', 'day-change', 'month-change', 'badges'].includes(domain(path) ?? ''))
+}
+
+const balanceDomains = ['badges', 'monthly-reviews', '', 'trend', 'day-change', 'month-change', 'capital', 'history']
+const cashDomains = [...balanceDomains, 'cash']
+const entryDomains = [...cashDomains, 'entries']
+
+function invalidateAfterWrite(path: string, body: RequestInit['body']): void {
+  const resource = domain(path)
+  let affected: string[]
+  switch (resource) {
+    case 'categories': affected = ['categories', 'entries']; break
+    case 'entries': affected = entryDomains; break
+    case 'cash': affected = cashDomains; break
+    case 'capital': affected = ['capital']; break
+    case 'monthly-budget': affected = ['monthly-budget', 'capital']; break
+    case 'salary-profile': affected = ['salary-profile', 'plans', 'capital']; break
+    case 'fund-groups': affected = ['fund-groups', 'funds']; break
+    case 'coverage': affected = [...balanceDomains, 'funds', 'stocks', 'gold', 'provident', 'provident-fund']; break
+    case 'plans': affected = [...entryDomains, 'plans', 'funds', 'provident', 'provident-fund']; break
+    case 'provident':
+    case 'provident-fund': affected = [...entryDomains, 'provident', 'provident-fund']; break
+    case 'quotes': {
+      let scope: unknown
+      try {
+        if (typeof body === 'string') scope = JSON.parse(body).scope
+      } catch {
+        // Unknown scope can affect any asset quote.
+      }
+      const assets = scope === 'funds' || scope === 'stocks' || scope === 'gold' ? [scope] : ['funds', 'stocks', 'gold']
+      affected = [...balanceDomains, 'quotes', ...assets]
+      break
+    }
+    case 'funds':
+    case 'stocks':
+    case 'gold':
+      affected = path.includes('/quote/refresh') || path.includes('/quotes/refresh')
+        ? [...balanceDomains, 'quotes', resource]
+        : [...entryDomains, resource, ...(resource === 'funds' ? ['plans'] : [])]
+      break
+    default: clearReadCache(); return
+  }
+  invalidateReads(candidate => affected.includes(domain(candidate) ?? 'unknown'))
 }
 
 export interface ApiRequestInit extends RequestInit {
@@ -37,71 +186,57 @@ export interface ApiRequestInit extends RequestInit {
   skipCacheInvalidation?: boolean
 }
 
-function isCacheableRead(init?: ApiRequestInit): boolean {
-  return (init?.method?.toUpperCase() ?? 'GET') === 'GET' && !init?.body && !init?.headers
+function sharedRead(init?: ApiRequestInit): boolean {
+  return Object.keys(init ?? {}).every(key => key === 'signal' || key === 'method')
+    && (init?.method?.toUpperCase() ?? 'GET') === 'GET'
 }
 
-function readCached<T>(key: string): T | undefined {
-  const entry = readCache.get(key)
-
-  if (!entry) {
-    return undefined
-  }
-
-  if (Date.now() - entry.at > readCacheTtlMs) {
-    readCache.delete(key)
-    return undefined
-  }
-
-  return structuredClone(entry.data) as T
-}
-
-function writeCached(key: string, data: unknown): void {
-  if (readCache.size >= readCacheLimit) {
-    const oldest = readCache.keys().next().value
-
-    if (oldest !== undefined) {
-      readCache.delete(oldest)
-    }
-  }
-
-  readCache.set(key, { at: Date.now(), data: structuredClone(data) })
+function subscribe<T>(pending: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return pending
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    void pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
 }
 
 export async function readOnlyRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
-  // Only default reads share work; custom headers and cancellation keep independent semantics.
-  if (init !== undefined) return performRequest<T>(path, init)
-  const key = `${baseUrl}${path}`
-  const cached = readCached<T>(key)
-  if (cached !== undefined) {
-    return cached
-  }
-
-  let pending = inFlightReads.get(key)
-  if (!pending) {
-    pending = performRequest<T>(path, undefined, true)
-    inFlightReads.set(key, pending)
-  }
-  try {
-    return structuredClone(await pending) as T
-  } finally {
-    if (inFlightReads.get(key) === pending) inFlightReads.delete(key)
-  }
+  if (!sharedRead(init)) return performRequest<T>(path, init)
+  init?.signal?.throwIfAborted()
+  return cachedRequest<T>(path, init?.signal)
 }
 
-async function performRequest<T>(path: string, init?: ApiRequestInit, skipCacheRead = false): Promise<T> {
-  const generation = cacheGeneration
-  const cacheable = isCacheableRead(init)
-  const cacheKey = `${baseUrl}${path}`
+export function refreshReadRequest<T>(path: string): Promise<T> {
+  return cachedRequest<T>(path, undefined, true)
+}
 
-  if (cacheable && !skipCacheRead) {
-    const cached = readCached<T>(cacheKey)
+async function cachedRequest<T>(path: string, signal?: AbortSignal | null, fresh = false): Promise<T> {
+  if (!fresh && isReadCacheFresh(path)) return JSON.parse(readCache.get(path)!.json) as T
 
-    if (cached !== undefined) {
-      return cached
-    }
+  const pending = inFlightReads.get(path)
+  if (!pending || fresh) {
+    const request = performRequest<unknown>(path, fresh ? { cache: 'no-store' } : undefined).then(data => {
+      const json = data === undefined ? undefined : JSON.stringify(data)
+      if (json !== undefined && inFlightReads.get(path) === request) writeCached(path, json)
+      return { data, json }
+    }, (error: unknown) => {
+      if (error instanceof ApiError && error.status === 404 && inFlightReads.get(path) === request) {
+        invalidateReads(candidate => candidate === path)
+      }
+      throw error
+    }).finally(() => {
+      if (inFlightReads.get(path) === request) inFlightReads.delete(path)
+    })
+    inFlightReads.set(path, request)
+    return (await subscribe(request, signal)).data as T
   }
 
+  // The original caller owns the decoded response. Joined callers use the immutable JSON.
+  const { json } = await subscribe(pending, signal)
+  return json === undefined ? undefined as T : JSON.parse(json) as T
+}
+
+async function performRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
 
   if (!headers.has('Content-Type')) {
@@ -131,6 +266,13 @@ async function performRequest<T>(path: string, init?: ApiRequestInit, skipCacheR
       credentials: 'include',
       headers,
       signal: controller.signal
+    }).catch((error: unknown) => {
+      if (error instanceof ApiError || externalSignal?.aborted
+        || (error instanceof Error && error.name === 'AbortError')) {
+        throw error
+      }
+
+      throw new ApiError(0, '网络异常，请检查网络后重试。', 'network')
     })
 
     if (!response.ok) {
@@ -146,28 +288,24 @@ async function performRequest<T>(path: string, init?: ApiRequestInit, skipCacheR
       throw new ApiError(response.status, message)
     }
 
-    if (!cacheable && !init?.skipCacheInvalidation) {
-      clearReadCache()
+    const method = init?.method?.toUpperCase() ?? 'GET'
+    if (method !== 'GET' && method !== 'HEAD' && !init?.skipCacheInvalidation) {
+      invalidateAfterWrite(path, init?.body)
     }
 
     if (response.status === 204) {
       return undefined as T
     }
 
-    const data = (await response.json()) as T
-
-    if (cacheable && generation === cacheGeneration) {
-      writeCached(cacheKey, data)
+    try {
+      return (await response.json()) as T
+    } catch (error) {
+      if (controller.signal.aborted) throw error
+      throw new ApiError(response.status, '服务暂未就绪，请稍后重试。', 'invalid-response')
     }
-
-    return data
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      if (timedOut && !externalSignal?.aborted) {
-        throw new ApiError(0, '请求超时，请检查网络后重试。')
-      }
-
-      throw error
+    if (timedOut && !externalSignal?.aborted) {
+      throw new ApiError(0, '请求超时，请检查网络后重试。', 'timeout')
     }
 
     throw error
@@ -177,145 +315,17 @@ async function performRequest<T>(path: string, init?: ApiRequestInit, skipCacheR
   }
 }
 
-const PendingPrefix = 'lifeup.pending.'
-
-export interface PendingMutation {
-  requestId: string
-  path: string
-  method: string
-  body: string
-}
-
-export const pendingMutationCount = ref(0)
-const inFlightMutations = new Map<string, number>()
-
-export function readPendingMutations(): PendingMutation[] {
-  const result: PendingMutation[] = []
-
-  try {
-    const keys: string[] = []
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index)
-      if (key?.startsWith(PendingPrefix)) {
-        keys.push(key)
-      }
-    }
-
-    for (const key of keys) {
-      const raw = localStorage.getItem(key)
-      if (!raw) continue
-
-      try {
-        const parsed = JSON.parse(raw) as PendingMutation
-        if (parsed && typeof parsed.requestId === 'string' && typeof parsed.path === 'string') {
-          result.push(parsed)
-        } else {
-          localStorage.removeItem(key)
-        }
-      } catch {
-        localStorage.removeItem(key)
-      }
-    }
-  } catch {
-    // Ignore storage read errors in restricted browsing contexts.
-  }
-
-  pendingMutationCount.value = result.filter((request) => !inFlightMutations.has(request.requestId)).length
-  return result
-}
-
-function remember(request: PendingMutation): void {
-  try {
-    localStorage.setItem(`${PendingPrefix}${request.requestId}`, JSON.stringify(request))
-    readPendingMutations()
-  } catch {
-    throw new ApiError(0, '无法保存待核实记录，请检查浏览器存储后重试。')
-  }
-}
-
-function forget(requestId: string): void {
-  try {
-    localStorage.removeItem(`${PendingPrefix}${requestId}`)
-  } catch {
-    // Ignore storage removal errors.
-  }
-  readPendingMutations()
-}
-
-export async function lookupMutation<T>(requestId: string): Promise<T> {
-  const receipt = await readOnlyRequest<{ result: T }>(`/api/ledger/requests/${requestId}`)
-  return receipt.result
-}
-
-export async function recoverMutation(request: PendingMutation, retry: boolean): Promise<unknown> {
-  try {
-    const result = await lookupMutation(request.requestId)
-    forget(request.requestId)
-    clearReadCache()
-    return result
-  } catch (error) {
-    if (retry && error instanceof ApiError && error.status === 404) {
-      const result = await apiRequest(request.path, { method: request.method, body: request.body })
-      clearReadCache()
-      return result
-    }
-
-    throw error
-  }
-}
+export const activeWriteCount = ref(0)
 
 export async function apiRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
-  const body = typeof init?.body === 'string' ? init.body : undefined
   const method = init?.method?.toUpperCase() ?? 'GET'
-  let parsed: { requestId?: string; change?: { requestId?: string } } | undefined
-  if (body) {
-    try {
-      parsed = JSON.parse(body) as { requestId?: string; change?: { requestId?: string } }
-    } catch {
-      parsed = undefined
-    }
-  }
-  const requestId = method !== 'GET' ? (parsed?.requestId ?? parsed?.change?.requestId) : undefined
+  if (method === 'GET' || method === 'HEAD') return readOnlyRequest<T>(path, init)
 
-  if (!requestId) {
-    return readOnlyRequest<T>(path, init)
-  }
-
-  const pending = readPendingMutations()
-  const original = pending.find((request) => request.requestId === requestId)
-
-  if (pending.some((request) => request.requestId !== requestId)
-    || (original && (original.path !== path || original.body !== body || original.method !== method))) {
-    throw new ApiError(0, '上次保存结果待核实，请先在顶部查询结果或重试原请求。')
-  }
-
-  inFlightMutations.set(requestId, (inFlightMutations.get(requestId) ?? 0) + 1)
+  activeWriteCount.value++
   try {
-    remember({ requestId, path, method, body: body! })
-    try {
-      const result = await readOnlyRequest<T>(path, init)
-      forget(requestId)
-      return result
-    } catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-        forget(requestId)
-        throw error
-      }
-
-      try {
-        const result = await lookupMutation<T>(requestId)
-        forget(requestId)
-        clearReadCache()
-        return result
-      } catch {
-        throw new ApiError(0, '保存结果待核实，原内容已保留；请查询结果或重试原请求，勿重新记账。')
-      }
-    }
+    return await readOnlyRequest<T>(path, init)
   } finally {
-    const remaining = (inFlightMutations.get(requestId) ?? 1) - 1
-    if (remaining) inFlightMutations.set(requestId, remaining)
-    else inFlightMutations.delete(requestId)
-    readPendingMutations()
+    activeWriteCount.value--
   }
 }
 

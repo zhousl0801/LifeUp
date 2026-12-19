@@ -1,0 +1,1 @@
+var e=[`餐饮`,`购物`,`日用`,`交通`,`居家`,`服饰`,`娱乐`,`通讯`,`医疗`,`学习`,`运动`,`旅行`,`宠物`,`人情`,`其他`],t=[`工资`,`奖金`,`其他收入`];function n(n){return n===`income`?t:e}var r;function i(e){r=e}function a(){let e=r;return r=void 0,e}export{n as a,t as i,a as n,e as r,i as t};

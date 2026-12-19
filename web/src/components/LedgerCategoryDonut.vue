@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { computed, ref } from 'vue'
 import type { ECharts } from 'echarts/core'
 import type { EChartsOption } from 'echarts'
+import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
+import { isReducedMotion } from '../composables/useReducedMotion'
 import { formatMoney } from '../utils/format'
 import { chartTheme } from '../utils/chartTheme'
+import { activePreset, resolvedTheme } from '../utils/theme'
 
 export interface DonutSlice {
   category: string
@@ -13,6 +17,7 @@ export interface DonutSlice {
   color: string
 }
 
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const props = defineProps<{
   slices: DonutSlice[]
   total: number
@@ -42,7 +47,7 @@ const displaySlices = computed(() => {
       category: '其余分类',
       amount: restAmount,
       share: Number(restShare.toFixed(2)),
-      color: '#94A3B8'
+      color: activePreset.value.categoryPalette[resolvedTheme.value].remainder
     }
   ]
 })
@@ -55,13 +60,12 @@ const activeSlice = computed(() =>
 
 function buildOption(): EChartsOption {
   const theme = chartTheme()
-  const animate = !(typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const animate = !isReducedMotion()
 
   return {
     animation: animate,
-    animationDuration: 260,
+    animationDuration: 220,
+    animationEasing: 'cubicOut',
     tooltip: { show: false },
     series: [
       {
@@ -101,7 +105,7 @@ function handleInit(chart: ECharts): void {
   })
 }
 
-useEChart(container, buildOption, {
+const { failed, retry } = useEChart(container, buildOption, {
   watchSources: () => [displaySlices.value, props.activeCategory],
   onInit: handleInit
 })
@@ -109,16 +113,17 @@ useEChart(container, buildOption, {
 
 <template>
   <div class="donut-layout">
-    <div class="donut-stage">
+    <InlineRetry v-if="failed" class="chart-retry" @retry="retry">图表加载失败</InlineRetry>
+    <div v-show="!failed" class="donut-stage">
       <div
         ref="container"
         class="donut-canvas"
         role="img"
-        :aria-label="`${title}构成环形图，合计 ${formatMoney(total)} 元`"
+        :aria-label="amountsMasked ? title + '构成环形图，金额已隐藏' : `${title}构成环形图，合计 ${formatMoney(total)} 元`"
       />
       <div class="donut-center">
         <span>{{ activeSlice ? activeSlice.category : title }}</span>
-        <b>¥{{ formatMoney(activeSlice ? activeSlice.amount : total) }}</b>
+        <b>{{ maskMoney(activeSlice ? activeSlice.amount : total) }}</b>
         <small v-if="activeSlice">{{ activeSlice.share.toFixed(1) }}%</small>
       </div>
     </div>
@@ -214,12 +219,16 @@ useEChart(container, buildOption, {
   width: 100%;
   padding: 5px 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   font-size: var(--text-caption);
   text-align: left;
   transition: background var(--motion-fast) ease;
+}
+
+:global([data-theme="binance"]) .legend-item {
+  border-radius: 10px;
 }
 
 .legend-item:hover:not(:disabled),

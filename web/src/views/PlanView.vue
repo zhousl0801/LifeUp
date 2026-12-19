@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import { navigateBack } from '../utils/navigation'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -17,9 +19,11 @@ import {
 } from '../api/plans'
 import { createFundPosition, fetchFundOverview } from '../api/funds'
 import { fetchSalaryProfile } from '../api/salary'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { useFundSearch } from '../composables/useFundSearch'
+import { isReducedMotion } from '../composables/useReducedMotion'
 import { toast } from '../composables/useMessage'
+import { useUnsavedSheet } from '../composables/useUnsavedSheet'
 import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
 import MoneyAmount from '../components/MoneyAmount.vue'
@@ -50,7 +54,6 @@ import {
 } from '../utils/planFormatting'
 import {
   formatBusinessDate,
-  formatMoney,
   parseAmount,
   sumAmounts,
   todayInBusinessTimeZone
@@ -68,10 +71,11 @@ import type {
   TradingDay
 } from '../types/plan'
 
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const router = useRouter()
 const route = useRoute()
 const today = todayInBusinessTimeZone()
-const overview = ref<PlanOverview | null>(null)
+const overview = ref<PlanOverview | null>(readCachedSnapshot<PlanOverview>('/api/ledger/plans') ?? null)
 const positions = ref<FundPosition[]>([])
 const positionsLoading = ref(false)
 const positionsError = ref('')
@@ -85,7 +89,9 @@ const formError = ref('')
 const busyAction = ref('')
 const busyKind = ref('')
 const pendingPlanRemoval = ref<AutoPlan | null>(null)
+const pendingSkipOccurrence = ref<PlanOccurrence | null>(null)
 const isDeletingPlan = ref(false)
+const formSession = ref(0)
 const calendarYear = ref(Number(today.slice(0, 4)))
 const calendarMonth = ref(Number(today.slice(5, 7)))
 const calendarDays = ref<TradingDay[]>([])
@@ -131,6 +137,31 @@ const {
   resetFundSearch: clearSearchState
 } = useFundSearch()
 const selectedFundTarget = ref<FundSearchResult | null>(null)
+
+const { discardOpen, requestClose, resolveDiscard } = useUnsavedSheet(
+  () => String(formSession.value),
+  () => sheetOpen.value,
+  () => isSaving.value,
+  () => ({ ...form, selectedFundCode: selectedFundTarget.value?.code ?? '' }),
+  closeSheet
+)
+
+const planFormNote = computed(() => {
+  switch (form.type) {
+    case 'salaryIncome':
+      return '到期自动记一笔工资收入，同步增加可用现金（不向银行发指令）。'
+    case 'bonusIncome':
+      return '到期自动记一笔年终奖收入，同步增加可用现金。'
+    case 'providentDeposit':
+      return '到期自动增加公积金余额，不影响日常收支。'
+    case 'providentWithdrawal':
+      return '到期自动从公积金转入可用现金，不计入日常收入。'
+    case 'fundSip':
+      return '到期在 LifeUp 记一笔买入并扣减现金，净值公布后自动确认份额（请另行在基金平台实际定投）。'
+    default:
+      return ''
+  }
+})
 
 const fundChoices = computed(() => {
   const choices = new Map<string, FundPosition & { sourceIds: string[] }>()
@@ -379,21 +410,19 @@ async function load(): Promise<void> {
   errorMessage.value = ''
 
   try {
-    const [planOverview, profileResult] = await Promise.all([
-      fetchPlanOverview(),
-      fetchSalaryProfile().catch(() => null)
+    await Promise.all([
+      fetchPlanOverview().then(data => { overview.value = data }),
+      fetchSalaryProfile().then(data => { salaryProfile.value = data.profile }).catch(() => {}),
+      loadOccurrences()
     ])
-    overview.value = planOverview
-    salaryProfile.value = profileResult ? profileResult.profile : salaryProfile.value
-    await loadOccurrences()
   } catch (error) {
-    overview.value = null
-
     if (error instanceof ApiError && error.status === 404) {
+      overview.value = null
       await router.replace({ name: 'setup' })
       return
     }
 
+    if (overview.value) return
     errorMessage.value = getApiErrorMessage(error, '自动记账计划加载失败，请重试。')
   } finally {
     isLoading.value = false
@@ -466,10 +495,16 @@ function goOccurrencePage(page: number): void {
 
   if (target !== occurrencePage.value) {
     void loadOccurrences(target).then(() => {
-      occurrenceSection.value?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+      occurrenceSection.value?.scrollIntoView?.({
+        block: 'start',
+        behavior: isReducedMotion() ? 'auto' : 'smooth'
+      })
     })
   }
 }
+
+let planRequestId = createRequestId()
+let positionRequestId = createRequestId()
 
 function openNew(type: PlanType = 'salaryIncome'): void {
   editingPlan.value = null
@@ -488,6 +523,9 @@ function openNew(type: PlanType = 'salaryIncome'): void {
   form.startDate = today
   form.fundPositionId = ''
   resetFundSearch()
+  planRequestId = createRequestId()
+  positionRequestId = createRequestId()
+  formSession.value++
   sheetOpen.value = true
 
   if (type === 'fundSip') {
@@ -512,6 +550,9 @@ function openEdit(plan: AutoPlan): void {
   form.startDate = plan.startDate
   form.fundPositionId = plan.fundPositionId ?? ''
   resetFundSearch()
+  planRequestId = createRequestId()
+  positionRequestId = createRequestId()
+  formSession.value++
   sheetOpen.value = true
 
   if (plan.type === 'fundSip') {
@@ -571,7 +612,7 @@ async function submit(): Promise<void> {
     startDate: form.startDate,
     fundPositionId: null,
     fundTarget,
-    requestId: createRequestId(),
+    requestId: planRequestId,
     expectedVersion: editingPlan.value?.version ?? null
   }
 
@@ -593,7 +634,7 @@ async function submit(): Promise<void> {
     sheetOpen.value = false
     await load()
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '保存计划失败，请重试。')
+    toast.error(getApiErrorMessage(error, '保存计划失败，请重试。'))
   } finally {
     isSaving.value = false
   }
@@ -605,6 +646,9 @@ function resetFundSearch(): void {
 }
 
 function chooseFundTarget(result: FundSearchResult): void {
+  if (selectedFundTarget.value?.code !== result.code || selectedFundTarget.value?.shareClass !== result.shareClass) {
+    positionRequestId = createRequestId()
+  }
   selectedFundTarget.value = result
   form.fundPositionId = ''
   clearSearchState()
@@ -649,7 +693,7 @@ async function ensurePositionForTarget(target: FundSearchResult): Promise<void> 
     shares: 0,
     cost: 0,
     note: '定投计划自动建立',
-    requestId: createRequestId(),
+    requestId: positionRequestId,
     holdingDate: today,
     confirmationDelayDays: target.confirmationDelayDays
   })
@@ -673,7 +717,7 @@ async function togglePlan(plan: AutoPlan): Promise<void> {
 
     await load()
   } catch (error) {
-    actionError.value = getApiErrorMessage(error, '操作失败，请重试。')
+    toast.error(getApiErrorMessage(error, '操作失败，请重试。'))
   } finally {
     busyAction.value = ''
     busyKind.value = ''
@@ -700,10 +744,21 @@ async function confirmPlanRemoval(): Promise<void> {
     toast.success('计划已删除')
     await load()
   } catch (error) {
-    actionError.value = getApiErrorMessage(error, '删除计划失败，请重试。')
+    toast.error(getApiErrorMessage(error, '删除计划失败，请重试。'))
   } finally {
     isDeletingPlan.value = false
   }
+}
+
+function requestSkipOccurrence(occurrence: PlanOccurrence): void {
+  pendingSkipOccurrence.value = occurrence
+}
+
+async function confirmSkipOccurrence(): Promise<void> {
+  const occurrence = pendingSkipOccurrence.value
+  if (!occurrence || busyAction.value) return
+  pendingSkipOccurrence.value = null
+  await handleOccurrence(occurrence.id, 'skip')
 }
 
 async function handleOccurrence(occurrenceId: string, action: 'retry' | 'skip'): Promise<void> {
@@ -722,7 +777,7 @@ async function handleOccurrence(occurrenceId: string, action: 'retry' | 'skip'):
 
     await load()
   } catch (error) {
-    actionError.value = getApiErrorMessage(error, '操作失败，请重试。')
+    toast.error(getApiErrorMessage(error, '操作失败，请重试。'))
   } finally {
     busyAction.value = ''
     busyKind.value = ''
@@ -743,7 +798,7 @@ async function recordCurrentOccurrence(occurrenceId: string): Promise<void> {
     }
     await load()
   } catch (error) {
-    actionError.value = getApiErrorMessage(error, '补记本期失败，请重试。')
+    toast.error(getApiErrorMessage(error, '补记本期失败，请重试。'))
   } finally {
     busyAction.value = ''
     busyKind.value = ''
@@ -761,7 +816,7 @@ async function runNow(): Promise<void> {
     else toast.success(result.completed > 0 ? `已执行 ${result.completed} 项计划` : '执行完成')
     await load()
   } catch (error) {
-    actionError.value = getApiErrorMessage(error, '立即执行失败，请重试。')
+    toast.error(getApiErrorMessage(error, '立即执行失败，请重试。'))
   } finally {
     busyAction.value = ''
     busyKind.value = ''
@@ -840,10 +895,10 @@ function goBack(): void {
 
 <template>
   <main class="page plan-page with-nav">
-    <GoalTabs />
     <header class="plan-header">
       <BackButton @back="goBack" />
       <h1>自动记账</h1>
+      <AmountVisibilityButton />
       <button
         type="button"
         class="header-action"
@@ -855,6 +910,7 @@ function goBack(): void {
         <AppIcon name="refresh" :class="{ spinning: busyAction === 'run' }" />
       </button>
     </header>
+    <GoalTabs />
 
     <LoadingState v-if="isLoading && !overview" variant="card" label="正在读取自动计划" />
     <LoadingState v-if="isLoading && !overview" variant="list" :rows="3" label="正在读取计划列表" />
@@ -888,7 +944,7 @@ function goBack(): void {
             <span class="group-icon"><AppIcon :name="group.icon" /></span>
             <span class="group-heading">
               <span class="group-title">{{ group.title }}</span>
-              <span class="group-summary">{{ group.summary }}</span>
+              <span class="group-summary">{{ amountsMasked ? group.plans.length + ' 个计划' : group.summary }}</span>
             </span>
             <span class="group-chevron" :class="{ open: isGroupExpanded(group.key) }" aria-hidden="true">⌄</span>
           </button>
@@ -901,7 +957,8 @@ function goBack(): void {
           >＋ 新增</button>
         </header>
 
-        <div v-if="isGroupExpanded(group.key)" class="plan-group-body">
+        <Transition name="collapse-reveal">
+          <div v-if="isGroupExpanded(group.key)" class="plan-group-body">
           <template v-if="group.key === 'fund'">
             <div v-if="fundPlanGroups.length" class="fund-plan-list">
               <article
@@ -922,7 +979,7 @@ function goBack(): void {
                     </span>
                     <span class="fund-summary-amount">
                       <template v-if="fund.activeCount">
-                        <b>¥{{ formatMoney(fund.activeAmount) }}</b>
+                        <b>{{ maskMoney(fund.activeAmount) }}</b>
                         <small>每期</small>
                       </template>
                       <small v-else class="paused-label">已暂停</small>
@@ -938,7 +995,7 @@ function goBack(): void {
                       <span class="share-badge">{{ shareClassLabel(plan) }}</span>
                       <div class="fund-row-main">
                         <div class="fund-row-head">
-                          <b>¥{{ formatMoney(plan.amount) }}</b>
+                          <b>{{ maskMoney(plan.amount) }}</b>
                           <span class="fund-row-actions">
                             <button type="button" class="link-button" @click="openEdit(plan)">编辑</button>
                             <span class="action-sep" aria-hidden="true" />
@@ -960,7 +1017,7 @@ function goBack(): void {
                         <small>
                           <template v-if="fundCode(plan)">{{ fundCode(plan) }} · </template>
                           {{ scheduleText(plan) }} · {{ nextDueText(plan) }}
-                          <template v-if="(plan.fee ?? 0) > 0"> · 含申购费 ¥{{ formatMoney(plan.fee ?? 0) }}</template>
+                          <template v-if="(plan.fee ?? 0) > 0"> · 含申购费 {{ maskMoney(plan.fee ?? 0) }}</template>
                         </small>
                       </div>
                     </div>
@@ -977,7 +1034,7 @@ function goBack(): void {
                   </header>
                   <p class="plan-meta">
                     开始 {{ formatBusinessDate(fund.single.startDate) }}
-                    <template v-if="(fund.single.fee ?? 0) > 0"> · 含申购费 ¥{{ formatMoney(fund.single.fee ?? 0) }}</template>
+                    <template v-if="(fund.single.fee ?? 0) > 0"> · 含申购费 {{ maskMoney(fund.single.fee ?? 0) }}</template>
                   </p>
                   <footer class="plan-card-foot">
                     <span class="plan-foot-note">{{ nextDueText(fund.single) }}</span>
@@ -1051,7 +1108,8 @@ function goBack(): void {
               </footer>
             </article>
           </template>
-        </div>
+          </div>
+        </Transition>
       </section>
 
       <template v-if="actionable.length">
@@ -1060,40 +1118,51 @@ function goBack(): void {
           <span class="meta">{{ actionable.length }} 笔</span>
         </div>
         <section class="occurrence-list">
-          <article v-for="occurrence in actionable" :key="occurrence.id" class="occurrence-card">
-            <div>
-              <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
-              <small>
-                {{ occurrence.dueDate }} · ¥{{ formatMoney(occurrence.amount) }} ·
-                <span :class="statusClass(occurrence.status)">{{ statusLabel(occurrence.status) }}</span>
-              </small>
-              <small v-if="occurrence.errorMessage" class="occurrence-error">{{ occurrence.errorMessage }}</small>
+          <article v-for="occurrence in actionable" :key="occurrence.id" class="occurrence-card occurrence-card--actionable">
+            <div class="occurrence-head-row">
+              <div class="occurrence-title-col">
+                <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
+                <div class="occurrence-meta-row">
+                  <span class="occurrence-date">{{ occurrence.dueDate }}</span>
+                  <span class="occurrence-status-pill" :class="statusClass(occurrence.status)">
+                    {{ statusLabel(occurrence.status) }}
+                  </span>
+                </div>
+              </div>
+              <b class="occurrence-amount">{{ maskMoney(occurrence.amount) }}</b>
             </div>
+            <p
+              v-if="occurrence.errorMessage"
+              class="occurrence-error-box"
+              :class="statusClass(occurrence.status)"
+            >
+              {{ occurrence.errorMessage }}
+            </p>
             <div class="occurrence-actions">
               <LoadingButton
-                class="small-button"
+                class="small-button primary-small"
                 :loading="busyAction === occurrence.id && busyKind === 'record'"
                 loading-label="补记中…"
                 @click="recordCurrentOccurrence(occurrence.id)"
               >
-                补记本期
+                现在补记
               </LoadingButton>
               <LoadingButton
                 class="small-button"
                 :loading="busyAction === occurrence.id && busyKind === 'retry'"
-                loading-label="排队中…"
+                loading-label="重试中…"
                 @click="handleOccurrence(occurrence.id, 'retry')"
               >
-                重新排队
+                稍后自动再试
               </LoadingButton>
-              <LoadingButton
-                class="small-button"
-                :loading="busyAction === occurrence.id && busyKind === 'skip'"
-                loading-label="跳过中…"
-                @click="handleOccurrence(occurrence.id, 'skip')"
+              <button
+                type="button"
+                class="link-button occurrence-skip-btn"
+                :disabled="busyAction === occurrence.id"
+                @click="requestSkipOccurrence(occurrence)"
               >
-                跳过
-              </LoadingButton>
+                跳过本期
+              </button>
             </div>
           </article>
         </section>
@@ -1123,47 +1192,49 @@ function goBack(): void {
           <span class="section-chevron" :class="{ open: occurrencesExpanded }" aria-hidden="true">⌄</span>
         </span>
       </button>
-      <template v-if="occurrencesExpanded">
-        <div v-if="occurrenceError" class="occurrence-state">
-          <span>{{ occurrenceError }}</span>
-          <LoadingButton class="text-button" :loading="occurrenceLoading" loading-label="加载中…" @click="loadOccurrences()">重试</LoadingButton>
+      <Transition name="collapse-reveal">
+        <div v-if="occurrencesExpanded" class="occurrence-panel">
+          <div v-if="occurrenceError" class="occurrence-state">
+            <span>{{ occurrenceError }}</span>
+            <LoadingButton class="text-button" :loading="occurrenceLoading" loading-label="加载中…" @click="loadOccurrences()">重试</LoadingButton>
+          </div>
+          <template v-else>
+            <section
+              v-if="occurrenceItems.length"
+              class="occurrence-list"
+              :class="{ 'is-loading': occurrenceLoading }"
+            >
+              <article v-for="occurrence in occurrenceItems" :key="occurrence.id" class="occurrence-card">
+                <div>
+                  <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
+                  <small>
+                    {{ occurrence.dueDate }} {{ occurrence.dueTime.slice(0, 5) }} · {{ maskMoney(occurrence.amount) }} ·
+                    <span :class="statusClass(occurrence.status)">{{ statusLabel(occurrence.status) }}</span>
+                  </small>
+                  <small v-if="occurrence.errorMessage" class="occurrence-error">{{ occurrence.errorMessage }}</small>
+                </div>
+              </article>
+            </section>
+            <LoadingState v-else-if="occurrenceLoading" variant="list" :rows="3" compact label="正在读取执行记录" />
+            <p v-else class="summary-note">还没有执行记录。</p>
+            <nav v-if="occurrenceTotal > occurrencePageSize" class="occurrence-pagination" aria-label="执行记录分页">
+              <button
+                type="button"
+                class="pagination-button"
+                :disabled="occurrencePage <= 1 || occurrenceLoading"
+                @click="goOccurrencePage(occurrencePage - 1)"
+              >上一页</button>
+              <span class="pagination-status">第 {{ occurrencePage }} / {{ occurrenceTotalPages }} 页</span>
+              <button
+                type="button"
+                class="pagination-button"
+                :disabled="occurrencePage >= occurrenceTotalPages || occurrenceLoading"
+                @click="goOccurrencePage(occurrencePage + 1)"
+              >下一页</button>
+            </nav>
+          </template>
         </div>
-        <template v-else>
-          <section
-            v-if="occurrenceItems.length"
-            class="occurrence-list"
-            :class="{ 'is-loading': occurrenceLoading }"
-          >
-            <article v-for="occurrence in occurrenceItems" :key="occurrence.id" class="occurrence-card">
-              <div>
-                <strong>{{ planDisplayName(occurrence.planId, occurrence.planName) }}</strong>
-                <small>
-                  {{ occurrence.dueDate }} {{ occurrence.dueTime.slice(0, 5) }} · ¥{{ formatMoney(occurrence.amount) }} ·
-                  <span :class="statusClass(occurrence.status)">{{ statusLabel(occurrence.status) }}</span>
-                </small>
-                <small v-if="occurrence.errorMessage" class="occurrence-error">{{ occurrence.errorMessage }}</small>
-              </div>
-            </article>
-          </section>
-          <LoadingState v-else-if="occurrenceLoading" variant="list" :rows="3" compact label="正在读取执行记录" />
-          <p v-else class="summary-note">还没有执行记录。</p>
-          <nav v-if="occurrenceTotal > occurrencePageSize" class="occurrence-pagination" aria-label="执行记录分页">
-            <button
-              type="button"
-              class="pagination-button"
-              :disabled="occurrencePage <= 1 || occurrenceLoading"
-              @click="goOccurrencePage(occurrencePage - 1)"
-            >上一页</button>
-            <span class="pagination-status">第 {{ occurrencePage }} / {{ occurrenceTotalPages }} 页</span>
-            <button
-              type="button"
-              class="pagination-button"
-              :disabled="occurrencePage >= occurrenceTotalPages || occurrenceLoading"
-              @click="goOccurrencePage(occurrencePage + 1)"
-            >下一页</button>
-          </nav>
-        </template>
-      </template>
+      </Transition>
     </template>
 
     <BottomSheet
@@ -1171,7 +1242,7 @@ function goBack(): void {
       :title="sheetTitle"
       subtitle="保存只影响尚未发生的期次"
       :close-disabled="isSaving"
-      @close="closeSheet"
+      @close="requestClose"
     >
       <form class="form-stack" @submit.prevent="submit">
         <label v-if="showTypeField" class="form-field">
@@ -1195,7 +1266,7 @@ function goBack(): void {
         </label>
         <div v-else class="form-field readonly-field">
           <span>每期金额（元）</span>
-          <b>¥{{ formatMoney(editingPlan?.amount ?? 0) }}</b>
+          <b>{{ maskMoney(editingPlan?.amount ?? 0) }}</b>
           <small>金额由工资档案管理，请到「我的 → 个人信息」修改。</small>
         </div>
 
@@ -1221,7 +1292,7 @@ function goBack(): void {
           <small v-if="!fundChoices.length">还没有基金持仓，可在下面搜索基金直接建立定投。</small>
         </label>
 
-        <label v-if="form.type === 'fundSip'" class="form-field">
+        <label v-if="form.type === 'fundSip'" class="form-field form-field--stacked">
           <span>搜索基金（未持有也可直接定投）</span>
           <div v-if="selectedFundTarget" class="fund-selected">
             <div>
@@ -1281,14 +1352,19 @@ function goBack(): void {
           </select>
         </label>
 
-        <label v-if="form.type === 'fundSip' && form.cycle === 'tradingDay'" class="form-field">
-          <span>交易日范围</span>
-          <select v-model="form.tradingScope">
-            <option value="china">中国交易日</option>
-            <option value="threeMarkets">三地交易日（中、美、港均开市）</option>
-          </select>
-          <small>默认按基金是否 QDII 选择：QDII 用三地交易日，境内基金用中国交易日。</small>
-        </label>
+        <details v-if="form.type === 'fundSip' && form.cycle === 'tradingDay'" class="trading-rule-details">
+          <summary>
+            交易日规则：{{ form.tradingScope === 'china' ? '中国交易日' : '三地交易日（中、美、港均开市）' }}（已自动匹配，点此调整）
+          </summary>
+          <label class="form-field">
+            <span>交易日范围</span>
+            <select v-model="form.tradingScope">
+              <option value="china">中国交易日</option>
+              <option value="threeMarkets">三地交易日（中、美、港均开市）</option>
+            </select>
+            <small>默认按基金是否 QDII 自动匹配：QDII 用三地交易日，境内基金用中国交易日。</small>
+          </label>
+        </details>
 
         <label v-if="form.type !== 'fundSip' || form.cycle === 'monthly'" class="form-field">
           <span>每月日期</span>
@@ -1318,17 +1394,38 @@ function goBack(): void {
         </div>
 
         <p class="form-note">
-          保存不会立即扣款。基金定投到期时扣减账本现金并生成待确认买入，需自行核对实际份额和净值，不向销售平台下单。
+          {{ planFormNote }}
         </p>
         <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
         <div class="form-actions">
-          <button type="button" class="secondary-button" :disabled="isSaving" @click="closeSheet">取消</button>
+          <button type="button" class="secondary-button" :disabled="isSaving" @click="requestClose">取消</button>
           <LoadingButton class="primary-button" type="submit" :loading="isSaving" :disabled="!canSubmit" loading-label="保存中…">
             保存
           </LoadingButton>
         </div>
       </form>
     </BottomSheet>
+    <ConfirmSheet
+      :open="pendingSkipOccurrence !== null"
+      title="跳过这笔自动记账？"
+      :message="pendingSkipOccurrence ? `跳过 ${pendingSkipOccurrence.dueDate} 这笔「${planDisplayName(pendingSkipOccurrence.planId, pendingSkipOccurrence.planName)}」${maskMoney(pendingSkipOccurrence.amount)}？跳过后本期不再记账，无法恢复。` : ''"
+      confirm-label="确认跳过"
+      cancel-label="先保留"
+      danger
+      :busy="Boolean(pendingSkipOccurrence && busyAction === pendingSkipOccurrence.id)"
+      @confirm="confirmSkipOccurrence"
+      @cancel="pendingSkipOccurrence = null"
+    />
+    <ConfirmSheet
+      :open="discardOpen"
+      title="放弃修改？"
+      message="离开后，本次填写的内容会丢失。"
+      confirm-label="放弃修改"
+      cancel-label="继续编辑"
+      danger
+      @confirm="resolveDiscard(true)"
+      @cancel="resolveDiscard(false)"
+    />
     <ConfirmSheet
       :open="pendingPlanRemoval !== null"
       title="删除计划"
@@ -1374,16 +1471,21 @@ function goBack(): void {
   border-radius: 50%;
   background: var(--color-bg-surface);
   color: var(--color-brand);
-  box-shadow: var(--shadow-card);
-  transition: background var(--motion-fast) ease, transform var(--motion-fast) ease;
+  box-shadow: var(--shadow-header-button);
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-move);
 }
 
-.header-action:hover:not(:disabled) {
-  background: var(--color-bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .header-action:hover:not(:disabled) {
+    background: var(--color-bg-hover);
+  }
 }
 
 .header-action:active:not(:disabled) {
   transform: scale(.94);
+  transition-duration: var(--motion-press-in);
 }
 
 .header-action:disabled {
@@ -1396,7 +1498,7 @@ function goBack(): void {
 }
 
 .spinning {
-  animation: spin .9s linear infinite;
+  animation: spin var(--motion-busy-cycle) var(--ease-linear) infinite;
 }
 
 @keyframes spin {
@@ -1450,7 +1552,7 @@ function goBack(): void {
   color: var(--color-text-secondary);
   font-size: 0.875rem;
   line-height: 1;
-  transition: transform .15s ease;
+  transition: transform var(--motion-feedback) var(--ease-move);
 }
 
 .section-chevron.open {
@@ -1507,7 +1609,7 @@ function goBack(): void {
   color: var(--color-text-secondary);
   font-size: 0.875rem;
   line-height: 1;
-  transition: transform .15s ease;
+  transition: transform var(--motion-feedback) var(--ease-move);
 }
 
 .group-chevron.open {
@@ -1568,10 +1670,21 @@ function goBack(): void {
   color: var(--color-brand);
   font-size: var(--text-caption);
   font-weight: 700;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-move);
 }
 
-.group-add:hover {
+@media (hover: hover) and (pointer: fine) {
+  .group-add:hover {
+    background: var(--color-brand-soft-hover);
+  }
+}
+
+.group-add:active {
   background: var(--color-brand-soft-hover);
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 .fund-plan-list {
@@ -1680,10 +1793,21 @@ function goBack(): void {
   font-size: var(--text-caption);
   font-weight: 600;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    opacity var(--motion-press-out) var(--ease-move);
 }
 
-.link-button:hover:not(:disabled) {
+@media (hover: hover) and (pointer: fine) {
+  .link-button:hover:not(:disabled) {
+    background: var(--color-brand-soft);
+  }
+}
+
+.link-button:active:not(:disabled) {
   background: var(--color-brand-soft);
+  opacity: 0.8;
+  transition-duration: var(--motion-press-in);
 }
 
 .link-button:disabled {
@@ -1704,10 +1828,20 @@ function goBack(): void {
   font-size: var(--text-caption);
   font-weight: 700;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-move);
 }
 
-.small-button:hover:not(:disabled) {
-  background: var(--color-brand-soft-hover);
+@media (hover: hover) and (pointer: fine) {
+  .small-button:hover:not(:disabled) {
+    background: var(--color-brand-soft-hover);
+  }
+}
+
+.small-button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 .small-button:disabled {
@@ -1733,11 +1867,15 @@ function goBack(): void {
   color: var(--color-text-secondary);
   font-size: 0.875rem;
   content: '⌄';
-  transition: transform .15s ease;
+  transition: transform var(--motion-feedback) var(--ease-move);
 }
 
 .fund-details[open] > summary::after {
   transform: rotate(180deg);
+}
+
+.fund-details[open] > .fund-plan-rows {
+  animation: motion-collapse-in var(--motion-collapse-in) var(--ease-enter);
 }
 
 .fund-summary-copy {
@@ -1870,7 +2008,7 @@ function goBack(): void {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  transition: opacity .15s ease;
+  transition: opacity var(--motion-feedback) var(--ease-move);
 }
 
 .occurrence-list.is-loading {
@@ -1906,6 +2044,20 @@ function goBack(): void {
   font-size: var(--text-caption);
   font-weight: 600;
   box-shadow: var(--shadow-card);
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-move);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pagination-button:hover:not(:disabled) {
+    background: var(--color-bg-hover);
+  }
+}
+
+.pagination-button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 .pagination-button:disabled {
@@ -1922,17 +2074,102 @@ function goBack(): void {
 
 .occurrence-card {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+
+.occurrence-card--actionable {
+  gap: 12px;
+}
+
+.occurrence-head-row {
+  display: flex;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  align-items: flex-start;
-  padding: 16px 18px;
+}
+
+.occurrence-title-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 .occurrence-card strong {
   display: block;
   color: var(--color-text-primary);
-  font-size: var(--text-footnote);
+  font-size: var(--text-subhead);
   font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.occurrence-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.occurrence-date {
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.occurrence-amount {
+  flex: 0 0 auto;
+  color: var(--color-text-primary);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.occurrence-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.occurrence-status-pill.status-failed {
+  background: var(--color-error-bg);
+  color: var(--color-danger);
+}
+
+.occurrence-status-pill.status-waiting {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.occurrence-status-pill.status-pending {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.occurrence-error-box {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-error-bg);
+  color: var(--color-danger);
+  font-size: var(--text-caption);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.occurrence-error-box.status-waiting {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
 }
 
 .occurrence-card small {
@@ -1944,22 +2181,33 @@ function goBack(): void {
 }
 
 .occurrence-card .occurrence-error {
-  color: var(--color-finance-loss);
+  color: var(--color-danger);
 }
 
 .occurrence-actions {
   display: flex;
-  flex: 0 0 auto;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.occurrence-skip-btn {
+  margin-left: auto;
+  color: var(--color-text-secondary);
 }
 
 .status-completed {
   color: var(--color-success);
 }
 
-.status-waiting,
+.status-waiting {
+  color: var(--color-warning);
+}
+
 .status-failed {
-  color: var(--color-finance-loss);
+  color: var(--color-danger);
 }
 
 .status-skipped {
@@ -2010,7 +2258,6 @@ function goBack(): void {
   display: flex;
   flex-direction: column;
   max-height: 240px;
-  margin-top: 6px;
   overflow-y: auto;
   border: 0;
   border-radius: var(--radius-card);
@@ -2096,5 +2343,62 @@ function goBack(): void {
 .readonly-field small {
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
+}
+
+.primary-small {
+  border-color: var(--color-brand);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
+}
+
+.subtle-skip {
+  color: var(--color-text-secondary);
+}
+
+.trading-rule-details {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+}
+
+.trading-rule-details summary {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+.trading-rule-details > .form-field {
+  margin-top: var(--space-2);
+  border-bottom: 0;
+  border-radius: var(--space-3);
+}
+
+.trading-rule-details[open] > .form-field {
+  animation: motion-collapse-in var(--motion-collapse-in) var(--ease-enter);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinning {
+    animation: none;
+  }
+
+  .header-action:active:not(:disabled),
+  .group-add:active,
+  .small-button:active:not(:disabled),
+  .pagination-button:active:not(:disabled) {
+    transform: none;
+  }
+
+  .section-chevron,
+  .group-chevron,
+  .fund-details > summary::after {
+    transition: none;
+  }
+
+  .fund-details[open] > .fund-plan-rows,
+  .trading-rule-details[open] > .form-field {
+    animation: none;
+  }
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useUnsavedSheet } from '../composables/useUnsavedSheet'
 import type { SalaryProfile } from '../types/salary'
 import { formatMoney, parseAmount } from '../utils/format'
 import BottomSheet from './BottomSheet.vue'
@@ -35,6 +36,16 @@ const fields = reactive({
 })
 const errors = reactive<Record<string, string>>({})
 const confirmDisable = ref(false)
+const hasBonus = ref(false)
+const sessionKey = ref(0)
+
+const { discardOpen, requestClose, resolveDiscard } = useUnsavedSheet(
+  () => String(sessionKey.value),
+  () => props.open,
+  () => props.saving,
+  () => ({ ...fields, hasBonus: String(hasBonus.value) }),
+  () => emit('close')
+)
 
 const annualPackage = computed(() => {
   const base = parseAmount(fields.base) ?? 0
@@ -75,9 +86,18 @@ function resetForm(): void {
   fields.payDay = profile
     ? String(profile.payDay)
     : props.prefill.payDay === null ? '15' : String(props.prefill.payDay)
+  hasBonus.value = Boolean(profile && (profile.bonusMonths > 0 || profile.bonusNetAmount > 0))
   clearErrors()
   confirmDisable.value = false
+  sessionKey.value++
 }
+
+watch(hasBonus, (enabled) => {
+  if (!enabled) {
+    delete errors.bonusMonths
+    delete errors.bonusNet
+  }
+})
 
 function clearErrors(): void {
   for (const key of Object.keys(errors)) {
@@ -91,8 +111,8 @@ function validate(): boolean {
   const base = parseAmount(fields.base)
   const net = parseAmount(fields.net)
   const provident = parseAmount(fields.provident)
-  const bonusMonths = parseAmount(fields.bonusMonths)
-  const bonusNet = parseAmount(fields.bonusNet)
+  const bonusMonths = hasBonus.value ? parseAmount(fields.bonusMonths) : 0
+  const bonusNet = hasBonus.value ? parseAmount(fields.bonusNet) : 0
   const payout = Number(fields.payout)
   const payDay = Number(fields.payDay)
 
@@ -108,14 +128,16 @@ function validate(): boolean {
     errors.provident = '公积金不能为负。'
   }
 
-  if (bonusMonths === null || bonusMonths < 0 || bonusMonths > 24) {
-    errors.bonusMonths = '年终奖月数需在 0 到 24 之间。'
-  }
+  if (hasBonus.value) {
+    if (bonusMonths === null || bonusMonths < 0 || bonusMonths > 24) {
+      errors.bonusMonths = '年终奖月数需在 0 到 24 之间。'
+    }
 
-  if (bonusNet === null || bonusNet < 0) {
-    errors.bonusNet = '年终奖到手不能为负。'
-  } else if ((bonusMonths ?? 0) > 0 && bonusNet <= 0) {
-    errors.bonusNet = '填写月数后，年终奖到手必须大于 0。'
+    if (bonusNet === null || bonusNet < 0) {
+      errors.bonusNet = '年终奖到手不能为负。'
+    } else if ((bonusMonths ?? 0) > 0 && bonusNet <= 0) {
+      errors.bonusNet = '填写月数后，年终奖到手必须大于 0。'
+    }
   }
 
   if (!Number.isInteger(payout) || payout < 1 || payout > 12) {
@@ -138,8 +160,8 @@ function submit(): void {
     baseMonthlySalary: parseAmount(fields.base)!,
     netMonthlySalary: parseAmount(fields.net)!,
     providentMonthly: parseAmount(fields.provident)!,
-    bonusMonths: parseAmount(fields.bonusMonths)!,
-    bonusNetAmount: parseAmount(fields.bonusNet)!,
+    bonusMonths: hasBonus.value ? parseAmount(fields.bonusMonths)! : 0,
+    bonusNetAmount: hasBonus.value ? parseAmount(fields.bonusNet)! : 0,
     bonusPayoutMonth: Number(fields.payout),
     payDay: Number(fields.payDay)
   })
@@ -157,7 +179,7 @@ function confirmDisableProfile(): void {
     title="工资档案"
     subtitle="保存后会同步工资、公积金和年终奖计划，只影响未发生的期次"
     :close-disabled="saving"
-    @close="$emit('close')"
+    @close="requestClose"
   >
     <form class="salary-form" @submit.prevent="submit">
       <div class="salary-field">
@@ -187,36 +209,46 @@ function confirmDisableProfile(): void {
         <small v-else class="hint">和现有公积金缴存计划一致，只填合计。</small>
       </div>
 
-      <div class="salary-pair">
-        <div class="salary-field">
-          <label>
-            <span>年终奖月数</span>
-            <input v-model="fields.bonusMonths" aria-label="年终奖月数" inputmode="decimal" placeholder="0" autocomplete="off" />
-          </label>
-          <small v-if="errors.bonusMonths" class="field-error">{{ errors.bonusMonths }}</small>
-        </div>
-        <div class="salary-field">
-          <label>
-            <span>年终奖到手（元）</span>
-            <input v-model="fields.bonusNet" aria-label="年终奖到手" inputmode="decimal" placeholder="0.00" autocomplete="off" />
-          </label>
-          <small v-if="errors.bonusNet" class="field-error">{{ errors.bonusNet }}</small>
-        </div>
+      <div class="salary-field">
+        <label class="bonus-toggle">
+          <span>有年终奖</span>
+          <input v-model="hasBonus" type="checkbox" aria-label="有年终奖" />
+        </label>
       </div>
 
-      <div class="salary-pair">
+      <template v-if="hasBonus">
+        <div class="salary-pair">
+          <div class="salary-field">
+            <label>
+              <span>年终奖月数</span>
+              <input v-model="fields.bonusMonths" aria-label="年终奖月数" inputmode="decimal" placeholder="0" autocomplete="off" />
+            </label>
+            <small v-if="errors.bonusMonths" class="field-error">{{ errors.bonusMonths }}</small>
+          </div>
+          <div class="salary-field">
+            <label>
+              <span>年终奖到手（元）</span>
+              <input v-model="fields.bonusNet" aria-label="年终奖到手" inputmode="decimal" placeholder="0.00" autocomplete="off" />
+            </label>
+            <small v-if="errors.bonusNet" class="field-error">{{ errors.bonusNet }}</small>
+          </div>
+        </div>
+
         <div class="salary-field">
           <label>
-            <span>发放月</span>
+            <span>年终奖发放月</span>
             <select v-model="fields.payout" aria-label="年终奖发放月">
               <option v-for="month in 12" :key="month" :value="String(month)">{{ month }} 月</option>
             </select>
           </label>
           <small v-if="errors.payout" class="field-error">{{ errors.payout }}</small>
         </div>
+      </template>
+
+      <div class="salary-pair">
         <div class="salary-field">
           <label>
-            <span>发薪日</span>
+            <span>每月发薪日</span>
             <input v-model="fields.payDay" type="text" aria-label="发薪日" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="15" autocomplete="off" />
           </label>
           <small v-if="errors.payDay" class="field-error">{{ errors.payDay }}</small>
@@ -246,13 +278,23 @@ function confirmDisableProfile(): void {
 
     <ConfirmSheet
       :open="confirmDisable"
-      title="停用工资档案？"
-      message="停用后工资、公积金和年终奖计划会保留，金额恢复可手动编辑；已经记下的期次和流水不变。"
-      confirm-label="停用"
+      title="解除工资档案联动？"
+      message="解除后，已生成的工资、公积金和年终奖计划仍会保留并继续运行，金额恢复为可手动编辑；历史流水不变。"
+      confirm-label="解除联动"
       danger
       :busy="saving"
       @confirm="confirmDisableProfile"
       @cancel="confirmDisable = false"
+    />
+    <ConfirmSheet
+      :open="discardOpen"
+      title="放弃修改？"
+      message="离开后，本次填写的内容会丢失。"
+      confirm-label="放弃修改"
+      cancel-label="继续编辑"
+      danger
+      @confirm="resolveDiscard(true)"
+      @cancel="resolveDiscard(false)"
     />
   </BottomSheet>
 </template>
@@ -268,13 +310,14 @@ function confirmDisableProfile(): void {
 .salary-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-height: 46px;
-  padding: 8px 14px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
   min-width: 0;
-  transition: background-color 0.15s ease;
+  transition: background-color var(--motion-feedback) var(--ease-move);
 }
 
 .salary-field:focus-within {
@@ -282,21 +325,21 @@ function confirmDisableProfile(): void {
 }
 
 .salary-form > .salary-field:first-child {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
 }
 
 .salary-field label {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   color: var(--color-text-primary);
   font-size: 0.875rem;
   font-weight: 500;
 }
 
-.salary-field input,
+.salary-field input:not([type='checkbox']),
 .salary-field select {
   appearance: none;
   -webkit-appearance: none;
@@ -331,6 +374,21 @@ function confirmDisableProfile(): void {
   box-shadow: none;
 }
 
+.salary-field label.bonus-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+}
+
+.salary-field label.bonus-toggle input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-brand);
+  cursor: pointer;
+}
+
 .salary-pair {
   display: flex;
   flex-direction: column;
@@ -338,11 +396,10 @@ function confirmDisableProfile(): void {
   min-width: 0;
 }
 
-.salary-form > .salary-pair:last-of-type > .salary-field:last-child {
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+.salary-form > .salary-pair:has(+ .salary-preview) > .salary-field:last-child {
+  border-bottom-left-radius: var(--radius-sheet);
+  border-bottom-right-radius: var(--radius-sheet);
   border-bottom: 0;
-  margin-bottom: 10px;
 }
 
 .salary-pair > * {
@@ -364,10 +421,14 @@ function confirmDisableProfile(): void {
 .salary-preview {
   display: grid;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-top: var(--space-3);
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
+}
+
+:global([data-theme="binance"]) .salary-preview {
+  border-radius: 14px;
 }
 
 .salary-preview > div {
@@ -386,10 +447,17 @@ function confirmDisableProfile(): void {
 .salary-save {
   width: 100%;
   min-height: 52px;
+  margin-top: var(--space-4);
+}
+
+.salary-form > .form-error {
+  margin-top: var(--space-3);
 }
 
 .salary-disable {
-  justify-self: center;
+  align-self: center;
+  min-height: var(--touch-target);
+  margin-top: 10px;
   padding: 8px;
   border: 0;
   background: none;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
+import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
 import { todayInBusinessTimeZone } from '../utils/format'
 import { buildAssetTrend, buildTrendOption, buildTrendPlaceholderOption, trendAmountLabel } from '../utils/trend'
@@ -28,7 +29,7 @@ const chartLabel = computed(() => {
   return `资产趋势图，${props.trend.from} 至 ${props.trend.to}；最新${label} ${trendAmountLabel(latest, props.amountsMasked)}`
 })
 
-useEChart(
+const { loading, failed, retry } = useEChart(
   container,
   () => {
     if (!props.trend || !series.value) {
@@ -52,6 +53,7 @@ useEChart(
       props.amountsMasked
     ],
     resizeOnUpdate: true,
+    deferUntilVisible: true,
     setOptionOpts: { notMerge: false, replaceMerge: ['yAxis'] },
     onInit(chart) {
       chart.on('updateAxisPointer', (event: unknown) => {
@@ -71,10 +73,13 @@ useEChart(
 </script>
 
 <template>
+  <InlineRetry v-if="failed" class="chart-retry" @retry="retry">图表加载失败</InlineRetry>
   <div
+    v-show="!failed"
     ref="container"
     class="trend-chart"
-    :class="{ 'is-hero': variant === 'hero' }"
+    :class="{ 'is-hero': variant === 'hero', 'is-pending': loading }"
+    :aria-busy="loading"
     role="img"
     :aria-label="chartLabel"
   />
@@ -82,11 +87,20 @@ useEChart(
 
 <style scoped>
 .trend-chart {
+  position: relative;
   width: 100%;
   height: 120px;
 }
 
 .trend-chart.is-hero {
-  height: 140px;
+  height: 120px;
+}
+.trend-chart.is-pending::before {
+  position: absolute;
+  inset: 8px 0;
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  pointer-events: none;
+  content: '';
 }
 </style>

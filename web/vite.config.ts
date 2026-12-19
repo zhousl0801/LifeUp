@@ -16,8 +16,8 @@ export default defineConfig({
         id: '/',
         scope: '/',
         prefer_related_applications: false,
-        theme_color: '#F4F6FA',
-        background_color: '#F4F6FA',
+        theme_color: '#FAFAFA',
+        background_color: '#FAFAFA',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',
@@ -43,11 +43,45 @@ export default defineConfig({
         ]
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//]
+        navigateFallbackDenylist: [/^\/api\//],
+        globIgnores: [
+          '**/node_modules/**/*',
+          'assets/emoji_u*.svg',
+          'assets/chartEcharts-*.js'
+        ],
+        runtimeCaching: [{
+          urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.destination === 'image'
+            && /\/assets\/emoji_u[\da-f]+-[\w-]+\.svg$/.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'category-icons',
+            expiration: { maxEntries: 100, maxAgeSeconds: 30 * 24 * 60 * 60 }
+          }
+        }, {
+          urlPattern: ({ request, sameOrigin, url }) => sameOrigin
+            && (request.destination === 'script' || request.destination === 'style')
+            && /\/assets\/[^/]+-[\w-]+\.(?:js|css)$/.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lazy-build-assets',
+            cacheableResponse: { statuses: [200] },
+            expiration: { maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60 }
+          }
+        }]
       }
     })
   ],
   build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{
+            name: 'vue-vendor',
+            test: /[\\/]node_modules[\\/](?:vue|vue-router|pinia|@vue[\\/][^\\/]+)[\\/]/
+          }]
+        }
+      }
+    },
     modulePreload: {
       resolveDependencies: (_filename, dependencies) =>
         dependencies.filter((dependency) => !dependency.includes('chartEcharts'))

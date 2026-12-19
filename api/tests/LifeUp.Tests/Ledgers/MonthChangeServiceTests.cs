@@ -239,6 +239,78 @@ public sealed class MonthChangeServiceTests
         await db.DisposeAsync();
     }
 
+    [Fact]
+    public async Task MonthlyReview_ReplaysClosedMonthAndReflectsBackdatedExpense()
+    {
+        var month = new DateOnly(2026, 9, 1);
+        await using var context = await CreateAsync(month.AddDays(-1));
+        var ledger = await context.Db.Ledgers.SingleAsync();
+        context.Db.LedgerEntries.Add(LedgerEntry.Create(ledger.Id, LedgerEntryKind.Expense, "历史汇总",
+            999m, month, Today, null, LedgerEntrySource.MonthlyImport, Guid.NewGuid(), Now));
+        await context.Db.SaveChangesAsync();
+        await context.Entries.CreateAsync(new CreateLedgerEntryRequest(
+            LedgerEntryKind.Income, "工资", 8000m, Today, null, Guid.NewGuid()), CancellationToken.None);
+
+        var before = await context.MonthChange.GetReviewAsync(month, CancellationToken.None);
+        Assert.NotNull(before);
+        Assert.Equal(month.AddMonths(1).AddDays(-1), before.To);
+        Assert.Equal(new MonthlyReviewDetails(false, true, true), before.Review);
+        Assert.Equal(0m, before.LivingSurplus);
+
+        await context.Entries.CreateAsync(new CreateLedgerEntryRequest(
+            LedgerEntryKind.Expense, "餐饮", 500m, month, null, Guid.NewGuid()), CancellationToken.None);
+        var after = await context.MonthChange.GetReviewAsync(month, CancellationToken.None);
+        Assert.NotNull(after);
+        Assert.Equal(-500m, after.LivingSurplus);
+        Assert.Equal(-500m, after.ComparableChange);
+        Assert.True(after.Review!.HasCashEntries);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            context.MonthChange.GetReviewAsync(month.AddMonths(1), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            context.MonthChange.GetReviewAsync(month.AddMonths(-2), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MonthlyReview_ShowsNewAssetsSeparatelyAndLeavesUnattributableMarketChangeEmpty()
+    {
+        var month = new DateOnly(2026, 9, 1);
+        await using var context = await CreateAsync(month.AddDays(-1), includeProvident: false);
+        await context.Provident.SetOpeningAsync(
+            new ProvidentOpeningRequest(5000m, month, null, Guid.NewGuid()), CancellationToken.None);
+
+        var report = await context.MonthChange.GetReviewAsync(month, CancellationToken.None);
+
+        Assert.NotNull(report);
+        Assert.Equal(5000m, report.AddedRecords);
+        Assert.Equal(0m, report.ComparableChange);
+        Assert.Null(report.MarketValueChange);
+        Assert.False(report.Review!.HasCashEntries);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithdrawalIsNeverInvestmentProfitEvenWhenCoverageChanges(bool existing)
+    {
+        await using var context = await CreateAsync(new DateOnly(2026, 9, 30), includeProvident: existing);
+        if (!existing)
+        {
+            await context.Provident.SetOpeningAsync(
+                new ProvidentOpeningRequest(5000m, new DateOnly(2026, 10, 1), null, Guid.NewGuid()), CancellationToken.None);
+        }
+
+        await context.Provident.WithdrawAsync(new ProvidentWithdrawalRequest(1000m, Today, null, Guid.NewGuid()), CancellationToken.None);
+        var change = await context.MonthChange.GetAsync(CancellationToken.None);
+        Assert.NotNull(change);
+        Assert.Equal(existing ? 0m : 1000m, change.ComparableChange);
+        Assert.Equal(existing ? 0m : 4000m, change.AddedRecords);
+        Assert.Equal(existing ? 0m : (decimal?)null, change.InvestmentProfit);
+        Assert.Equal(change.InvestmentProfit, change.MarketValueChange);
+        Assert.Equal(existing ? 0m : (decimal?)null, change.NetDeposit);
+        Assert.DoesNotContain(change.Notes, note => note.Contains("4,000") || note.Contains("4000"));
+    }
+
     private static async Task<TestContext> CreateAsync(
         DateOnly startDate,
         bool includeProvident = true,

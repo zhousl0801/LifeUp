@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { fetchEntryPeriod } from '../api/entries'
 import { getApiErrorMessage } from '../api/client'
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import type { EntryCategory } from '../types/category'
 import type {
   EntryKind,
@@ -11,6 +13,7 @@ import type {
   EntryStatsPoint,
   LedgerEntry
 } from '../types/entry'
+import { activePreset, resolvedTheme } from '../utils/theme'
 import { groupEntryStats } from '../utils/entryStatsGroups'
 import { formatBusinessDateWithWeekday, formatMoney, sumAmounts } from '../utils/format'
 import BottomSheet from './BottomSheet.vue'
@@ -21,16 +24,7 @@ import LedgerStatsChart, { type StatsChartMode } from './LedgerStatsChart.vue'
 import LoadingState from './LoadingState.vue'
 import MoneyAmount from './MoneyAmount.vue'
 
-const palette = [
-  '#4F46E5',
-  '#0EA5E9',
-  '#10B981',
-  '#F59E0B',
-  '#EC4899',
-  '#8B5CF6',
-  '#14B8A6',
-  '#F97316'
-]
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 
 const props = defineProps<{
   stats: EntryStats
@@ -55,6 +49,18 @@ const emit = defineEmits<{
 const selectedPoint = ref<EntryStatsPoint | null>(null)
 const activeCategory = ref<string | null>(null)
 const expandedGroup = ref<string | null>(null)
+const modeTrackRef = useTemplateRef<HTMLElement>('modeTrack')
+const groupSwitchRef = useTemplateRef<HTMLElement>('groupSwitch')
+const sheetSortRef = useTemplateRef<HTMLElement>('sheetSort')
+
+const { ready: modePillReady, animated: modePillAnimated, indicatorStyle: modePillStyle } = useSlidingIndicator(
+  modeTrackRef,
+  () => props.mode
+)
+const { ready: groupPillReady, animated: groupPillAnimated, indicatorStyle: groupPillStyle } = useSlidingIndicator(
+  groupSwitchRef,
+  () => props.byGroup
+)
 
 interface SheetContext {
   title: string
@@ -68,6 +74,11 @@ interface SheetContext {
 const sheetOpen = ref(false)
 const sheetContext = ref<SheetContext | null>(null)
 const sheetSort = ref<'amountDesc' | 'dateDesc'>('amountDesc')
+const { ready: sortPillReady, animated: sortPillAnimated, indicatorStyle: sortPillStyle } = useSlidingIndicator(
+  sheetSortRef,
+  sheetSort,
+  { watchExtra: sheetOpen }
+)
 const sheetEntries = ref<LedgerEntry[]>([])
 const sheetTotalCount = ref(0)
 const sheetLoading = ref(false)
@@ -106,17 +117,18 @@ const statsCategories = computed<EntryStatsCategory[]>(() => {
     : groupEntryStats(leafCategories.value, props.categories, categoryKind.value)
 })
 
-const categoryColors = computed(() => new Map(
-  statsCategories.value.map((item, index) => [item.category, palette[index % palette.length]!])
-))
-
-const donutSlices = computed<DonutSlice[]>(() =>
-  statsCategories.value.map((item) => ({
+const categoryPalette = computed(() => activePreset.value.categoryPalette[resolvedTheme.value])
+const donutSlices = computed<DonutSlice[]>(() => {
+  const { series } = categoryPalette.value
+  return statsCategories.value.map((item, index) => ({
     category: item.category,
     amount: item.amount,
     share: item.share,
-    color: categoryColors.value.get(item.category) ?? palette[0]!
+    color: series[index % series.length]!
   }))
+})
+const categoryColors = computed(() =>
+  new Map(donutSlices.value.map(({ category, color }) => [category, color]))
 )
 
 const childrenByGroup = computed(() => {
@@ -372,7 +384,14 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   <div class="stats-stack" :class="{ refreshing: loading }">
     <!-- ① 收支结余总览卡 -->
     <section class="stats-card stats-panel">
-      <div class="mode-tabs" role="tablist" aria-label="图表视角">
+      <div ref="modeTrack" class="mode-tabs" :class="{ 'has-pill': modePillReady }" role="tablist" aria-label="图表视角">
+        <span
+          v-if="modePillReady"
+          class="mode-pill"
+          :class="{ 'is-animated': modePillAnimated }"
+          :style="modePillStyle"
+          aria-hidden="true"
+        />
         <button type="button" role="tab" :aria-selected="mode === 'expense'" :class="{ active: mode === 'expense' }" @click="emit('update:mode', 'expense')">支出</button>
         <button type="button" role="tab" :aria-selected="mode === 'income'" :class="{ active: mode === 'income' }" @click="emit('update:mode', 'income')">收入</button>
         <button type="button" role="tab" :aria-selected="mode === 'balance'" :class="{ active: mode === 'balance' }" @click="emit('update:mode', 'balance')">结余</button>
@@ -383,14 +402,14 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
           <span class="hero-metric-label">
             {{ periodLabel }}{{ mode === 'income' ? '收入' : mode === 'balance' ? '结余' : '支出' }}
           </span>
-          <span v-if="comparisonBadge" class="delta-pill" :class="`tone-${comparisonBadge.tone}`">
+          <span v-if="comparisonBadge && !amountsMasked" class="delta-pill" :class="`tone-${comparisonBadge.tone}`">
             {{ comparisonBadge.text }}
           </span>
         </div>
 
-        <strong class="hero-metric-value" :class="{ income: mode === 'income' || (mode === 'balance' && surplus > 0), negative: mode === 'balance' && surplus < 0 }">
-          <template v-if="mode === 'balance' && surplus > 0">+</template>
-          <template v-else-if="mode === 'balance' && surplus < 0">−</template>
+        <strong class="hero-metric-value" :class="{ income: mode === 'income' || (!amountsMasked && mode === 'balance' && surplus > 0), negative: !amountsMasked && mode === 'balance' && surplus < 0 }">
+          <template v-if="!amountsMasked && mode === 'balance' && surplus > 0">+</template>
+          <template v-else-if="!amountsMasked && mode === 'balance' && surplus < 0">−</template>
           <MoneyAmount :value="Math.abs(activeTotal)" />
         </strong>
 
@@ -400,7 +419,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
             覆盖 {{ stats.coveredDays }} 天
           </template>
           <template v-else>
-            {{ period === 'year' ? '月均' : '日均' }} ¥{{ formatMoney(activeAverage) }} · {{ totalCount }} 笔 · 覆盖 {{ stats.coveredDays }} 天
+            {{ period === 'year' ? '月均' : '日均' }} {{ maskMoney(activeAverage) }} · {{ totalCount }} 笔 · 覆盖 {{ stats.coveredDays }} 天
           </template>
         </p>
         <p v-if="stats.note" class="stats-note">{{ stats.note }}</p>
@@ -417,15 +436,17 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
       <div class="overview-strip" role="group" aria-label="当期收支结余快览">
         <button type="button" :class="{ active: mode === 'expense' }" @click="emit('update:mode', 'expense')">
           <span>支出</span>
-          <b>¥{{ formatMoney(stats.expense) }}</b>
+          <b>{{ maskMoney(stats.expense) }}</b>
         </button>
         <button type="button" :class="{ active: mode === 'income' }" @click="emit('update:mode', 'income')">
           <span>收入</span>
-          <b class="income">¥{{ formatMoney(stats.income) }}</b>
+          <b class="income">{{ maskMoney(stats.income) }}</b>
         </button>
         <button type="button" :class="{ active: mode === 'balance' }" @click="emit('update:mode', 'balance')">
           <span>结余</span>
-          <b :class="{ income: surplus > 0, negative: surplus < 0 }">{{ surplus > 0 ? '+' : surplus < 0 ? '−' : '' }}¥{{ formatMoney(Math.abs(surplus)) }}</b>
+          <b :class="amountsMasked ? '' : { income: surplus > 0, negative: surplus < 0 }">
+            {{ amountsMasked ? '••••' : `${surplus > 0 ? '+' : surplus < 0 ? '−' : ''}¥${formatMoney(Math.abs(surplus))}` }}
+          </b>
         </button>
       </div>
     </section>
@@ -434,7 +455,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
     <section class="stats-card chart-card">
       <div class="stats-head">
         <h2>{{ mode === 'income' ? '收入趋势' : mode === 'balance' ? '收支对比' : '支出趋势' }}</h2>
-        <span class="tiny">{{ peakLabel || (period === 'year' ? '按月' : '按日') }}</span>
+        <span class="tiny">{{ amountsMasked ? (period === 'year' ? '按月' : '按日') : (peakLabel || (period === 'year' ? '按月' : '按日')) }}</span>
       </div>
 
       <LedgerStatsChart
@@ -449,24 +470,26 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
       />
       <p v-else class="state-inline">该周期还没有记录。</p>
 
-      <button
-        v-if="selectedPoint"
-        type="button"
-        class="point-callout"
-        @click="openPointSheet(selectedPoint)"
-      >
-        <span class="point-callout-copy">
-          <strong>{{ selectedPoint.label }}</strong>
-          <template v-if="mode === 'balance'">
-            收 ¥{{ formatMoney(selectedPoint.income) }} · 支 ¥{{ formatMoney(selectedPoint.expense) }}
-          </template>
-          <template v-else>
-            {{ mode === 'income' ? '收入' : '支出' }} ¥{{ formatMoney(selectedPoint[mode]) }}
-            <template v-if="period === 'month' && selectedPoint.category && selectedPoint[mode] > 0">（{{ selectedPoint.category }}等）</template>
-          </template>
-        </span>
-        <span class="point-callout-action">看明细 ›</span>
-      </button>
+      <Transition name="collapse-reveal">
+        <button
+          v-if="selectedPoint"
+          type="button"
+          class="point-callout"
+          @click="openPointSheet(selectedPoint)"
+        >
+          <span class="point-callout-copy">
+            <strong>{{ selectedPoint.label }}</strong>
+            <template v-if="mode === 'balance'">
+              收 {{ maskMoney(selectedPoint.income) }} · 支 {{ maskMoney(selectedPoint.expense) }}
+            </template>
+            <template v-else>
+              {{ mode === 'income' ? '收入' : '支出' }} {{ maskMoney(selectedPoint[mode]) }}
+              <template v-if="period === 'month' && selectedPoint.category && selectedPoint[mode] > 0">（{{ selectedPoint.category }}等）</template>
+            </template>
+          </span>
+          <span class="point-callout-action">看明细 ›</span>
+        </button>
+      </Transition>
     </section>
 
     <!-- ③ 分类构成与排行卡 -->
@@ -476,7 +499,14 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
           <h2>{{ categoryKind === 'income' ? '收入构成' : '支出构成' }}</h2>
           <span class="tiny">{{ statsCategories.length }} 类</span>
         </div>
-        <div class="mini-switch" role="group" aria-label="分类汇总层级">
+        <div ref="groupSwitch" class="mini-switch" :class="{ 'has-pill': groupPillReady }" role="group" aria-label="分类汇总层级">
+          <span
+            v-if="groupPillReady"
+            class="mini-pill"
+            :class="{ 'is-animated': groupPillAnimated }"
+            :style="groupPillStyle"
+            aria-hidden="true"
+          />
           <button type="button" :class="{ active: byGroup }" @click="emit('update:byGroup', true)">一级</button>
           <button type="button" :class="{ active: !byGroup }" @click="emit('update:byGroup', false)">二级</button>
         </div>
@@ -516,11 +546,11 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
                     <small v-if="categoryDeltaLabel(category)" class="rank-delta" :class="`delta-${categoryDeltaLabel(category)!.tone}`">
                       {{ categoryDeltaLabel(category)!.text }}
                     </small>
-                    <b>¥{{ formatMoney(category.amount) }}</b>
+                    <b>{{ maskMoney(category.amount) }}</b>
                   </span>
                 </span>
                 <span class="rank-bar">
-                  <span :style="{ width: `${Math.max(category.share, 1)}%`, background: categoryColors.get(category.category) }" />
+                  <span :style="{ transform: `scaleX(${Math.max(category.share, 1) / 100})`, background: categoryColors.get(category.category) }" />
                 </span>
                 <span class="rank-sub">
                   <small>{{ category.count }} 笔 · {{ category.share.toFixed(1) }}%</small>
@@ -529,26 +559,28 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
               </span>
             </button>
 
-            <div v-if="byGroup && expandedGroup === category.category" class="sub-list">
-              <button
-                v-for="child in childrenByGroup.get(category.category) ?? []"
-                :key="child.category"
-                type="button"
-                class="sub-row"
-                @click="openCategorySheet(child.category)"
-              >
-                <span class="sub-mark">
-                  <CategoryIcon
-                    :name="child.category"
-                    :icon-key="resolveIconKey(categoryKind, child.category, child.iconKey)"
-                    :size="15"
-                  />
-                </span>
-                <span class="sub-name">{{ child.category }}</span>
-                <span class="sub-meta">{{ child.count }} 笔 · {{ child.share.toFixed(1) }}%</span>
-                <b class="sub-amount">¥{{ formatMoney(child.amount) }}</b>
-              </button>
-            </div>
+            <Transition name="collapse-reveal">
+              <div v-if="byGroup && expandedGroup === category.category" class="sub-list">
+                <button
+                  v-for="child in childrenByGroup.get(category.category) ?? []"
+                  :key="child.category"
+                  type="button"
+                  class="sub-row"
+                  @click="openCategorySheet(child.category)"
+                >
+                  <span class="sub-mark">
+                    <CategoryIcon
+                      :name="child.category"
+                      :icon-key="resolveIconKey(categoryKind, child.category, child.iconKey)"
+                      :size="15"
+                    />
+                  </span>
+                  <span class="sub-name">{{ child.category }}</span>
+                  <span class="sub-meta">{{ child.count }} 笔 · {{ child.share.toFixed(1) }}%</span>
+                  <b class="sub-amount">{{ maskMoney(child.amount) }}</b>
+                </button>
+              </div>
+            </Transition>
           </div>
         </div>
       </template>
@@ -582,7 +614,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
             <small>{{ entry.category }} · {{ entry.businessDate.slice(5) }}</small>
           </span>
           <b :class="{ income: entry.kind === 'income' }">
-            {{ entry.kind === 'income' ? '+' : '−' }}¥{{ formatMoney(entry.amount) }}
+            {{ amountsMasked ? '••••' : (entry.kind === 'income' ? '+' : '−') + maskMoney(entry.amount) }}
           </b>
         </button>
       </div>
@@ -598,7 +630,14 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
     >
       <div class="sheet-toolbar">
         <span class="tiny">共 {{ sheetTotalCount }} 笔</span>
-        <div class="mini-switch" role="group" aria-label="明细排序">
+        <div ref="sheetSort" class="mini-switch" :class="{ 'has-pill': sortPillReady }" role="group" aria-label="明细排序">
+          <span
+            v-if="sortPillReady"
+            class="mini-pill"
+            :class="{ 'is-animated': sortPillAnimated }"
+            :style="sortPillStyle"
+            aria-hidden="true"
+          />
           <button type="button" :class="{ active: sheetSort === 'amountDesc' }" @click="toggleSheetSort('amountDesc')">按金额</button>
           <button type="button" :class="{ active: sheetSort === 'dateDesc' }" @click="toggleSheetSort('dateDesc')">按时间</button>
         </div>
@@ -626,7 +665,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
             <small>{{ entry.businessDate }}{{ entry.note?.trim() && entry.note.trim() !== entry.category ? ` · ${entry.category}` : '' }}</small>
           </span>
           <b :class="{ income: entry.kind === 'income' }">
-            {{ entry.kind === 'income' ? '+' : '−' }}¥{{ formatMoney(entry.amount) }}
+            {{ amountsMasked ? '••••' : (entry.kind === 'income' ? '+' : '−') + maskMoney(entry.amount) }}
           </b>
         </button>
       </div>
@@ -663,31 +702,55 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
 }
 
 .mode-tabs {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
   margin-bottom: 16px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
+.mode-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-card);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.mode-pill.is-animated {
+  transition: transform var(--motion-segment) var(--ease-move);
+}
+
 .mode-tabs button {
+  position: relative;
+  z-index: 1;
   min-height: 36px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-footnote);
   font-weight: 600;
-  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+  transition: color var(--motion-feedback) var(--ease-move);
 }
 
 .mode-tabs button.active {
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-weight: 700;
-  box-shadow: 0 2px 8px var(--color-shadow);
+  box-shadow: var(--shadow-card);
+}
+
+.mode-tabs.has-pill button.active {
+  background: transparent;
+  box-shadow: none;
 }
 
 .hero-metric-top {
@@ -706,19 +769,19 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
 
 .delta-pill {
   padding: 3px 9px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   font-size: 0.72rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .delta-pill.tone-up-warn {
-  background: var(--color-danger-soft, rgba(217, 74, 74, 0.12));
+  background: var(--color-error-bg);
   color: var(--color-danger);
 }
 
 .delta-pill.tone-down-good {
-  background: var(--color-success-soft, rgba(13, 148, 136, 0.12));
+  background: var(--color-success-bg);
   color: var(--color-finance-income);
 }
 
@@ -778,7 +841,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   gap: 3px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -834,29 +897,56 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
 }
 
 .mini-switch {
-  display: inline-flex;
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
+.mini-pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-card);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.mini-pill.is-animated {
+  transition: transform var(--motion-segment) var(--ease-move);
+}
+
 .mini-switch button {
+  position: relative;
+  z-index: 1;
   min-height: 30px;
   padding: 0 11px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   font-weight: 600;
+  transition: color var(--motion-feedback) var(--ease-move);
 }
 
 .mini-switch button.active {
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-weight: 700;
-  box-shadow: 0 1px 4px var(--color-shadow);
+  box-shadow: var(--shadow-card);
+}
+
+.mini-switch.has-pill button.active {
+  background: transparent;
+  box-shadow: none;
 }
 
 .point-callout {
@@ -868,7 +958,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   margin-top: 10px;
   padding: 10px 14px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   font-size: var(--text-caption);
@@ -900,14 +990,21 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   width: 100%;
   padding: 12px 4px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   text-align: left;
+  transition: background-color var(--motion-press-out) var(--ease-settle);
 }
 
-.rank-row:hover,
-.rank-row.highlighted {
+@media (hover: hover) and (pointer: fine) {
+  .rank-row:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.rank-row.highlighted,
+.rank-row:active {
   background: var(--color-bg-hover);
 }
 
@@ -982,8 +1079,11 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
 
 .rank-bar span {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-tag);
+  transform-origin: left center;
+  transition: transform var(--motion-data) var(--ease-move);
 }
 
 .rank-sub {
@@ -1004,7 +1104,7 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
 .sub-list {
   margin: 0 0 10px 44px;
   padding: 6px 10px;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
@@ -1065,14 +1165,22 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   background: transparent;
   color: inherit;
   text-align: left;
+  transition: background-color var(--motion-feedback) var(--ease-move);
 }
 
 .top-row + .top-row {
   border-top: 1px solid var(--color-border-subtle);
 }
 
-.top-row:hover {
+@media (hover: hover) and (pointer: fine) {
+  .top-row:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.top-row:active {
   background: var(--color-bg-hover);
+  transition-duration: var(--motion-press-in);
 }
 
 .top-mark {
@@ -1134,5 +1242,13 @@ function resolveIconKey(kind: EntryKind, category: string, fallback?: string | n
   color: var(--color-text-secondary);
   font-size: var(--text-footnote);
   line-height: 1.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mode-pill.is-animated,
+  .mini-pill.is-animated,
+  .rank-bar span {
+    transition: none;
+  }
 }
 </style>

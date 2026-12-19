@@ -1,4 +1,8 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { useHomePreferencesStore } from '../stores/homePreferences'
+import { useLedgerStore } from '../stores/ledger'
 import { flushPromises, mount } from '@vue/test-utils'
+import { RouterLink } from 'vue-router'
 import { beforeEach, expect, test, vi } from 'vitest'
 import StocksView from './StocksView.vue'
 import { todayInBusinessTimeZone } from '../utils/format'
@@ -101,6 +105,9 @@ const overview = {
 const { messages, clear } = useMessages()
 
 beforeEach(() => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useHomePreferencesStore(pinia).amountsMasked = false
   clear()
   vi.clearAllMocks()
   mocks.ledger.mockResolvedValue({ startDate: today, fundNotHeld: false, providentFundNotHeld: false, goldNotHeld: false, stockNotHeld: false })
@@ -183,9 +190,9 @@ test('detail shows total profit and total rate instead of holding profit', async
 
 test('buying an existing position sends market code and computed amount fields', async () => {
   mocks.buy.mockResolvedValue({
-    position: { ...position, shares: 110, cost: 2001, value: 1155 },
-    cashBalance: 7999,
-    activity: { ...overview.activities[0], id: 'a2', shares: 10, amount: 1001, cashEffect: -1001 }
+    position: { ...position, shares: 200, cost: 2000, value: 2100 },
+    cashBalance: 8000,
+    activity: { ...overview.activities[0], id: 'a2', shares: 100, amount: 1000, cashEffect: -1000 }
   })
   const view = mount(StocksView, { attachTo: document.body })
   await flushPromises()
@@ -198,13 +205,13 @@ test('buying an existing position sends market code and computed amount fields',
   await flushPromises()
 
   const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.sheet form input'))
-  inputs[0]!.value = '10'
+  inputs[0]!.value = '100'
   inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }))
   inputs[1]!.value = '10'
   inputs[1]!.dispatchEvent(new Event('input', { bubbles: true }))
   await flushPromises()
 
-  expect(document.querySelector('.sheet')!.textContent).toContain('成交金额 ¥100.00')
+  expect(document.querySelector('.sheet')!.textContent).toContain('成交金额 ¥1,000.00')
   expect(document.querySelector('.sheet')!.textContent).not.toContain('费用')
   document.querySelector('.sheet form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await flushPromises()
@@ -213,11 +220,11 @@ test('buying an existing position sends market code and computed amount fields',
   expect(mocks.buy.mock.calls[0]![0]).toMatchObject({
     market: 'shanghai',
     code: '600519',
-    shares: 10,
+    shares: 100,
     price: 10
   })
   expect(mocks.buy.mock.calls[0]![0]).not.toHaveProperty('fee')
-  expect(messages.value.at(-1)?.text).toBe('已买入 10 股')
+  expect(messages.value.at(-1)?.text).toBe('已买入 100 股')
   view.unmount()
 })
 
@@ -277,7 +284,7 @@ test('selling caps the quantity at the current holding', async () => {
   await flushPromises()
 
   const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.sheet form input'))
-  inputs[0]!.value = '101'
+  inputs[0]!.value = '200'
   inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }))
   inputs[1]!.value = '10.5'
   inputs[1]!.dispatchEvent(new Event('input', { bubbles: true }))
@@ -318,7 +325,7 @@ test('offers a single refresh quote entry', async () => {
   view.unmount()
 })
 
-test('closed positions move into the folded section and stop counting as held', async () => {
+test('closed positions are hidden from the main page while the PnL entry stays in the header', async () => {
   const closed = {
     ...position,
     id: 'stock-2',
@@ -341,9 +348,46 @@ test('closed positions move into the folded section and stop counting as held', 
   await flushPromises()
 
   expect(view.text()).toContain('持有 1 只')
-  expect(view.text()).toContain('已清仓 1 只')
-  expect(view.find('.closed-block').text()).toContain('平安银行')
+  expect(view.find('.closed-block').exists()).toBe(false)
+  expect(view.text()).not.toContain('平安银行')
+  const pnlEntry = view.get('.pnl-entry-button')
+  expect(pnlEntry.attributes('aria-label')).toBe('股票盈亏')
+  expect(pnlEntry.get('svg.app-icon').attributes('aria-hidden')).toBe('true')
+  expect(view.getComponent(RouterLink).props('to')).toEqual({ name: 'stock-pnl' })
   expect(view.findAll('.market-group .position-row')).toHaveLength(1)
+  view.unmount()
+})
+
+test('shows a minimal empty holdings notice when all positions are closed', async () => {
+  const closed = {
+    ...position,
+    id: 'stock-2',
+    code: '000001',
+    name: '平安银行',
+    shares: 0,
+    cost: 0,
+    averageCost: null,
+    value: 0,
+    holdingProfit: 0,
+    realizedProfit: 120,
+    todayProfit: null
+  }
+  mocks.overview.mockResolvedValue({
+    ...structuredClone(overview),
+    positionCount: 1,
+    totalCost: 0,
+    totalValue: 0,
+    holdingProfit: 0,
+    realizedProfit: 120,
+    positions: [closed]
+  })
+  const view = mount(StocksView, { attachTo: document.body })
+  await flushPromises()
+
+  expect(view.text()).toContain('持有 0 只')
+  expect(view.get('.empty-holdings').text()).toContain('暂无当前持仓')
+  expect(view.find('.empty-stock').exists()).toBe(false)
+  expect(view.find('.closed-block').exists()).toBe(false)
   view.unmount()
 })
 
@@ -433,7 +477,7 @@ test('asks before discarding an edited stock trade and keeps fields when continu
   buy.click()
   await flushPromises()
   const shares = document.querySelector<HTMLInputElement>('.sheet form input')!
-  shares.value = '10'
+  shares.value = '100'
   shares.dispatchEvent(new Event('input', { bubbles: true }))
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   await flushPromises()
@@ -444,7 +488,7 @@ test('asks before discarding an edited stock trade and keeps fields when continu
   action('继续编辑')!.click()
   await flushPromises()
   expect(shares.isConnected).toBe(true)
-  expect(shares.value).toBe('10')
+  expect(shares.value).toBe('100')
 
   const attemptLeave = mocks.beforeRouteLeave.mock.lastCall![0]()
   await flushPromises()
@@ -458,4 +502,37 @@ test('asks before discarding an edited stock trade and keeps fields when continu
   await flushPromises()
   expect(shares.isConnected).toBe(false)
   view.unmount()
+})
+
+test('uses the shared ledger start date and skips a second overview when quotes are unchanged', async () => {
+  const ledger = useLedgerStore()
+  await ledger.load()
+  mocks.ledger.mockClear()
+  const view = mount(StocksView)
+  try {
+    await flushPromises()
+    expect(mocks.ledger).not.toHaveBeenCalled()
+    expect(mocks.refresh).toHaveBeenCalledTimes(1)
+    expect(mocks.overview).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('a failed manual refresh keeps holdings visible and can be retried locally', async () => {
+  const view = mount(StocksView)
+  try {
+    await flushPromises()
+    mocks.refresh.mockRejectedValueOnce(new Error('offline'))
+    await view.get('[aria-label="同步行情"]').trigger('click')
+    await flushPromises()
+    expect(view.find('.hero-balance').exists()).toBe(true)
+    expect(view.get('.quote-retry').text()).toContain('行情刷新失败')
+    mocks.refresh.mockResolvedValueOnce({ updated: 1, succeeded: 1, failed: 0 })
+    await view.get('.quote-retry button').trigger('click')
+    await flushPromises()
+    expect(view.find('.quote-retry').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
 })

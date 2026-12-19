@@ -307,7 +307,7 @@ test('opening the page refreshes a stale gold quote', async () => {
   view.unmount()
 })
 
-test('opening the page refreshes the gold quote even when the cached quote is fresh', async () => {
+test('an unchanged gold quote does not trigger a second overview read', async () => {
   mocks.refresh.mockResolvedValue({
     updated: false,
     source: 'icbc',
@@ -323,7 +323,7 @@ test('opening the page refreshes the gold quote even when the cached quote is fr
   await flushPromises()
 
   expect(mocks.refresh).toHaveBeenCalledTimes(1)
-  expect(mocks.overview).toHaveBeenCalledTimes(2)
+  expect(mocks.overview).toHaveBeenCalledTimes(1)
   view.unmount()
 })
 

@@ -2,6 +2,18 @@ import Decimal from 'decimal.js'
 
 export const MaximumAmount = 1_000_000_000
 
+const moneyFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2
+})
+const centAmountPattern = /^-?\d+(?:\.\d{1,2})?$/
+
+function isCentAmount(value: unknown): value is number {
+  // Values with more than two decimal places use Decimal for exact rounding.
+  return typeof value === 'number' && centAmountPattern.test(String(value))
+    && Math.abs(value) <= MaximumAmount
+}
+
 export const MaskedMoney = '¥••••'
 
 const shanghaiTimeFormatter = new Intl.DateTimeFormat('en-US', {
@@ -48,6 +60,10 @@ export function formatMoney(value: Decimal.Value | null | undefined): string {
     return '—'
   }
 
+  if (isCentAmount(value)) {
+    return moneyFormatter.format(value === 0 ? 0 : value)
+  }
+
   return formatFixedDecimal(value, 2)
 }
 
@@ -73,6 +89,11 @@ export function formatQuantity(value: Decimal.Value | null | undefined): string 
 }
 
 export function formatSignedMoney(value: Decimal.Value | null | undefined): string {
+  if (isCentAmount(value)) {
+    const sign = value > 0 ? '+' : value < 0 ? '−' : ''
+    return sign + moneyFormatter.format(Math.abs(value))
+  }
+
   const amount = toFiniteDecimal(value)
   if (amount === null) {
     return '—'
@@ -89,6 +110,11 @@ export type AmountTone = 'amount-gain' | 'amount-loss' | ''
 
 /** 金额方向统一为“红增绿减”；0 和缺失值不着色。 */
 export function amountTone(value: Decimal.Value | null | undefined): AmountTone {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value === 0) return ''
+    return value > 0 ? 'amount-gain' : 'amount-loss'
+  }
+
   const amount = toFiniteDecimal(value)
   if (amount === null || amount.isZero()) {
     return ''

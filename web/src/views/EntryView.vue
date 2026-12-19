@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { createEntry, fetchEntry, reverseEntry, updateEntry } from '../api/entries'
 import { createCategory, deleteCategory, fetchCategories, reorderCategories } from '../api/categories'
-import { ApiError, clearReadCache, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage } from '../api/client'
+import { toast } from '../composables/useMessage'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import AmountKeypad from '../components/AmountKeypad.vue'
 import AppIcon from '../components/AppIcon.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -28,6 +32,7 @@ interface CategoryOption {
 }
 
 const route = useRoute()
+const { amountsMasked } = useAmountPrivacy()
 const router = useRouter()
 const today = todayInBusinessTimeZone()
 const entryId = computed(() => (typeof route.query.id === 'string' ? route.query.id : null))
@@ -38,6 +43,7 @@ const entryStatus = ref<EntryStatus>('active')
 const entrySource = ref<LedgerEntry['source']>('manual')
 const dateInput = ref<HTMLInputElement | null>(null)
 const entryContent = ref<HTMLElement | null>(null)
+const kindTrackRef = useTemplateRef<HTMLElement>('kindTrack')
 const requestId = ref(createRequestId())
 const form = reactive({
   kind: (route.query.kind === 'income' ? 'income' : 'expense') as EntryKind,
@@ -61,7 +67,6 @@ const isSaving = computed(() => saveMode.value !== null)
 const savedForNext = ref(false)
 const isReversing = ref(false)
 const loadError = ref('')
-const formError = ref('')
 const showReverse = ref(false)
 const reverseReason = ref('')
 const categoryEditMode = ref(false)
@@ -71,7 +76,6 @@ const newCategoryName = ref('')
 const categorySheetError = ref('')
 const isCategorySaving = ref(false)
 const categoriesLoaded = ref(false)
-const categoryError = ref('')
 const draggingCategoryId = ref('')
 
 const categoryItems = ref<EntryCategory[]>([])
@@ -139,7 +143,16 @@ const categoryToggleLabel = computed(() => {
 const canManageCategories = computed(() => categoriesLoaded.value && canEdit.value && !hasGroups.value)
 const categorySheetTitle = computed(() => categorySheet.value === 'add' ? '新增分类' : '删除分类')
 const amount = computed(() => evaluateAmountExpression(form.expression))
+const hideDraft = computed(() => amountsMasked.value && !!form.expression)
 const isExpression = computed(() => /[+*/-]/.test(form.expression))
+const amountHeading = computed(() => {
+  if (hideDraft.value) return '金额已隐藏'
+  return isExpression.value ? form.expression.replaceAll('*', '×').replaceAll('/', '÷') : '金额'
+})
+const amountDisplay = computed(() => {
+  if (hideDraft.value) return '••••'
+  return isExpression.value && amount.value !== null ? amount.value : form.expression || '0'
+})
 const canEdit = computed(() => entryStatus.value === 'active')
 const canSubmit = computed(() => amount.value !== null && Boolean(form.category)
   && Boolean(form.businessDate) && form.businessDate <= today && !isSaving.value && !isReversing.value && canEdit.value)
@@ -176,12 +189,12 @@ let dragStartX = 0
 let dragStartY = 0
 let dragCategoryId = ''
 
-onMounted(async () => {
+onMounted(() => {
   document.addEventListener('keydown', handleKeydown)
-  await loadCategories()
+  const categoriesReady = loadCategories()
 
   if (entryId.value) {
-    await loadEntry()
+    void loadEntry(entryId.value, categoriesReady)
   }
 })
 
@@ -212,16 +225,13 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleKeydown)
 })
 
-async function loadEntry(): Promise<void> {
-  if (!entryId.value) {
-    return
-  }
-
+async function loadEntry(id: string, categoriesReady: Promise<void>): Promise<void> {
   isLoading.value = true
   loadError.value = ''
 
   try {
-    applyEntry(await fetchEntry(entryId.value))
+    const [entry] = await Promise.all([fetchEntry(id), categoriesReady])
+    applyEntry(entry)
   } catch (error) {
     loadError.value = error instanceof ApiError && error.status === 404
       ? '记录不存在。'
@@ -257,7 +267,6 @@ function setKind(kind: EntryKind): void {
   categoryEditMode.value = false
   categorySheet.value = null
   pendingDeleteCategory.value = null
-  categoryError.value = ''
   draggingCategoryId.value = ''
   dragActive = false
   dragArmed = false
@@ -464,12 +473,11 @@ async function persistCategoryOrder(): Promise<void> {
     return
   }
 
-  categoryError.value = ''
 
   try {
     await reorderCategories(form.kind, ids)
   } catch (error) {
-    categoryError.value = getApiErrorMessage(error, '调整分类顺序失败，请重试。')
+    toast.error(getApiErrorMessage(error, '调整分类顺序失败，请重试。'))
     await loadCategories()
   }
 }
@@ -525,7 +533,6 @@ function exitCategoryEdit(): void {
   clearDragArmTimer()
   categoryEditMode.value = false
   draggingCategoryId.value = ''
-  categoryError.value = ''
   dragActive = false
   dragArmed = false
   dragMoved = false
@@ -548,15 +555,20 @@ async function saveCategory(): Promise<void> {
   categorySheetError.value = ''
 
   try {
-    const created = await createCategory({ kind: form.kind, name })
+    const created = await createCategory({
+      kind: form.kind,
+      name,
+      ...(hasGroups.value && activeGroup.value ? { isGroup: false, parentId: activeGroup.value.id } : {})
+    })
     await loadCategories()
     chooseCategory(created.name)
     categorySheet.value = null
     categoryEditMode.value = false
+    toast.success(`已新增分类「${created.name}」`)
   } catch (error) {
-    categorySheetError.value = error instanceof ApiError && error.status === 409
+    toast.error(error instanceof ApiError && error.status === 409
       ? '同类型下已存在同名分类。'
-      : getApiErrorMessage(error, '新增分类失败，请重试。')
+      : getApiErrorMessage(error, '新增分类失败，请重试。'))
   } finally {
     isCategorySaving.value = false
   }
@@ -589,7 +601,7 @@ async function confirmDeleteCategory(): Promise<void> {
     categorySheet.value = null
     pendingDeleteCategory.value = null
   } catch (error) {
-    categorySheetError.value = getApiErrorMessage(error, '删除分类失败，请重试。')
+    toast.error(getApiErrorMessage(error, '删除分类失败，请重试。'))
   } finally {
     isCategorySaving.value = false
   }
@@ -617,20 +629,18 @@ async function submit(mode: 'exit' | 'again' = 'exit'): Promise<void> {
     return
   }
 
-  formError.value = ''
-
   if (!form.businessDate) {
-    formError.value = '请选择业务日期。'
+    toast.error('请选择业务日期。')
     return
   }
 
   if (form.businessDate > today) {
-    formError.value = '业务日期不能晚于今天。'
+    toast.error('业务日期不能晚于今天。')
     return
   }
 
   if (!form.category) {
-    formError.value = '请选择分类。'
+    toast.error('请选择分类。')
     return
   }
 
@@ -651,7 +661,6 @@ async function submit(mode: 'exit' | 'again' = 'exit'): Promise<void> {
       : await createEntry(input)
 
     if (mode === 'again') {
-      clearReadCache()
       form.category = ''
       form.expression = ''
       form.note = ''
@@ -667,7 +676,7 @@ async function submit(mode: 'exit' | 'again' = 'exit'): Promise<void> {
       await finishSave(result, entryId.value ? 'update' : 'create')
     }
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '保存失败，请重试。')
+    toast.error(getApiErrorMessage(error, '保存失败，请重试。'))
   } finally {
     saveMode.value = null
   }
@@ -679,20 +688,18 @@ async function confirmReverse(): Promise<void> {
   }
 
   isReversing.value = true
-  formError.value = ''
 
   try {
     const result = await reverseEntry(entryId.value, reverseReason.value.trim(), requestId.value)
     await finishSave(result, 'reverse')
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '撤销失败，请重试。')
+    toast.error(getApiErrorMessage(error, '撤销失败，请重试。'))
   } finally {
     isReversing.value = false
   }
 }
 
 async function finishSave(result: EntryMutationResult, action: 'create' | 'update' | 'reverse'): Promise<void> {
-  clearReadCache()
   allowLeave = true
   if (returnRoute.value.name === 'cash') {
     await router.replace(returnRoute.value)
@@ -774,6 +781,11 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
+const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPillStyle } = useSlidingIndicator(
+  kindTrackRef,
+  () => form.kind
+)
+
 </script>
 
 <template>
@@ -781,7 +793,14 @@ function handleKeydown(event: KeyboardEvent): void {
     <header class="entry-header">
       <BackButton v-if="!categoryEditMode" @back="goBack" />
       <button v-else type="button" class="header-action" @click="exitCategoryEdit">完成</button>
-      <div class="kind-tabs" role="tablist" aria-label="收支方向">
+      <div ref="kindTrack" class="kind-tabs" :class="{ 'has-pill': kindPillReady }" role="tablist" aria-label="收支方向">
+        <span
+          v-if="kindPillReady"
+          class="kind-pill"
+          :class="{ 'is-animated': kindPillAnimated }"
+          :style="kindPillStyle"
+          aria-hidden="true"
+        />
         <button
           type="button"
           role="tab"
@@ -803,6 +822,7 @@ function handleKeydown(event: KeyboardEvent): void {
           收入
         </button>
       </div>
+      <AmountVisibilityButton />
       <button v-if="isEditing && canEdit" type="button" class="header-action"
         :aria-expanded="showEntryActions" @click="showEntryActions = !showEntryActions">更多</button>
       <RouterLink v-else class="entry-manage" :to="{ name: 'categories' }" aria-label="分类管理"><AppIcon name="settings" /></RouterLink>
@@ -871,7 +891,7 @@ function handleKeydown(event: KeyboardEvent): void {
             <span aria-hidden="true">{{ expandedCategories ? '⌃' : '›' }}</span>
           </button>
           <button
-            v-if="categoryEditMode && canManageCategories"
+            v-if="(categoryEditMode && canManageCategories) || (hasGroups && categoriesLoaded && canEdit && activeGroup)"
             type="button"
             class="category-tile category-add"
             @click="openAddCategory"
@@ -879,13 +899,12 @@ function handleKeydown(event: KeyboardEvent): void {
             <span class="category-mark-wrap">
               <span class="category-mark"><AppIcon name="plus" /></span>
             </span>
-            <span class="category-name">添加</span>
+            <span class="category-name">新增</span>
           </button>
         </div>
         <p v-if="categoryEditMode && canManageCategories" class="category-hint">
           长按拖动分类可调整顺序，点分类可删除
         </p>
-        <p v-if="categoryError" class="form-error category-error" role="alert">{{ categoryError }}</p>
 
         <div v-if="showEntryActions || showReverse || entrySource === 'automatic'" class="category-extras">
           <button
@@ -897,41 +916,43 @@ function handleKeydown(event: KeyboardEvent): void {
             撤销这笔记录
           </button>
 
-          <section v-if="showReverse" class="reverse-panel">
-            <p>撤销会恢复这笔记录对现金的影响，并保留原始记录。</p>
-            <label class="field">
-              <span>撤销原因</span>
-              <input v-model="reverseReason" type="text" maxlength="200" placeholder="选填" />
-            </label>
-            <div class="reverse-actions">
-              <button
-                type="button"
-                class="secondary-button"
-                :disabled="isReversing"
-                @click="showReverse = false"
-              >
-                取消
-              </button>
-              <LoadingButton
-                class="danger-button"
-                :loading="isReversing"
-                loading-label="撤销中…"
-                @click="confirmReverse"
-              >
-                确认撤销
-              </LoadingButton>
-            </div>
-          </section>
+          <Transition name="collapse-reveal">
+            <section v-if="showReverse" class="reverse-panel">
+              <p>撤销会恢复这笔记录对现金的影响，并保留原始记录。</p>
+              <label class="field">
+                <span>撤销原因</span>
+                <input v-model="reverseReason" type="text" maxlength="200" placeholder="选填" />
+              </label>
+              <div class="reverse-actions">
+                <button
+                  type="button"
+                  class="secondary-button"
+                  :disabled="isReversing"
+                  @click="showReverse = false"
+                >
+                  取消
+                </button>
+                <LoadingButton
+                  class="danger-button"
+                  :loading="isReversing"
+                  loading-label="撤销中…"
+                  @click="confirmReverse"
+                >
+                  确认撤销
+                </LoadingButton>
+              </div>
+            </section>
+          </Transition>
 
           <p v-if="entrySource === 'automatic'" class="source-note">自动记账记录</p>
         </div>
         <div class="amount-panel">
           <div class="amount-heading">
-            <span>{{ isExpression ? form.expression.replaceAll('*', '×').replaceAll('/', '÷') : '金额' }}</span>
+            <span>{{ amountHeading }}</span>
             <span v-if="savedForNext && !isDirty" role="status">已保存，可以记下一笔。</span>
           </div>
           <div class="amount-display"><span aria-hidden="true">¥</span>
-            <output class="amount-expression" aria-label="输入金额">{{ isExpression && amount !== null ? amount : form.expression || '0' }}</output>
+            <output class="amount-expression" aria-label="输入金额">{{ amountDisplay }}</output>
           </div>
           <div class="entry-fields">
             <label class="entry-date">
@@ -950,7 +971,6 @@ function handleKeydown(event: KeyboardEvent): void {
       </div>
 
       <footer v-if="canEdit" class="entry-footer">
-        <p v-if="formError" class="form-error entry-error" role="alert">{{ formError }}</p>
         <AmountKeypad v-if="!editingNote" v-model="form.expression" :disabled="isSaving" />
         <div class="entry-save-actions" :class="{ 'entry-save-actions--new': !isEditing }">
           <LoadingButton v-if="!isEditing" class="entry-save-again" :loading="saveMode === 'again'"
@@ -961,14 +981,16 @@ function handleKeydown(event: KeyboardEvent): void {
       </footer>
 
       <ConfirmSheet :open="leaveDecision !== null" title="这笔账还没保存"
-        :message="isEditing ? '再改一会儿，还是放弃这次修改？' : '要接着记，还是放弃这笔账？'"
-        confirm-label="放弃" cancel-label="继续" close-icon danger
+        :message="isEditing ? '离开后，本次修改会丢失。' : '离开后，这笔刚填的账会丢失。'"
+        confirm-label="放弃修改" cancel-label="继续编辑" close-icon danger
         @confirm="resolveLeave(true)" @cancel="resolveLeave(false)" />
 
       <BottomSheet
         :open="categorySheet !== null"
         :title="categorySheetTitle"
-        :subtitle="categorySheet === 'add' ? `新增后立即选中，只影响「${form.kind === 'income' ? '收入' : '支出'}」分类` : '历史记录仍会保留该分类名称'"
+        :subtitle="categorySheet === 'add'
+          ? (hasGroups && activeGroup ? `新增到「${activeGroup.name}」并立即选中，已填金额和备注会保留` : `新增后立即选中，只影响「${form.kind === 'income' ? '收入' : '支出'}」分类`)
+          : '历史记录仍会保留该分类名称'"
         :close-disabled="isCategorySaving"
         @close="closeCategorySheet"
       >
@@ -1017,7 +1039,7 @@ function handleKeydown(event: KeyboardEvent): void {
 .entry-header {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
   align-items: center;
   gap: 8px;
   padding: var(--app-safe-top) 16px 0;
@@ -1026,7 +1048,11 @@ function handleKeydown(event: KeyboardEvent): void {
 .entry-manage {
   display: grid; place-items: center; min-height: 44px; border-radius: 50%;
   color: var(--color-text-primary); background: var(--color-bg-surface);
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
 }
+.entry-manage:active { transform: scale(0.95); transition-duration: var(--motion-press-in); }
 .entry-manage .app-icon { width: 19px; height: 19px; }
 .category-groups {
   display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 6px; scrollbar-width: none;
@@ -1035,7 +1061,12 @@ function handleKeydown(event: KeyboardEvent): void {
   display: inline-flex; align-items: center; gap: 4px;
   flex: 0 0 auto; min-height: 44px; padding: 0 8px; border: 0;
   border-radius: var(--radius-pill); background: var(--color-bg-surface); color: var(--color-text-secondary);
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
 }
+.category-groups button:active:not(:disabled) { transform: scale(0.97); transition-duration: var(--motion-press-in); }
 .category-groups button[aria-pressed='true'] { background: var(--color-brand); color: var(--color-on-brand); }
 .category-empty { color: var(--color-text-secondary); font-size: var(--text-footnote); }
 
@@ -1048,26 +1079,50 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 .kind-tabs {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   padding: 3px;
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
+.kind-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  box-shadow: 0 2px 6px var(--color-shadow);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.kind-pill.is-animated {
+  transition: transform var(--motion-segment) var(--ease-move);
+}
+
 .kind-tabs button {
-  flex: 1;
+  position: relative;
+  z-index: 1;
   min-height: 40px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
+  transition: color var(--motion-feedback) var(--ease-move);
 }
 
 .kind-tabs button.active {
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-weight: 700;
+}
+
+.kind-tabs.has-pill button.active {
+  background: transparent;
 }
 
 .entry-content {
@@ -1147,7 +1202,16 @@ function handleKeydown(event: KeyboardEvent): void {
   border-radius: 50%;
   background: var(--color-brand-soft);
   color: var(--color-brand);
-  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    color var(--motion-feedback) var(--ease-move),
+    box-shadow var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
+}
+
+.category-tile:active:not(:disabled) .category-mark {
+  transform: scale(0.92);
+  transition-duration: var(--motion-press-in);
 }
 
 .category-mark :deep(.app-icon) {
@@ -1205,6 +1269,7 @@ function handleKeydown(event: KeyboardEvent): void {
   font-weight: 600;
   line-height: 1;
   box-shadow: 0 1px 3px var(--color-shadow);
+  animation: motion-feedback-in var(--motion-feedback) var(--ease-enter);
 }
 
 .category-add .category-mark {
@@ -1222,10 +1287,6 @@ function handleKeydown(event: KeyboardEvent): void {
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   text-align: center;
-}
-
-.category-error {
-  margin: 12px 0 0;
 }
 
 .category-extras {
@@ -1258,6 +1319,7 @@ function handleKeydown(event: KeyboardEvent): void {
 
 .amount-heading [role='status'] {
   color: var(--color-brand);
+  animation: motion-feedback-in var(--motion-feedback) var(--ease-enter);
 }
 
 .amount-display {
@@ -1279,7 +1341,7 @@ function handleKeydown(event: KeyboardEvent): void {
 .entry-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--space-2);
   margin-top: 10px;
 }
 
@@ -1400,10 +1462,6 @@ function handleKeydown(event: KeyboardEvent): void {
   line-height: 1.7;
 }
 
-.entry-error {
-  margin: 0 16px 8px;
-}
-
 .source-note {
   margin: 10px 0 0;
   color: var(--color-text-secondary);
@@ -1429,101 +1487,48 @@ function handleKeydown(event: KeyboardEvent): void {
 
 .entry-save,
 .entry-save-again {
-  --glossy-light: 1;
-  --glossy-glow-blur: 7px;
-  --glossy-glow-spread: 2px;
   position: relative;
   min-height: var(--touch-target);
   padding-inline: 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   font-weight: 700;
   letter-spacing: -0.013em;
   user-select: none;
   -webkit-user-select: none;
   transition:
-    transform 220ms cubic-bezier(0.22, 1.35, 0.36, 1),
-    background-color var(--motion-fast) ease,
-    box-shadow var(--motion-fast) ease,
-    color var(--motion-fast) ease;
-}
-
-.entry-save > *,
-.entry-save-again > * {
-  position: relative;
-}
-
-.entry-save::before,
-.entry-save::after,
-.entry-save-again::before,
-.entry-save-again::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.entry-save::before,
-.entry-save-again::before {
-  padding: 1px;
-  background: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, var(--glossy-stroke)),
-    rgba(255, 255, 255, 0)
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-.entry-save::after,
-.entry-save-again::after {
-  box-shadow: inset 0 0 var(--glossy-glow-blur) var(--glossy-glow-spread)
-    rgba(255, 255, 255, var(--glossy-glow));
-  opacity: var(--glossy-light);
-  transition: opacity 140ms ease;
+    transform var(--motion-press-out) var(--ease-settle),
+    background-color var(--motion-feedback) var(--ease-move),
+    color var(--motion-feedback) var(--ease-move);
 }
 
 .entry-save {
-  --glossy-stroke: var(--color-btn-ink-stroke);
-  --glossy-glow: var(--color-btn-ink-glow);
-  background: var(--color-btn-ink-bg);
-  color: var(--color-btn-ink-fg);
-  box-shadow:
-    0 4px 10px var(--color-btn-ink-shadow),
-    0 0 0 1px var(--color-btn-ink-ring);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
 }
 
 .entry-save:hover:not(:disabled) {
-  background: var(--color-btn-ink-bg-hover);
+  background: var(--color-btn-primary-bg-hover);
 }
 
 .entry-save-again {
-  --glossy-stroke: var(--color-btn-secondary-stroke);
-  --glossy-glow: var(--color-btn-secondary-glow);
-  --glossy-glow-blur: 5px;
-  --glossy-glow-spread: 1px;
+  border-color: var(--color-border-subtle);
   background: var(--color-btn-secondary-bg);
   color: var(--color-btn-secondary-fg);
-  box-shadow:
-    0 2px 6px var(--color-btn-secondary-shadow),
-    0 0 0 1px var(--color-btn-secondary-ring);
 }
 
 .entry-save-again:hover:not(:disabled) {
   background: var(--color-btn-secondary-bg-hover);
 }
 
-.entry-save:active:not(:disabled),
-.entry-save-again:active:not(:disabled) {
-  --glossy-light: 0.52;
-  transform: scale(0.968);
+.entry-save:active:not(:disabled) {
+  background: var(--color-btn-primary-bg-active);
 }
 
-.entry-save[aria-busy='true'],
-.entry-save-again[aria-busy='true'] {
-  --glossy-light: 0.72;
+.entry-save:active:not(:disabled),
+.entry-save-again:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 .entry-save:disabled:not([aria-busy]),
@@ -1533,14 +1538,14 @@ function handleKeydown(event: KeyboardEvent): void {
   box-shadow: none;
 }
 
-.entry-save:disabled:not([aria-busy])::before,
-.entry-save:disabled:not([aria-busy])::after,
-.entry-save-again:disabled:not([aria-busy])::before,
-.entry-save-again:disabled:not([aria-busy])::after {
-  opacity: 0;
-}
-
 @media (prefers-reduced-motion: reduce) {
+  .kind-pill.is-animated {
+    transition: none;
+  }
+
+  .entry-manage:active,
+  .category-groups button:active:not(:disabled),
+  .category-tile:active:not(:disabled) .category-mark,
   .entry-save:active:not(:disabled),
   .entry-save-again:active:not(:disabled) {
     transform: none;

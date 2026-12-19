@@ -62,6 +62,38 @@ public sealed class CategoryEndpointsTests
     }
 
     [Fact]
+    public async Task DeleteCategory_CountsHistoryAndRemovesOnlyUnusedLeaves()
+    {
+        using var factory = new LifeUpApiFactory();
+        using var client = factory.CreateClient();
+        await InitializeAsync(client);
+        var create = await client.PostAsJsonAsync("/api/ledger/entries", new
+        {
+            kind = "expense", category = "餐饮", amount = 35.60m, businessDate = "2026-10-01", requestId = Guid.NewGuid()
+        });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+
+        var categories = (await client.GetFromJsonAsync<JsonElement[]>("/api/ledger/categories"))!;
+        var dining = categories.Single(category => category.GetProperty("name").GetString() == "餐饮");
+        var shopping = categories.Single(category => category.GetProperty("name").GetString() == "购物");
+        Assert.Equal(1, dining.GetProperty("entryCount").GetInt32());
+        Assert.Equal(0, shopping.GetProperty("entryCount").GetInt32());
+
+        var diningId = dining.GetProperty("id").GetGuid();
+        var shoppingId = shopping.GetProperty("id").GetGuid();
+        var rejected = await client.DeleteAsync($"/api/ledger/categories/{diningId}");
+        var removed = await client.DeleteAsync($"/api/ledger/categories/{shoppingId}");
+
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        var problem = await rejected.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("该分类下有 1 笔历史记录，不能直接删除，请改为停用。", problem.GetProperty("detail").GetString());
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        var remaining = (await client.GetFromJsonAsync<List<EntryCategoryDto>>("/api/ledger/categories", JsonOptions))!;
+        Assert.DoesNotContain(remaining, category => category.Id == shoppingId);
+        Assert.True(Assert.Single(remaining, category => category.Id == diningId).IsActive);
+    }
+
+    [Fact]
     public async Task GetStats_ReturnsPointsAndCategoryRanking()
     {
         using var factory = new LifeUpApiFactory();

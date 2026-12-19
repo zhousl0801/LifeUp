@@ -67,6 +67,24 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         return GetReplayDataAsync(ledgerId, cancellationToken);
     }
 
+    public async Task<CashFactTail?> GetLatestOtherCashFactAsync(
+        Guid ledgerId, Guid entryId, DateOnly through, CancellationToken cancellationToken)
+    {
+        var data = await GetReplayDataAsync(ledgerId, cancellationToken);
+        return BusinessFact.From(data)
+            .Where(fact => fact.Id != entryId && !fact.IsReversed && fact.Date <= through
+                && (fact.CashEffect != 0m || fact.Source == "adjustment"))
+            .OrderByDescending(fact => fact.Date)
+            .ThenByDescending(fact => fact.Sequence)
+            .Select(fact => new CashFactTail(fact.Date, fact.Sequence))
+            .FirstOrDefault();
+    }
+
+    public Task<IReadOnlyList<PriceObservation>> GetSupersededPricesAsync(Guid ledgerId, CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyList<PriceObservation>>(_prices.Where(price => price.IsSuperseded).ToList());
+    }
+
     public Task AddPriceObservationAsync(PriceObservation price, CancellationToken cancellationToken)
     {
         _prices.Add(price);
@@ -137,7 +155,8 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         int page,
         int pageSize,
         string? sort = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? knownTotalCount = null)
     {
         var entries = await GetEntriesAsync(ledgerId, from, to, cancellationToken);
         var filtered = entries.Where(entry => kind is null || entry.Kind == kind)
@@ -146,7 +165,25 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         var ordered = string.Equals(sort, "amountDesc", StringComparison.OrdinalIgnoreCase)
             ? filtered.OrderByDescending(entry => entry.Amount).ThenByDescending(entry => entry.BusinessDate).ThenBy(entry => entry.Id)
             : filtered.OrderByDescending(entry => entry.BusinessDate).ThenByDescending(entry => entry.CreatedAt).ThenBy(entry => entry.Id);
-        return new EntryPage(ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList(), filtered.Count);
+        return new EntryPage(ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList(), knownTotalCount ?? filtered.Count);
+    }
+
+    public async Task<IReadOnlyList<EntryStatsRow>> GetEntryStatsRowsAsync(
+        Guid ledgerId,
+        DateOnly from,
+        DateOnly to,
+        DateOnly? previousFrom,
+        DateOnly? previousTo,
+        CancellationToken cancellationToken)
+    {
+        var entries = await GetEntriesAsync(ledgerId, from, to, cancellationToken);
+        if (previousFrom is DateOnly start && previousTo is DateOnly end)
+        {
+            entries = entries.Concat(await GetEntriesAsync(ledgerId, start, end, cancellationToken)).ToList();
+        }
+
+        return entries.Select(entry =>
+            new EntryStatsRow(entry.Id, entry.Kind, entry.BusinessDate, entry.Category, entry.Note, entry.Amount)).ToList();
     }
 
     public Task<IReadOnlyList<AssetTransaction>> GetAllAssetTransactionsAsync(Guid ledgerId, CancellationToken cancellationToken)
@@ -162,6 +199,48 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
     public Task<Ledger?> GetAsync(CancellationToken cancellationToken)
     {
         return Task.FromResult(Ledger);
+    }
+
+    public async Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
+        DateOnly from,
+        DateOnly through,
+        CancellationToken cancellationToken)
+    {
+        var ledger = Ledger;
+        if (ledger is null)
+        {
+            return null;
+        }
+
+        var account = ledger.CashAccount ?? throw new InvalidOperationException("账本缺少现金账户。");
+        var entries = await GetEntriesAsync(ledger.Id, from, through, cancellationToken);
+        var adjustments = await GetCashAdjustmentsAsync(ledger.Id, from, through, cancellationToken);
+        var transactions = await GetAssetCashTransactionsAsync(ledger.Id, from, through, cancellationToken);
+
+        return CashReadSnapshot.Create(ledger, account, entries, adjustments, transactions);
+    }
+
+    public Task<ProvidentReadSnapshot?> GetProvidentReadSnapshotAsync(
+        DateOnly through,
+        CancellationToken cancellationToken)
+    {
+        var ledger = Ledger;
+
+        if (ledger is null)
+        {
+            return Task.FromResult<ProvidentReadSnapshot?>(null);
+        }
+
+        var transactions = _assetTransactions
+            .Where(transaction => transaction.LedgerId == ledger.Id
+                && transaction.AssetType == AssetType.ProvidentFund
+                && !transaction.IsReversed
+                && transaction.BusinessDate <= through)
+            .ToList();
+        var anchorIds = transactions.Select(transaction => transaction.RelatedCashAdjustmentId).OfType<Guid>().ToHashSet();
+        var anchors = _adjustments.Where(adjustment => adjustment.LedgerId == ledger.Id && anchorIds.Contains(adjustment.Id)).ToList();
+
+        return Task.FromResult<ProvidentReadSnapshot?>(new(ledger, ProvidentAccount, transactions, anchors));
     }
 
     public Task<Ledger?> GetForUpdateAsync(CancellationToken cancellationToken)
@@ -229,6 +308,28 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         return Task.FromResult(categories);
     }
 
+    public Task<IReadOnlyDictionary<(LedgerEntryKind Kind, string Category), int>> GetCategoryEntryCountsAsync(
+        Guid ledgerId,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyDictionary<(LedgerEntryKind Kind, string Category), int> counts = _entries
+            .Where(entry => entry.LedgerId == ledgerId)
+            .GroupBy(entry => (entry.Kind, entry.Category))
+            .ToDictionary(group => group.Key, group => group.Count());
+
+        return Task.FromResult(counts);
+    }
+
+    public Task<int> CountCategoryEntriesAsync(
+        Guid ledgerId,
+        LedgerEntryKind kind,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        return Task.FromResult(_entries.Count(entry =>
+            entry.LedgerId == ledgerId && entry.Kind == kind && entry.Category == name));
+    }
+
     public Task<EntryCategory?> GetCategoryAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
@@ -282,7 +383,7 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
         _categories.Remove(category);
     }
 
-    public Task RenameEntryCategoryAsync(
+    public Task SaveCategoryRenameAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
         string oldName,
@@ -295,7 +396,7 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
             entry.ApplyCategoryRename(newName);
         }
 
-        return Task.CompletedTask;
+        return SaveChangesAsync(cancellationToken);
     }
 
     public Task<IReadOnlyList<CashAdjustment>> GetCashAdjustmentsAsync(

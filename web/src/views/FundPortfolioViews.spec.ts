@@ -530,6 +530,8 @@ test('waits for refreshed fund data before showing the completed update face', a
     resolveOverview(updated)
     await flushPromises()
     expect(view.get('.hero-update .update-ring').attributes('aria-valuetext')).toBe('2/2，收益为负')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mocks.quoteStatus).toHaveBeenCalledTimes(2)
   } finally {
     view.unmount()
     vi.useRealTimers()
@@ -825,4 +827,35 @@ test('fund recurring view reads plans and filters them to the active group', asy
   expect(view.find('.fund-plan-row').text()).toContain('纳指基金')
 
   view.unmount()
+})
+
+test('checks quote status only once when no refresh is running', async () => {
+  vi.useFakeTimers()
+  const view = mount(FundsView)
+  try {
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(mocks.quoteStatus).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+test('a failed manual refresh keeps holdings visible and can be retried locally', async () => {
+  const view = mount(FundsView)
+  try {
+    await flushPromises()
+    mocks.refresh.mockRejectedValueOnce(new Error('offline'))
+    await view.get('[aria-label="同步行情"]').trigger('click')
+    await flushPromises()
+    expect(view.find('.hero-balance').exists()).toBe(true)
+    expect(view.get('.quote-retry').text()).toContain('行情刷新失败')
+    mocks.refresh.mockResolvedValueOnce({ updated: 1, fundSucceeded: 1, fundFailed: 0 })
+    await view.get('.quote-retry button').trigger('click')
+    await flushPromises()
+    expect(view.find('.quote-retry').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
 })

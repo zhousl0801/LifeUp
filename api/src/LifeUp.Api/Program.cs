@@ -36,11 +36,20 @@ builder.Services.AddResponseCompression(options =>
     options.Providers.Add<BrotliCompressionProvider>();
     options.Providers.Add<GzipCompressionProvider>();
 });
-builder.Services.Configure<BrotliCompressionProviderOptions>(options => options.Level = CompressionLevel.Optimal);
-builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = CompressionLevel.Optimal);
+builder.Services.Configure<BrotliCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
 builder.Services.AddOpenApi();
-builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-    policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+if (allowedOrigins.Contains("*"))
+{
+    throw new InvalidOperationException("Cors:AllowedOrigins 必须指定具体来源，不能使用通配符。");
+}
+
+if (allowedOrigins.Length > 0)
+{
+    builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+        policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+}
 
 var connectionString = builder.Configuration.GetConnectionString("Default");
 
@@ -67,6 +76,7 @@ builder.Services.AddScoped<MonthChangeService>();
 builder.Services.AddScoped<CapitalDefaultResolver>();
 builder.Services.AddScoped<CapitalProjectionCalculator>();
 builder.Services.AddScoped<CapitalGoalService>();
+builder.Services.AddScoped<BadgeService>();
 builder.Services.AddScoped<LedgerEntryService>();
 builder.Services.AddScoped<EntryStatsService>();
 builder.Services.AddScoped<CategoryService>();
@@ -107,8 +117,11 @@ builder.Services.AddHttpClient<SgeDelayedGoldQuoteProvider>((services, client) =
 builder.Services.AddHttpClient<IcbcGoldQuoteProvider>((services, client) =>
     ConfigureQuoteHttpClient(services, client, options => options.GoldBaseUrl));
 builder.Services.AddScoped<IGoldQuoteProvider, GoldQuoteProvider>();
-builder.Services.AddHttpClient<IStockQuoteProvider, EastmoneyStockQuoteProvider>((services, client) =>
-    ConfigureQuoteHttpClient(services, client, options => options.StockBaseUrl));
+builder.Services.AddHttpClient<TencentStockQuoteProvider>((services, client) =>
+    ConfigureQuoteHttpClient(services, client, options => options.StockTencentBaseUrl));
+builder.Services.AddHttpClient<SinaStockQuoteProvider>((services, client) =>
+    ConfigureQuoteHttpClient(services, client, options => options.StockSinaBaseUrl));
+builder.Services.AddScoped<IStockQuoteProvider, StockQuoteProvider>();
 
 var app = builder.Build();
 
@@ -133,12 +146,29 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-app.UseCors();
+if (allowedOrigins.Length > 0)
+{
+    app.UseCors();
+}
+
 app.UseDefaultFiles();
-app.UseStaticFiles();
+var staticFileOptions = new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        var fileName = context.File.Name;
+        context.Context.Response.Headers.CacheControl = fileName switch
+        {
+            "index.html" or "sw.js" or "registerSW.js" or "manifest.webmanifest" => "no-cache",
+            _ when context.Context.Request.Path.StartsWithSegments("/assets") => "public, max-age=31536000, immutable",
+            _ => "public, max-age=86400"
+        };
+    }
+};
+app.UseStaticFiles(staticFileOptions);
 
 app.MapControllers();
-app.MapFallbackToFile("index.html");
+app.MapFallbackToFile("index.html", staticFileOptions);
 
 app.Run();
 

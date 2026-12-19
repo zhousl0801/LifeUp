@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import type {
   CapitalEffectiveInputs,
   CapitalGoalSettings,
   CapitalOverview,
-  CapitalSuggestions
+  CapitalSuggestions,
+  FireExpenseCategory,
+  FireGoalMode,
+  FireOverview
 } from '../types/capital'
+import { formatCapitalAmount } from '../utils/capital'
 import { useUnsavedSheet } from '../composables/useUnsavedSheet'
 import {
   amountHint,
@@ -14,15 +18,17 @@ import {
   formatRate,
   investmentPresets,
   parseInput,
+  parseSafeWithdrawalRate,
   percentHint,
   toAssumptionsForm,
   toAssumptionsSettings,
   validateAssumptionsFields,
   type FieldKey
 } from '../utils/capitalAssumptionsForm'
-import { formatMoney, parseAmount } from '../utils/format'
+import { formatMoney, parseAmount, todayInBusinessTimeZone } from '../utils/format'
 import BottomSheet from './BottomSheet.vue'
 import ConfirmSheet from './ConfirmSheet.vue'
+import FireExpenseCalibration from './FireExpenseCalibration.vue'
 import LoadingButton from './LoadingButton.vue'
 
 const props = defineProps<{
@@ -34,6 +40,9 @@ const props = defineProps<{
   saving: boolean
   serverError: string | null
   hasSalaryProfile: boolean
+  fire?: FireOverview | null
+  currentYear?: number
+  amountsMasked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -42,21 +51,29 @@ const emit = defineEmits<{
   save: [settings: CapitalGoalSettings]
 }>()
 
-const fields = reactive<Record<FieldKey, string>>({
-  targetAmount: '',
-  monthlyIncome: '',
-  monthlyExpense: '',
-  monthlyProvidentDeposit: '',
-  incomeGrowthPercent: '',
-  expenseGrowthPercent: '',
-  investmentAnnualReturnPercent: '',
-  providentAnnualReturnPercent: '',
-  annualBonus: '',
-  bonusPayoutMonth: '1'
-})
+const fields = reactive(toAssumptionsForm(props.settings))
 const errors = reactive<Partial<Record<FieldKey, string>>>({})
 const sessionKey = ref(0)
 const followProfile = ref(false)
+const confirmClearGoal = ref(false)
+const goalMode = shallowRef<FireGoalMode>('custom')
+const leanCategories = shallowRef<string[] | null>(null)
+const excludedCategories = shallowRef<string[]>([])
+const swrPresets = [3, 3.5, 4, 5]
+const coastOffsets = [20, 25, 30]
+const currentYear = computed(() => props.currentYear ?? Number(todayInBusinessTimeZone().slice(0, 4)))
+const firePreview = computed(() => props.preview?.fire ?? props.fire)
+const categories = computed(() => firePreview.value?.categories ?? [])
+const activeFire = computed(() => firePreview.value?.[firePreview.value.activeMode])
+const swrHint = computed(() => {
+  const rate = parseSafeWithdrawalRate(fields.safeWithdrawalRatePercent)
+  if (rate === null) return '默认 4.0%，相当于 25 倍年支出'
+  return `相当于 ${Number((100 / rate).toFixed(2))} 倍年支出`
+})
+const hasHiddenErrors = computed(() => goalMode.value === 'fire'
+  ? Boolean(errors.targetAmount)
+  : Boolean(errors.safeWithdrawalRatePercent || errors.coastTargetYear
+    || errors.fireMonthlyExpenseOverride || errors.leanMonthlyExpenseOverride))
 let previewTimer: ReturnType<typeof setTimeout> | null = null
 let skipNextPreviewSchedule = false
 
@@ -68,11 +85,6 @@ function clearPreviewTimer(): void {
 }
 
 function assignFieldsSilently(next: Partial<Record<FieldKey, string>>): void {
-  const changed = Object.entries(next).some(([key, value]) => fields[key as FieldKey] !== value)
-  if (!changed) {
-    return
-  }
-
   skipNextPreviewSchedule = true
   Object.assign(fields, next)
   void Promise.resolve().then(() => {
@@ -84,7 +96,14 @@ const { discardOpen, requestClose, resolveDiscard } = useUnsavedSheet(
   () => String(sessionKey.value),
   () => props.open,
   () => props.saving,
-  () => ({ ...fields, followProfile: String(followProfile.value) }),
+  () => ({
+    ...fields,
+    followProfile: followProfile.value,
+    goalMode: goalMode.value,
+    fireMode: props.settings.fireMode ?? props.fire?.activeMode ?? 'standard',
+    leanCategories: JSON.stringify(leanCategories.value?.slice().sort() ?? null),
+    excludedCategories: JSON.stringify(excludedCategories.value.slice().sort())
+  }),
   () => emit('close')
 )
 
@@ -124,6 +143,9 @@ watch(
           || (props.settings.monthlyIncome === null
             && props.settings.monthlyProvidentDeposit === null
             && (props.settings.annualBonus ?? null) === null))
+      goalMode.value = props.settings.goalMode ?? props.fire?.goalMode ?? 'custom'
+      leanCategories.value = props.settings.leanExpenseCategories?.slice() ?? null
+      excludedCategories.value = props.settings.excludedExpenseCategories?.slice() ?? []
       assignFieldsSilently(toAssumptionsForm(props.settings))
       clearErrors()
       sessionKey.value++
@@ -133,7 +155,7 @@ watch(
 )
 
 watch(
-  fields,
+  [fields, goalMode, leanCategories, excludedCategories],
   () => {
     if (!props.open || skipNextPreviewSchedule) {
       return
@@ -176,7 +198,35 @@ function schedulePreview(): void {
 }
 
 function toSettings(): CapitalGoalSettings {
-  return toAssumptionsSettings(fields, followProfile.value)
+  return {
+    ...toAssumptionsSettings(fields, followProfile.value),
+    goalMode: goalMode.value,
+    fireMode: props.settings.fireMode ?? props.fire?.activeMode ?? 'standard',
+    leanExpenseCategories: leanCategories.value,
+    excludedExpenseCategories: excludedCategories.value.length ? excludedCategories.value : null
+  }
+}
+
+function cycleCategory(category: FireExpenseCategory): void {
+  const name = category.name
+  const lean = leanCategories.value ?? categories.value.filter((item) => item.isDefaultLean).map((item) => item.name)
+  if (excludedCategories.value.includes(name)) {
+    excludedCategories.value = excludedCategories.value.filter((item) => item !== name)
+    if (!lean.includes(name)) leanCategories.value = [...lean, name]
+  } else if (lean.includes(name)) {
+    leanCategories.value = lean.filter((item) => item !== name)
+  } else {
+    excludedCategories.value = [...excludedCategories.value, name]
+  }
+}
+
+function resetCategories(): void {
+  leanCategories.value = null
+  excludedCategories.value = []
+}
+
+function money(value: number): string {
+  return props.amountsMasked ? '••••' : `¥${formatMoney(value)}`
 }
 
 function switchToManual(): void {
@@ -223,7 +273,9 @@ function resetAssumptions(): void {
     incomeGrowthPercent: '',
     expenseGrowthPercent: '',
     investmentAnnualReturnPercent: '',
-    providentAnnualReturnPercent: ''
+    providentAnnualReturnPercent: '',
+    safeWithdrawalRatePercent: '',
+    coastTargetYear: ''
   })
   validateFields()
 
@@ -246,23 +298,103 @@ function applySuggestion(
 function applyPreset(value: number): void {
   fields.investmentAnnualReturnPercent = String(value)
 }
+
+function clearTargetGoal(): void {
+  if (props.saving) return
+  confirmClearGoal.value = false
+  clearPreviewTimer()
+  fields.targetAmount = ''
+  emit('save', {
+    ...props.settings,
+    goalMode: 'custom',
+    targetAmount: null
+  })
+}
 </script>
 
 <template>
   <BottomSheet
     :open="open"
-    title="调整假设"
-    subtitle="目标按万元填写；留空的假设按最近 6 个月自动估算"
+    title="调整预测"
+    subtitle="留空项按工资档案、账单或默认假设计算"
     :close-disabled="saving"
     @close="requestClose"
   >
     <form class="form" @submit.prevent="save">
-      <div class="field full">
+      <div class="goal-mode" role="group" aria-label="目标模式">
+        <button type="button" :aria-pressed="goalMode === 'fire'" @click="goalMode = 'fire'">FIRE 模式</button>
+        <button type="button" :aria-pressed="goalMode === 'custom'" @click="goalMode = 'custom'">自定义目标</button>
+      </div>
+
+      <template v-if="goalMode === 'fire'">
+        <div class="field">
+          <label class="field-control">
+            <span>安全提取率 (SWR)</span>
+            <span class="input-unit">
+              <input
+                v-model="fields.safeWithdrawalRatePercent"
+                aria-label="安全提取率"
+                :aria-invalid="Boolean(errors.safeWithdrawalRatePercent)"
+                inputmode="decimal" placeholder="4.0" autocomplete="off"
+              />
+              <i class="unit">%</i>
+            </span>
+          </label>
+          <div class="presets fire-presets">
+            <button
+              v-for="rate in swrPresets" :key="rate" type="button" class="preset"
+              :aria-pressed="(parseSafeWithdrawalRate(fields.safeWithdrawalRatePercent) ?? 4) === rate"
+              @click="fields.safeWithdrawalRatePercent = String(rate)"
+            >{{ rate }}%</button>
+          </div>
+          <small v-if="errors.safeWithdrawalRatePercent" class="field-error">{{ errors.safeWithdrawalRatePercent }}</small>
+          <small v-else class="hint">{{ swrHint }}</small>
+        </div>
+        <div class="field">
+          <label class="field-control">
+            <span>Coast 目标年份</span>
+            <span class="input-unit">
+              <input
+                v-model="fields.coastTargetYear"
+                aria-label="Coast 目标年份"
+                :aria-invalid="Boolean(errors.coastTargetYear)"
+                inputmode="numeric" :placeholder="String(currentYear + 25)" autocomplete="off"
+              />
+              <i class="unit">年</i>
+            </span>
+          </label>
+          <div class="presets fire-presets">
+            <button
+              v-for="offset in coastOffsets" :key="offset" type="button" class="preset"
+              :aria-pressed="(Number(fields.coastTargetYear) || currentYear + 25) === currentYear + offset"
+              @click="fields.coastTargetYear = String(currentYear + offset)"
+            >{{ offset }} 年后</button>
+          </div>
+          <small v-if="errors.coastTargetYear" class="field-error">{{ errors.coastTargetYear }}</small>
+        </div>
+
+        <FireExpenseCalibration
+          :key="sessionKey"
+          v-model:standard-override="fields.fireMonthlyExpenseOverride"
+          v-model:lean-override="fields.leanMonthlyExpenseOverride"
+          :fire="firePreview"
+          :categories="categories"
+          :excluded-categories="excludedCategories"
+          :lean-categories="leanCategories"
+          :amounts-masked="Boolean(amountsMasked)"
+          :standard-error="errors.fireMonthlyExpenseOverride"
+          :lean-error="errors.leanMonthlyExpenseOverride"
+          @cycle="cycleCategory"
+          @reset="resetCategories"
+        />
+      </template>
+
+      <div v-else class="field full">
         <label class="field-control">
           <span>目标金额（万元）</span>
           <span class="input-unit">
             <input
-              v-model="fields.targetAmount"
+              v-model="fields.targetAmount" :class="{ 'private-amount': amountsMasked }"
               aria-label="目标金额"
               inputmode="decimal"
               placeholder="例如 100"
@@ -272,10 +404,17 @@ function applyPreset(value: number): void {
           </span>
         </label>
         <small v-if="errors.targetAmount" class="field-error">{{ errors.targetAmount }}</small>
-        <small v-else class="hint">例如 100 表示 100 万；留空则清除目标</small>
+        <small v-else class="hint">例如 100 表示 100 万。</small>
+        <button
+          v-if="settings.targetAmount !== null"
+          type="button"
+          class="clear-goal-link"
+          :disabled="saving"
+          @click="confirmClearGoal = true"
+        >取消当前目标</button>
       </div>
 
-      <div v-if="hasSalaryProfile" class="field full follow-banner">
+      <div v-if="hasSalaryProfile" class="follow-banner">
         <div>
           <b>{{ followProfile ? '跟随工资档案' : '手动覆盖' }}</b>
           <small>{{ followProfile ? '月收入、公积金和年终奖来自工资档案。' : '当前使用手填值，工资档案变化不会覆盖。' }}</small>
@@ -286,7 +425,7 @@ function applyPreset(value: number): void {
           @click.prevent="followProfile ? switchToManual() : switchToFollow()"
         >{{ followProfile ? '改为手动' : '改用工资档案' }}</button>
       </div>
-      <div v-else-if="settings.useSalaryProfile" class="field full follow-banner warning">
+      <div v-else-if="settings.useSalaryProfile" class="follow-banner warning">
         <div>
           <b>工资档案已停用</b>
           <small>请改为手动，或到「我的 → 个人信息」重新建立工资档案。</small>
@@ -296,48 +435,48 @@ function applyPreset(value: number): void {
       <div v-if="followProfile" class="field">
         <div class="field-control readonly-control">
           <span>月收入</span>
-          <b>¥{{ formatMoney(effective.monthlyIncome.value) }}</b>
+          <b>{{ money(effective.monthlyIncome.value) }}</b>
           <small class="source-badge">工资档案</small>
         </div>
       </div>
       <div v-else class="field">
         <label class="field-control">
           <span>月收入</span>
-          <input v-model="fields.monthlyIncome" aria-label="月收入" inputmode="decimal" placeholder="现金到账" autocomplete="off" />
+          <input v-model="fields.monthlyIncome" :class="{ 'private-amount': amountsMasked }" aria-label="月收入" inputmode="decimal" placeholder="现金到账" autocomplete="off" />
         </label>
         <small v-if="errors.monthlyIncome" class="field-error">{{ errors.monthlyIncome }}</small>
-        <small v-else-if="!fields.monthlyIncome" class="hint">{{ amountHint(effective.monthlyIncome) }}</small>
+        <small v-else-if="!fields.monthlyIncome" class="hint">{{ amountHint(effective.monthlyIncome, amountsMasked) }}</small>
         <button
           v-if="suggestions.income !== null"
           type="button"
           class="quick-fill"
           @click.prevent="applySuggestion('monthlyIncome', suggestions.income)"
         >
-          用计划收入 {{ formatMoney(suggestions.income) }}
+          用计划收入 {{ amountsMasked ? '••••' : formatMoney(suggestions.income) }}
         </button>
       </div>
 
       <div class="field">
         <label class="field-control">
           <span>月支出</span>
-          <input v-model="fields.monthlyExpense" aria-label="月支出" inputmode="decimal" placeholder="日常支出" autocomplete="off" />
+          <input v-model="fields.monthlyExpense" :class="{ 'private-amount': amountsMasked }" aria-label="月支出" inputmode="decimal" placeholder="日常支出" autocomplete="off" />
         </label>
         <small v-if="errors.monthlyExpense" class="field-error">{{ errors.monthlyExpense }}</small>
-        <small v-else-if="!fields.monthlyExpense" class="hint">{{ amountHint(effective.monthlyExpense) }}</small>
+        <small v-else-if="!fields.monthlyExpense" class="hint">{{ amountHint(effective.monthlyExpense, amountsMasked) }}</small>
         <button
           v-if="suggestions.expense !== null"
           type="button"
           class="quick-fill"
           @click.prevent="applySuggestion('monthlyExpense', suggestions.expense)"
         >
-          用账单预设 {{ formatMoney(suggestions.expense) }}
+          用账单预设 {{ amountsMasked ? '••••' : formatMoney(suggestions.expense) }}
         </button>
       </div>
 
       <div v-if="followProfile" class="field">
         <div class="field-control readonly-control">
           <span>公积金月缴存</span>
-          <b>¥{{ formatMoney(effective.monthlyProvidentDeposit.value) }}</b>
+          <b>{{ money(effective.monthlyProvidentDeposit.value) }}</b>
           <small class="source-badge">工资档案</small>
         </div>
       </div>
@@ -345,7 +484,7 @@ function applyPreset(value: number): void {
         <label class="field-control">
           <span>公积金月缴存</span>
           <input
-            v-model="fields.monthlyProvidentDeposit"
+            v-model="fields.monthlyProvidentDeposit" :class="{ 'private-amount': amountsMasked }"
             aria-label="公积金月缴存"
             inputmode="decimal"
             placeholder="0"
@@ -353,21 +492,21 @@ function applyPreset(value: number): void {
           />
         </label>
         <small v-if="errors.monthlyProvidentDeposit" class="field-error">{{ errors.monthlyProvidentDeposit }}</small>
-        <small v-else-if="!fields.monthlyProvidentDeposit" class="hint">{{ amountHint(effective.monthlyProvidentDeposit) }}</small>
+        <small v-else-if="!fields.monthlyProvidentDeposit" class="hint">{{ amountHint(effective.monthlyProvidentDeposit, amountsMasked) }}</small>
         <button
           v-if="suggestions.providentDeposit !== null"
           type="button"
           class="quick-fill"
           @click.prevent="applySuggestion('monthlyProvidentDeposit', suggestions.providentDeposit)"
         >
-          用缴存设置 {{ formatMoney(suggestions.providentDeposit) }}
+          用缴存设置 {{ amountsMasked ? '••••' : formatMoney(suggestions.providentDeposit) }}
         </button>
       </div>
 
       <div v-if="followProfile" class="field">
         <div class="field-control readonly-control">
           <span>年终奖（到手）</span>
-          <b>{{ (effective.annualBonus?.value ?? 0) > 0 ? `¥${formatMoney(effective.annualBonus?.value ?? 0)}` : '未设置' }}</b>
+          <b>{{ (effective.annualBonus?.value ?? 0) > 0 ? money(effective.annualBonus?.value ?? 0) : '未设置' }}</b>
           <small class="source-badge">{{ effective.bonusPayoutMonth?.value ?? 1 }} 月到账</small>
         </div>
       </div>
@@ -375,7 +514,7 @@ function applyPreset(value: number): void {
         <div class="field">
           <label class="field-control">
             <span>年终奖（到手）</span>
-            <input v-model="fields.annualBonus" aria-label="年终奖到手" inputmode="decimal" placeholder="0" autocomplete="off" />
+            <input v-model="fields.annualBonus" :class="{ 'private-amount': amountsMasked }" aria-label="年终奖到手" inputmode="decimal" placeholder="0" autocomplete="off" />
           </label>
           <small v-if="errors.annualBonus" class="field-error">{{ errors.annualBonus }}</small>
           <small v-else class="hint">预测和年度表按发放月计入，不计入月净积累。</small>
@@ -463,15 +602,31 @@ function applyPreset(value: number): void {
         <small class="hint">历史年化参考，不代表未来收益；可手动修改</small>
       </div>
 
-      <div class="derived">
-        <span>月净积累</span>
-        <b>{{ formatNet(previewNet) }}</b>
-        <span>组合年化</span>
-        <b>{{ formatRate(previewBlended) }}</b>
+      <div class="derived" :class="{ 'is-fire': goalMode === 'fire' }">
+        <div v-if="goalMode === 'fire'">
+          <span>储蓄率</span>
+          <b>{{ formatRate(firePreview?.savingsRatePercent ?? null) }}</b>
+        </div>
+        <div>
+          <span>月净积累</span>
+          <b>{{ amountsMasked && previewNet !== null ? '••••' : formatNet(previewNet) }}</b>
+        </div>
+        <div v-if="goalMode === 'fire'">
+          <span>FIRE 目标本金</span>
+          <b>{{ activeFire && activeFire.status !== 'noTarget' ? formatCapitalAmount(activeFire.targetCapital, Boolean(amountsMasked), true) : '—' }}</b>
+        </div>
+        <div v-else>
+          <span>组合年化</span>
+          <b>{{ formatRate(previewBlended) }}</b>
+        </div>
       </div>
 
-      <p v-if="bonusAmount > 0" class="bonus-hint field full">
-        年终奖 ¥{{ formatMoney(bonusAmount) }} 于每年 {{ bonusMonth }} 月计入达成时间，不计入月净积累。
+      <p v-if="bonusAmount > 0" class="bonus-hint">
+        年终奖 {{ money(bonusAmount) }} 于每年 {{ bonusMonth }} 月计入达成时间，不计入月净积累。
+      </p>
+
+      <p v-if="hasHiddenErrors" class="form-error">
+        请切换到{{ goalMode === 'fire' ? '自定义目标' : ' FIRE 模式' }}修正输入。
       </p>
 
       <p v-if="serverError" class="form-error">{{ serverError }}</p>
@@ -485,6 +640,17 @@ function applyPreset(value: number): void {
     </form>
   </BottomSheet>
 
+  <ConfirmSheet
+    :open="confirmClearGoal"
+    title="取消当前目标？"
+    message="取消后不再显示目标达成倒计时，页面仍会按当前速度展示长期积累预测。"
+    confirm-label="取消目标"
+    cancel-label="先保留"
+    danger
+    :busy="saving"
+    @confirm="clearTargetGoal"
+    @cancel="confirmClearGoal = false"
+  />
   <ConfirmSheet
     :open="discardOpen"
     title="放弃修改？"
@@ -501,19 +667,52 @@ function applyPreset(value: number): void {
 .form {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.form > * + :not(.actions) {
+  margin-top: var(--space-3);
+}
+
+.form > .field + .field {
+  margin-top: 0;
+}
+
+.goal-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-subtle);
+}
+
+.goal-mode button {
+  min-height: var(--touch-target);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-footnote);
+  font-weight: 600;
+}
+
+.goal-mode button[aria-pressed='true'] {
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-card);
+  color: var(--color-brand);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  min-height: 46px;
-  padding: 8px 14px;
+  min-height: 50px;
+  padding: 11px var(--space-4);
   background: var(--color-bg-surface);
   border-bottom: 1px solid var(--color-border-subtle);
-  transition: background-color 0.15s ease;
+  transition: background-color var(--motion-feedback) var(--ease-move);
 }
 
 .field:focus-within {
@@ -521,15 +720,14 @@ function applyPreset(value: number): void {
 }
 
 .form > .field:not(.field + *) {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
+  border-top-left-radius: var(--radius-sheet);
+  border-top-right-radius: var(--radius-sheet);
 }
 
 .form > .field:not(:has(+ .field)) {
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+  border-bottom-left-radius: var(--radius-sheet);
+  border-bottom-right-radius: var(--radius-sheet);
   border-bottom: 0;
-  margin-bottom: 10px;
 }
 
 .field.full {
@@ -540,7 +738,7 @@ function applyPreset(value: number): void {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
 .field-control > span:not(.input-unit) {
@@ -585,6 +783,10 @@ function applyPreset(value: number): void {
   box-shadow: none;
 }
 
+.field input.private-amount:not(:focus) {
+  -webkit-text-security: disc;
+}
+
 .input-unit {
   position: relative;
   display: flex;
@@ -611,14 +813,23 @@ function applyPreset(value: number): void {
 .hint,
 .field-error {
   display: block;
-  margin-top: 2px;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 400;
   line-height: 1.4;
 }
 
 .hint {
   color: var(--color-text-secondary);
+}
+
+.clear-goal-link {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-error);
+  font-size: var(--text-caption);
+  font-weight: 500;
 }
 
 .field-error {
@@ -662,12 +873,46 @@ function applyPreset(value: number): void {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-bg-surface));
   color: var(--color-text-secondary);
   font-size: 12px;
+}
+
+:global([data-theme="binance"]) .derived {
+  border-radius: 14px;
+}
+
+.derived > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.derived.is-fire {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.derived.is-fire > div {
+  flex-direction: column;
+  text-align: center;
+}
+
+.derived.is-fire b {
+  margin-right: 0;
+  overflow-wrap: anywhere;
+}
+
+.fire-presets .preset {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+}
+
+.fire-presets .preset[aria-pressed='true'] {
+  background: var(--color-brand-soft);
 }
 
 .derived b {
@@ -678,16 +923,15 @@ function applyPreset(value: number): void {
 }
 
 .form-error {
-  margin: 0 0 10px;
   color: var(--color-error);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 
 .actions {
   display: grid;
   grid-template-columns: 1fr 1.4fr;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: var(--space-4);
 }
 
 .ghost,
@@ -714,10 +958,13 @@ function applyPreset(value: number): void {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 10px;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-brand) 8%, var(--color-bg-surface));
+}
+
+:global([data-theme="binance"]) .follow-banner {
+  border-radius: 14px;
 }
 
 .follow-banner > div {
@@ -769,10 +1016,8 @@ function applyPreset(value: number): void {
 }
 
 .bonus-hint {
-  margin: 0 0 10px;
+  margin: 0;
   padding: 2px 6px;
-  background: transparent;
-  border: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   line-height: 1.55;

@@ -9,8 +9,10 @@ import type {
 } from '../types/gold'
 import { apiRequest } from './client'
 
-export function fetchGoldOverview(): Promise<GoldOverview> {
-  return apiRequest<GoldOverview>('/api/ledger/gold')
+export function fetchGoldOverview(options?: { fresh?: boolean }): Promise<GoldOverview> {
+  return options?.fresh
+    ? apiRequest<GoldOverview>('/api/ledger/gold', { cache: 'no-store' })
+    : apiRequest<GoldOverview>('/api/ledger/gold')
 }
 
 export function buyGold(input: BuyGoldInput): Promise<GoldMutationResult> {

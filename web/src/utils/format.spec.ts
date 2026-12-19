@@ -64,6 +64,21 @@ describe('amountTone', () => {
   })
 })
 
+it.each([
+  [-0, '0.00', '0.00', ''],
+  [-0.001, '-0.00', '−0.00', 'amount-loss'],
+  [0.005, '0.01', '+0.01', 'amount-gain'],
+  [-1.005, '-1.01', '−1.01', 'amount-loss'],
+  [1.0049999999999997, '1.00', '+1.00', 'amount-gain'],
+  ['9007199254740993.005', '9,007,199,254,740,993.01', '+9,007,199,254,740,993.01', 'amount-gain'],
+  ['-0', '0.00', '0.00', ''],
+  [Infinity, '—', '—', '']
+])('preserves money formatting and direction for %s', (value, money, signed, tone) => {
+  expect(formatMoney(value)).toBe(money)
+  expect(formatSignedMoney(value)).toBe(signed)
+  expect(amountTone(value)).toBe(tone)
+})
+
 describe('formatQuantity', () => {
   it('formats quantities with four decimals', () => {
     expect(formatQuantity(30)).toBe('30.0000')

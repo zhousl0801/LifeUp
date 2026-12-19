@@ -2,8 +2,9 @@
 import { useStartup } from '../composables/useStartup'
 import { navigateBack } from '../utils/navigation'
 import Decimal from 'decimal.js'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import {
   arriveFundSell,
   assignFundGroup,
@@ -20,15 +21,18 @@ import {
 } from '../api/funds'
 import { fetchPlanOverview } from '../api/plans'
 import { fetchQuoteStatus, refreshQuotes, type QuoteStatus } from '../api/quotes'
-import { clearReadCache, ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { useFundSearch } from '../composables/useFundSearch'
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import AppNav from '../components/AppNav.vue'
 import AppIcon from '../components/AppIcon.vue'
 import MoneyAmount from '../components/MoneyAmount.vue'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingState from '../components/LoadingState.vue'
 import BackButton from '../components/BackButton.vue'
+import InlineRetry from '../components/InlineRetry.vue'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
 import InvestmentHeroMetrics from '../components/InvestmentHeroMetrics.vue'
 import LoadingButton from '../components/LoadingButton.vue'
@@ -38,6 +42,7 @@ import ConfirmSheet from '../components/ConfirmSheet.vue'
 import FundReturnsPanel from '../components/FundReturnsPanel.vue'
 import InvestmentActivityList, { type InvestmentActivityRow } from '../components/InvestmentActivityList.vue'
 import UpdateRing from '../components/UpdateRing.vue'
+import FundRecordMenu from '../components/funds/FundRecordMenu.vue'
 import FundGroupManagerSheet from '../components/funds/FundGroupManagerSheet.vue'
 import {
   amountTone,
@@ -73,6 +78,7 @@ import type {
   FundOverview,
   FundPosition,
   FundSearchResult,
+  FundShareClass,
   FundSummary,
   PendingFundArrival,
   PendingFundBuy,
@@ -83,6 +89,15 @@ import type { AutoPlan } from '../types/plan'
 type SheetKind = 'opening' | 'buy' | 'buyConfirm' | 'shares' | 'sell' | 'sellConfirm' | 'sellArrival'
 type PortfolioView = 'positions' | 'returns' | 'activities' | 'plans'
 type GroupScope = 'all' | 'ungrouped' | string
+
+const positionSortOptions = [
+  { key: 'value', label: '资产' },
+  { key: 'daily', label: '日收益' },
+  { key: 'cumulative', label: '累计收益' },
+  { key: 'cumulativeRate', label: '累计收益率' }
+] as const
+type PositionSortKey = typeof positionSortOptions[number]['key']
+const fundNameCollator = new Intl.Collator('zh-Hans-CN')
 
 const platformOptions = ['券商直销', '支付宝', '天天基金', '银行']
 
@@ -96,9 +111,12 @@ function normalizeView(value: unknown): PortfolioView {
 }
 
 const today = todayInBusinessTimeZone()
-const overview = ref<FundOverview | null>(null)
+const { amountsMasked, maskMoney, maskSignedMoney } = useAmountPrivacy()
+const overview = ref<FundOverview | null>(readCachedSnapshot<FundOverview>('/api/ledger/funds') ?? null)
 const isLoading = ref(false)
 const errorMessage = ref('')
+const quoteRefreshError = ref('')
+const overviewStale = ref(false)
 const quoteRefreshing = ref(false)
 const quoteStatus = ref<QuoteStatus | null>(null)
 let quoteStatusTimer: ReturnType<typeof setInterval> | null = null
@@ -113,7 +131,17 @@ const confirmingBuyId = ref<string | null>(null)
 const duplicatePrompt = ref<{ position: FundPosition; shares: number; cost: number } | null>(null)
 const activeGroup = ref<GroupScope>('all')
 const activeView = ref<PortfolioView>(normalizeView(route.params.view))
+const viewTabsRef = useTemplateRef<HTMLElement>('viewTabs')
+const {
+  ready: viewPillReady,
+  animated: viewPillAnimated,
+  indicatorStyle: viewPillStyle
+} = useSlidingIndicator(viewTabsRef, activeView, {
+  activeSelector: 'button.active'
+})
 const expandedFund = ref<string | null>(null)
+const positionSortKey = ref<PositionSortKey>('value')
+const effectivePositionSort = computed(() => amountsMasked.value ? 'value' : positionSortKey.value)
 const groupSheetOpen = ref(false)
 const pendingGroupRemoval = ref<{ id: string; name: string } | null>(null)
 const groupDraft = ref('')
@@ -148,10 +176,10 @@ const form = reactive({
   code: '',
   shareClass: '',
   platform: '',
-  shares: '',
+  shares: null as string | null,
   cost: '',
   amount: '',
-  netAmount: '',
+  netAmount: null as string | null,
   netValue: '',
   netValueDate: today,
   fee: '0',
@@ -178,6 +206,46 @@ const selectedPendingBuy = computed<PendingFundBuy | null>(() =>
   overview.value?.pendingBuys.find((pending) => pending.transactionId === confirmingBuyId.value) ?? null)
 const selectedPendingArrival = computed<PendingFundArrival | null>(() =>
   overview.value?.pendingArrivals.find((pending) => pending.transactionId === arrivingConfirmId.value) ?? null)
+
+// Store only manual edits so switching privacy does not mark defaults as edited.
+const shareInput = computed({
+  get() {
+    if (form.shares !== null) return form.shares
+    if (amountsMasked.value) return ''
+
+    const shares = sheet.value === 'shares' ? selectedPosition.value?.shares : selectedSellApplication.value?.shares
+    return shares == null ? '' : String(shares)
+  },
+  set(value: string) {
+    form.shares = value
+  }
+})
+
+const estimatedSellProceeds = computed(() => {
+  if (sheet.value !== 'sellConfirm' || amountsMasked.value) return null
+
+  const shares = parseQuantity(shareInput.value)
+  const netValue = parsePrice(form.netValue)
+  const fee = parseAmount(form.fee)
+  if (shares === null || netValue === null || netValue <= 0 || fee === null || fee < 0) return null
+
+  return new Decimal(shares).mul(netValue).minus(fee)
+})
+
+const netAmountInput = computed({
+  get() {
+    if (form.netAmount !== null) return form.netAmount
+    if (amountsMasked.value) return ''
+    if (sheet.value === 'sellArrival') return String(selectedPendingArrival.value?.amount ?? '')
+
+    const estimate = estimatedSellProceeds.value
+    return estimate?.gt(0) ? estimate.toFixed(2, Decimal.ROUND_DOWN) : ''
+  },
+  set(value: string) {
+    form.netAmount = value
+    formError.value = ''
+  }
+})
 
 const allFunds = computed<FundSummary[]>(() => {
   const loaded = overview.value
@@ -336,17 +404,47 @@ const scope = computed(() => {
   }
 })
 
-const sortedFunds = computed(() => {
-  return [...scopedFunds.value].sort((left, right) =>
-    new Decimal(right.assetValue).comparedTo(left.assetValue)
-      || left.name.localeCompare(right.name, 'zh-Hans-CN'))
-})
-
 function cumulativeProfit(fund: FundSummary): number {
   return addAmounts(fund.holdingProfit, fund.realizedProfit)
 }
 
 const todayProfit = computed(() => latestFundDailyProfit(scopedFunds.value, today))
+
+function cumulativeUnavailable(fund: FundSummary): string | undefined {
+  if (!fund.historyConfirmed) return '待核对'
+  if (!fund.hasEffectiveQuotes) return '行情待补'
+  return undefined
+}
+
+function positionSortValue(fund: FundSummary, sort: PositionSortKey): number | null {
+  switch (sort) {
+    case 'value':
+      return fund.assetValue
+    case 'daily':
+      return fund.hasDailyProfit && fund.dailyProfitDate === todayProfit.value.latestDate
+        && todayProfit.value.latestDate !== null ? fund.dailyProfit : null
+    case 'cumulative':
+      return cumulativeUnavailable(fund) ? null : cumulativeProfit(fund)
+    case 'cumulativeRate':
+      return cumulativeUnavailable(fund) ? null : calculatePercent(cumulativeProfit(fund), fund.cost)
+  }
+}
+
+const sortedFunds = computed(() => {
+  const sort = effectivePositionSort.value
+  return scopedFunds.value
+    .map((fund) => ({ fund, value: positionSortValue(fund, sort) }))
+    .sort((left, right) => {
+      const primaryOrder = left.value === right.value
+        ? 0
+        : (right.value ?? Number.NEGATIVE_INFINITY) - (left.value ?? Number.NEGATIVE_INFINITY)
+      return primaryOrder
+        || right.fund.assetValue - left.fund.assetValue
+        || fundNameCollator.compare(left.fund.name, right.fund.name)
+        || left.fund.key.localeCompare(right.fund.key)
+    })
+    .map(({ fund }) => fund)
+})
 
 const todayProfitRate = computed(() => {
   const { latestDate, value } = todayProfit.value
@@ -370,9 +468,9 @@ const hasQuoteError = computed(() => {
   const run = quoteStatus.value?.lastRun
   return !isUpdating.value && !!run && run.fundAttempted > 0 && run.fundFailed > 0
 })
-const todayProfitTone = computed(() => amountTone(todayProfit.value.hasValue ? todayProfit.value.value : null))
+const quoteComplete = computed(() => !!quoteStatus.value && todayProfit.value.complete && !hasQuoteError.value)
 const quoteProfitTone = computed(() =>
-  quoteStatus.value && todayProfit.value.complete && !hasQuoteError.value ? todayProfitTone.value : ''
+  quoteComplete.value && !amountsMasked.value ? amountTone(todayProfit.value.value) : ''
 )
 const todayProfitStatus = computed(() => {
   if (!todayProfit.value.hasValue) {
@@ -471,7 +569,7 @@ const canSubmit = computed(() => {
     case 'opening':
       return form.name.trim() !== ''
         && form.code.trim() !== ''
-        && parseNonNegativeQuantity(form.shares) !== null
+        && parseNonNegativeQuantity(shareInput.value) !== null
         && parseAmount(form.cost) !== null
         && form.businessDate !== ''
     case 'buy':
@@ -479,61 +577,43 @@ const canSubmit = computed(() => {
         && (parseAmount(form.fee) ?? -1) >= 0
         && (parseAmount(form.fee) ?? Number.POSITIVE_INFINITY) < (parseAmount(form.amount) ?? 0)
     case 'shares':
-      return form.positionId !== '' && parseNonNegativeQuantity(form.shares) !== null
+      return form.positionId !== '' && parseNonNegativeQuantity(shareInput.value) !== null
     case 'sell':
-      return form.positionId !== '' && parseQuantity(form.shares) !== null && form.businessDate !== ''
+      return form.positionId !== '' && parseQuantity(shareInput.value) !== null && form.businessDate !== ''
     case 'sellConfirm':
       return confirmingSellId.value !== null
-        && parseQuantity(form.shares) !== null
+        && parseQuantity(shareInput.value) !== null
         && parsePrice(form.netValue) !== null
-        && (parseAmount(form.netAmount) ?? 0) > 0
+        && (parseAmount(netAmountInput.value) ?? 0) > 0
         && parseAmount(form.fee) !== null
         && form.businessDate !== ''
     case 'sellArrival':
-      return arrivingConfirmId.value !== null && (parseAmount(form.netAmount) ?? 0) > 0
+      return arrivingConfirmId.value !== null && (parseAmount(netAmountInput.value) ?? 0) > 0
         && form.businessDate !== ''
     default:
       return false
   }
 })
 
-watch(
-  () => form.positionId,
-  (positionId) => {
-    const position = overview.value?.positions.find((item) => item.id === positionId)
-
-    if (!position || sheet.value !== 'shares') {
-      return
-    }
-
-    form.shares = String(position.shares)
-  }
-)
-
 const startup = useStartup()
 onMounted(async () => {
   const read = loadOverview()
-  const getRefresh = startup?.register(read)
-  await read
-  if (unmounted) {
-    return
-  }
-
-  const refresh = overview.value && getRefresh?.()
-  if (refresh) {
-    quoteRefreshing.value = true
-    void refresh.then(async () => {
-      if (!unmounted) await Promise.all([loadOverview(), loadQuoteStatus(false)])
-    }).catch(() => {
-      if (!unmounted) toast.info('行情刷新失败，请稍后重试。')
-    }).finally(() => { quoteRefreshing.value = false })
-  } else {
-    void loadQuoteStatus()
-  }
-  startQuoteStatusPolling()
-
-  if (activeView.value === 'plans') {
-    await loadPlans()
+  void loadQuoteStatus()
+  if (activeView.value === 'plans') void loadPlans()
+  const getRefresh = await startup?.register(read)
+  if (unmounted || !overview.value) return
+  const pending = getRefresh?.()
+  if (!pending) return
+  quoteRefreshing.value = true
+  try {
+    const run = await pending
+    if (unmounted) return
+    if (run.fundFailed) quoteRefreshError.value = `${run.fundFailed} 项基金行情刷新失败`
+    await Promise.all([loadOverview(true), loadQuoteStatus(false)])
+  } catch (error) {
+    quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
+  } finally {
+    quoteRefreshing.value = false
   }
 })
 
@@ -548,12 +628,13 @@ watch(
   }
 )
 
-async function loadOverview(): Promise<void> {
+async function loadOverview(fresh = false): Promise<void> {
   isLoading.value = true
   errorMessage.value = ''
 
   try {
-    overview.value = await fetchFundOverview()
+    overview.value = fresh ? await fetchFundOverview({ fresh: true }) : await fetchFundOverview()
+    overviewStale.value = false
     ensureActiveGroup()
 
     if (!form.positionId && sheet.value !== 'opening' && overview.value.positions.length > 0) {
@@ -566,25 +647,35 @@ async function loadOverview(): Promise<void> {
       return
     }
 
-    if (overview.value) toast.info('基金数据暂时无法更新，已保留上次结果。')
-    else errorMessage.value = getApiErrorMessage(error, '基金数据加载失败，请重试。')
+    if (overview.value) {
+      overviewStale.value = true
+      return
+    }
+    errorMessage.value = getApiErrorMessage(error, '基金数据加载失败，请重试。')
   } finally {
     isLoading.value = false
   }
 }
 
+let readingQuoteStatus = false
 async function loadQuoteStatus(reloadOnCompletion = true): Promise<void> {
+  if (readingQuoteStatus) return
+  readingQuoteStatus = true
   try {
     const wasUpdating = quoteStatus.value?.isRunning ?? false
     const status = await fetchQuoteStatus()
-    quoteStatus.value = status
+    if (unmounted) return
+    if (status.isRunning) startQuoteStatusPolling()
+    else stopQuoteStatusPolling()
 
     if (reloadOnCompletion && wasUpdating && !status.isRunning) {
-      clearReadCache()
-      await loadOverview()
+      await loadOverview(true)
     }
+    quoteStatus.value = status
   } catch {
     // 行情状态只是辅助信息，读取失败不阻塞基金页。
+  } finally {
+    readingQuoteStatus = false
   }
 }
 
@@ -592,13 +683,14 @@ async function syncQuotes(): Promise<void> {
   if (isUpdating.value || !overview.value) return
 
   quoteRefreshing.value = true
+  quoteRefreshError.value = ''
   try {
     const run = await refreshQuotes('funds')
     await Promise.all([loadOverview(), loadQuoteStatus(false)])
-    if (!overview.value) return
+    if (!overview.value || overviewStale.value) return
 
     if (run.fundFailed > 0) {
-      toast.info(`刷新完成：成功 ${run.fundSucceeded}，失败 ${run.fundFailed}`)
+      quoteRefreshError.value = `${run.fundFailed} 项基金行情刷新失败`
     } else if (run.fundSucceeded === 0) {
       toast.info('暂无可刷新行情')
     } else if (run.updated === 0) {
@@ -607,7 +699,7 @@ async function syncQuotes(): Promise<void> {
       toast.success(`已更新 ${run.updated} 项行情`)
     }
   } catch (error) {
-    toast.error(getApiErrorMessage(error, '行情刷新失败'))
+    quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
   } finally {
     quoteRefreshing.value = false
   }
@@ -653,41 +745,72 @@ function ensureActiveGroup(): void {
 }
 
 function metricDisplay(fund: FundSummary) {
-  const cumulative = cumulativeProfit(fund)
+  const unavailable = cumulativeUnavailable(fund)
+  const cumulative = unavailable ? null : cumulativeProfit(fund)
   const rate = calculatePercent(cumulative, fund.cost)
   return [
     {
       key: 'daily',
       label: '日收益',
-      value: fund.hasDailyProfit ? formatSignedMoney(fund.dailyProfit) : '—',
-      sub: fund.hasDailyProfit && fund.dailyProfitRate !== null
+      value: fund.hasDailyProfit ? maskSignedMoney(fund.dailyProfit) : '—',
+      sub: fund.hasDailyProfit && fund.dailyProfitRate !== null && !amountsMasked.value
         ? `${formatSignedMoney(fund.dailyProfitRate)}%`
         : undefined,
-      tone: amountTone(fund.hasDailyProfit ? fund.dailyProfit : null)
+      date: fund.hasDailyProfit && fund.dailyProfitDate ? monthDayText(fund.dailyProfitDate) : undefined,
+      tone: amountsMasked.value ? '' : amountTone(fund.hasDailyProfit ? fund.dailyProfit : null)
     },
     {
       key: 'cumulative',
       label: '累计收益',
-      value: fund.historyConfirmed ? formatSignedMoney(cumulative) : '待核对',
-      tone: amountTone(fund.historyConfirmed ? cumulative : null)
+      value: unavailable ?? maskSignedMoney(cumulative),
+      tone: amountsMasked.value ? '' : amountTone(cumulative)
     },
     {
       key: 'cumulativeRate',
       label: '累计收益率',
-      value: !fund.historyConfirmed
-        ? '待核对'
-        : !fund.hasEffectiveQuotes
-          ? '行情待补'
-          : rate === null ? '—' : `${formatSignedMoney(rate)}%`,
-      tone: amountTone(fund.historyConfirmed && fund.hasEffectiveQuotes ? rate : null)
+      value: unavailable ?? (rate === null ? '—' : amountsMasked.value ? '••••' : `${formatSignedMoney(rate)}%`),
+      tone: amountsMasked.value ? '' : amountTone(rate)
     }
   ]
 }
 
 function weightOf(fund: FundSummary): string {
+  if (amountsMasked.value) return '••••'
+
   const weight = calculatePercent(fund.assetValue, scope.value.assetValue)
   return weight !== null ? `${formatMoney(weight)}%` : '—'
 }
+
+function maskQuantity(value: Decimal.Value): string {
+  return amountsMasked.value ? '••••' : formatQuantity(value)
+}
+
+function holdingAverage(fundClass: FundShareClass): string {
+  return fundClass.shares > 0 ? maskQuantity(new Decimal(fundClass.cost).div(fundClass.shares)) : '—'
+}
+
+function quoteText(netValue: number, date: string): string {
+  return `净值 ${formatQuantity(netValue)} · ${monthDayText(date)}`
+}
+
+function classQuote(fundClass: FundShareClass) {
+  const effective = fundClass.platforms.filter((holding) => holding.hasEffectiveQuote)
+  const first = effective[0]
+  if (!first) return { summary: '行情待补', split: false }
+
+  const consistent = fundClass.netValue !== null && first.netValueDate && effective.every((holding) =>
+    holding.netValue === fundClass.netValue && holding.netValueDate === first.netValueDate
+  )
+  if (consistent) return { summary: quoteText(first.netValue, first.netValueDate), split: false }
+
+  const split = fundClass.platforms.length > 1
+  return { summary: split ? '各平台净值不同步' : '行情待补', split }
+}
+
+const expandedClasses = computed(() => {
+  const fund = scopedFunds.value.find((item) => item.key === expandedFund.value)
+  return fund?.classes.map((fundClass) => ({ fundClass, quote: classQuote(fundClass) })) ?? []
+})
 
 // 待确认买入在确认净值日就定了份额，只是还没确认，所以卡片资产要把它算进去，
 // 否则各只基金加起来和顶部总额对不上。
@@ -715,6 +838,12 @@ async function setView(view: PortfolioView): Promise<void> {
   if (view === 'plans') {
     await loadPlans()
   }
+}
+
+function showPendingActivities(): void {
+  activityTypeFilter.value = 'all'
+  activityStatusFilter.value = 'pending'
+  void setView('activities')
 }
 
 async function loadPlans(): Promise<void> {
@@ -785,7 +914,7 @@ async function submitGroup(): Promise<void> {
     await loadOverview()
     groupDetailId.value = created.id
   } catch (error) {
-    groupError.value = getApiErrorMessage(error, '新增分组失败，请重试。')
+    toast.error(getApiErrorMessage(error, '新增分组失败，请重试。'))
   } finally {
     groupBusy.value = false
   }
@@ -814,7 +943,7 @@ async function saveGroupName(groupId: string): Promise<void> {
     toast.success('分组已更名')
     await loadOverview()
   } catch (error) {
-    groupError.value = getApiErrorMessage(error, '分组改名失败，请重试。')
+    toast.error(getApiErrorMessage(error, '分组改名失败，请重试。'))
   } finally {
     groupBusy.value = false
   }
@@ -849,7 +978,7 @@ async function confirmRemoveGroup(): Promise<void> {
     pendingGroupRemoval.value = null
     await loadOverview()
   } catch (error) {
-    groupError.value = getApiErrorMessage(error, '删除分组失败，请重试。')
+    toast.error(getApiErrorMessage(error, '删除分组失败，请重试。'))
     pendingGroupRemoval.value = null
   } finally {
     groupBusy.value = false
@@ -879,7 +1008,7 @@ async function toggleGroupFund(fund: FundSummary): Promise<void> {
     toast.success(isMember ? '已移出分组' : '已加入分组')
     await loadOverview()
   } catch (error) {
-    groupError.value = getApiErrorMessage(error, '调整分组资产失败，请重试。')
+    toast.error(getApiErrorMessage(error, '调整分组资产失败，请重试。'))
     await loadOverview()
   } finally {
     groupBusy.value = false
@@ -898,10 +1027,10 @@ function openSheet(kind: SheetKind, positionId?: string): void {
   form.businessDate = today
   form.priorProfit = ''
   form.priorProfitSign = 1
-  form.shares = ''
+  form.shares = null
   form.cost = ''
   form.amount = ''
-  form.netAmount = ''
+  form.netAmount = null
   form.fee = '0'
   form.name = ''
   form.code = ''
@@ -923,21 +1052,31 @@ function openSheet(kind: SheetKind, positionId?: string): void {
 
   form.positionId = positionId ?? overview.value?.positions[0]?.id ?? ''
   form.platform = ''
-
-  const position = selectedPosition.value
-  if (kind === 'shares' && position) {
-    form.shares = String(position.shares)
-  }
 }
 
 function openSellConfirmSheet(application: PendingFundSell): void {
   openSheet('sellConfirm', application.positionId)
   confirmingSellId.value = application.transactionId
-  form.shares = String(application.shares)
   form.netValue = ''
   form.netValueDate = application.businessDate
   form.businessDate = today
   form.note = application.note ?? ''
+}
+
+function estimateSellNetAmount(): void {
+  const estimate = estimatedSellProceeds.value
+  if (!estimate) {
+    formError.value = '请先填写有效的确认份额、成交净值和费用。'
+    return
+  }
+
+  if (estimate.lte(0)) {
+    formError.value = '扣除费用后的净回款必须大于 0。'
+    return
+  }
+
+  formError.value = ''
+  form.netAmount = null
 }
 
 function openBuyConfirmSheet(pending: PendingFundBuy): void {
@@ -945,31 +1084,9 @@ function openBuyConfirmSheet(pending: PendingFundBuy): void {
   confirmingBuyId.value = pending.transactionId
 }
 
-function estimateSellNetAmount(): void {
-  const shares = parseQuantity(form.shares)
-  const netValue = parsePrice(form.netValue)
-  const fee = parseAmount(form.fee)
-
-  if (shares === null || netValue === null || netValue <= 0 || fee === null || fee < 0) {
-    formError.value = '请先填写有效的确认份额、成交净值和费用。'
-    return
-  }
-
-  const gross = new Decimal(shares).mul(netValue).minus(fee)
-
-  if (gross.lte(0)) {
-    formError.value = '扣除费用后的净回款必须大于 0。'
-    return
-  }
-
-  formError.value = ''
-  form.netAmount = gross.toFixed(2, Decimal.ROUND_DOWN)
-}
-
 function openArrivalSheet(arrival: PendingFundArrival): void {
   openSheet('sellArrival', arrival.positionId)
   arrivingConfirmId.value = arrival.transactionId
-  form.netAmount = String(arrival.amount)
   form.businessDate = today
   form.note = arrival.note ?? ''
 }
@@ -1003,7 +1120,7 @@ async function submit(): Promise<void> {
       await submitSellArrival()
     }
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '保存失败，请重试。')
+    toast.error(getApiErrorMessage(error, '保存失败，请重试。'))
   } finally {
     isSaving.value = false
   }
@@ -1036,7 +1153,7 @@ function parsePriorProfit(): number | null {
 }
 
 async function submitOpening(forceAdd = false): Promise<void> {
-  const shares = parseNonNegativeQuantity(form.shares)
+  const shares = parseNonNegativeQuantity(shareInput.value)
   const cost = parseAmount(form.cost)
   const priorRealizedProfit = parsePriorProfit()
 
@@ -1125,7 +1242,7 @@ async function updateDuplicatePosition(): Promise<void> {
     sheet.value = null
     await loadOverview()
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '更新已有持仓失败，请重试。')
+    toast.error(getApiErrorMessage(error, '更新已有持仓失败，请重试。'))
   } finally {
     isSaving.value = false
   }
@@ -1142,7 +1259,7 @@ async function addDuplicatePosition(): Promise<void> {
   try {
     await submitOpening(true)
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '保存失败，请重试。')
+    toast.error(getApiErrorMessage(error, '保存失败，请重试。'))
   } finally {
     isSaving.value = false
   }
@@ -1179,7 +1296,7 @@ async function submitBuy(): Promise<void> {
 
 async function submitShareCorrection(): Promise<void> {
   const position = selectedPosition.value
-  const shares = parseNonNegativeQuantity(form.shares)
+  const shares = parseNonNegativeQuantity(shareInput.value)
   if (!position || shares === null) {
     formError.value = '请填写有效的持仓份额。'
     return
@@ -1199,7 +1316,7 @@ async function submitShareCorrection(): Promise<void> {
 
 async function submitSell(): Promise<void> {
   const position = selectedPosition.value
-  const shares = parseQuantity(form.shares)
+  const shares = parseQuantity(shareInput.value)
 
   if (!position) {
     formError.value = '请选择基金持仓。'
@@ -1226,9 +1343,9 @@ async function submitSell(): Promise<void> {
 
 async function submitSellConfirm(): Promise<void> {
   const application = selectedSellApplication.value
-  const shares = parseQuantity(form.shares)
+  const shares = parseQuantity(shareInput.value)
   const netValue = parsePrice(form.netValue)
-  const netAmount = parseAmount(form.netAmount)
+  const netAmount = parseAmount(netAmountInput.value)
   const fee = parseAmount(form.fee)
 
   if (!application) {
@@ -1286,7 +1403,7 @@ async function submitSellConfirm(): Promise<void> {
 
 async function submitSellArrival(): Promise<void> {
   const arrival = selectedPendingArrival.value
-  const amount = parseAmount(form.netAmount)
+  const amount = parseAmount(netAmountInput.value)
 
   if (!arrival) {
     formError.value = '待到账记录不存在，请刷新后重试。'
@@ -1376,7 +1493,7 @@ async function cancelPending(transactionId: string): Promise<void> {
     sheet.value = null
     await loadOverview()
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '撤销失败，请刷新后重试。')
+    toast.error(getApiErrorMessage(error, '撤销失败，请刷新后重试。'))
   } finally {
     cancellingPendingId.value = null
   }
@@ -1393,14 +1510,7 @@ function goBack(): void {
       <BackButton @back="goBack" />
       <h1>基金</h1>
       <div class="funds-header-actions">
-        <details class="investment-actions">
-          <summary class="icon-button" aria-label="记录投资"><AppIcon name="plus" /></summary>
-          <div class="funds-actions" @click="($event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open')">
-            <button type="button" class="action-secondary" @click="openSheet('opening')">录入持仓</button>
-            <button type="button" class="action-primary" :disabled="!overview?.positions.length" @click="openSheet('buy')">买入</button>
-            <button type="button" class="action-secondary" :disabled="!overview?.positions.length" @click="openSheet('sell')">卖出</button>
-          </div>
-        </details>
+        <FundRecordMenu :has-positions="!!overview?.positions.length" @select="openSheet" />
         <QuoteRefreshButton :refreshing="isUpdating" :disabled="!overview" @refresh="syncQuotes" />
       </div>
     </header>
@@ -1412,7 +1522,7 @@ function goBack(): void {
 
     <section v-else-if="errorMessage" class="state">
       <p>{{ errorMessage }}</p>
-      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview">重新加载</LoadingButton>
+      <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadOverview()">重新加载</LoadingButton>
     </section>
 
     <template v-else-if="overview">
@@ -1420,6 +1530,7 @@ function goBack(): void {
         <p class="hero-label">
           总资产
           <span class="hero-tag">{{ scope.historyConfirmed ? '已确认持仓' : '持仓日期待确认' }}</span>
+          <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance">
           <template v-if="scope.hasEffectiveQuotes"><span class="hero-currency">¥</span><MoneyAmount :value="scope.assetValue" prefix="" /></template>
@@ -1444,7 +1555,7 @@ function goBack(): void {
             <UpdateRing :value="0" :total="todayProfit.total" />
             <span>行情待补</span>
           </small>
-          <small v-else-if="todayProfitStatus || quoteProfitTone" class="hero-update" :class="{ 'is-warning': hasQuoteError }">
+          <small v-else-if="todayProfitStatus || quoteProfitTone || (amountsMasked && quoteComplete)" class="hero-update" :class="{ 'is-warning': hasQuoteError }">
             <UpdateRing :value="todayProfit.covered" :total="todayProfit.total" :profit-tone="quoteProfitTone" />
             <span>{{ todayProfitStatus || '净值已更新' }}</span>
           </small>
@@ -1456,7 +1567,31 @@ function goBack(): void {
         </div>
       </section>
 
-      <div class="view-tabs ui-segmented" role="tablist" aria-label="投资视图">
+      <InlineRetry v-if="overviewStale && !isLoading" @retry="loadOverview(true)">持仓未更新，显示上次记录</InlineRetry>
+      <InlineRetry v-else-if="!isUpdating && (quoteRefreshError || hasQuoteError)" class="quote-retry" @retry="syncQuotes">
+        {{ quoteRefreshError || '部分基金行情刷新失败' }}
+      </InlineRetry>
+
+      <div class="funds-quick-actions" :class="{ 'has-positions': overview.positions.length > 0 }">
+        <template v-if="overview.positions.length">
+          <button type="button" class="action-primary" @click="openSheet('buy')">买入</button>
+          <button type="button" class="action-secondary" @click="openSheet('sell')">卖出</button>
+        </template>
+        <button
+          type="button"
+          :class="overview.positions.length ? 'action-secondary' : 'action-primary'"
+          @click="openSheet('opening')"
+        >录入持仓</button>
+      </div>
+
+      <div ref="viewTabs" class="view-tabs ui-segmented" :class="{ 'has-pill': viewPillReady }" role="tablist" aria-label="投资视图">
+        <span
+          v-if="viewPillReady"
+          class="view-tabs-pill"
+          :class="{ 'is-animated': viewPillAnimated }"
+          :style="viewPillStyle"
+          aria-hidden="true"
+        />
         <button type="button" role="tab" :aria-selected="activeView === 'positions'" :class="{ active: activeView === 'positions' }" @click="setView('positions')">持仓明细</button>
         <button type="button" role="tab" :aria-selected="activeView === 'returns'" :class="{ active: activeView === 'returns' }" @click="setView('returns')">收益日历</button>
         <button
@@ -1501,9 +1636,33 @@ function goBack(): void {
       </template>
 
       <template v-else-if="activeView === 'positions'">
+        <button v-if="pendingCount" type="button" class="funds-pending-reminder" @click="showPendingActivities">
+          <span class="pending-reminder-items">
+            <span v-if="scopedPendingBuys.length">
+              {{ scopedPendingBuys.length }} 笔待确认买入 · 扣款 {{ maskMoney(scope.pendingBuyAmount) }}
+            </span>
+            <span v-if="scopedSellApplications.length">{{ scopedSellApplications.length }} 笔赎回申请中</span>
+            <span v-if="scopedPendingArrivals.length">
+              {{ scopedPendingArrivals.length }} 笔待到账 {{ maskMoney(scope.pendingArrivalAmount) }}
+            </span>
+          </span>
+          <span class="pending-reminder-action">去处理 <AppIcon name="chevron" /></span>
+        </button>
+
         <div class="section-head">
           <h2>持仓明细</h2>
-          <span class="meta">可用现金 ¥{{ formatMoney(overview.cashBalance) }}</span>
+          <span class="meta">可用现金 {{ maskMoney(overview.cashBalance) }}</span>
+        </div>
+
+        <div v-if="scopedFunds.length > 1" class="fund-sort" role="group" aria-label="持仓排序">
+          <button
+            v-for="option in positionSortOptions"
+            :key="option.key"
+            type="button"
+            :aria-pressed="effectivePositionSort === option.key"
+            :disabled="amountsMasked && option.key !== 'value'"
+            @click="!amountsMasked && (positionSortKey = option.key)"
+          >{{ option.label }}</button>
         </div>
 
         <section v-if="sortedFunds.length" class="fund-list">
@@ -1545,67 +1704,73 @@ function goBack(): void {
                   </span>
                   <div class="fund-metric-value">
                     <b :class="metric.tone">{{ metric.value }}</b>
+                    <small v-if="metric.date" class="fund-metric-date">{{ metric.date }}</small>
                   </div>
                 </div>
               </div>
             </header>
 
-            <div v-if="expandedFund === fund.key" class="fund-detail">
-              <section
-                v-for="(fundClass, index) in fund.classes"
-                :key="fundClass.key ?? index"
-                class="fund-class"
-              >
-                <header class="fund-class-head">
-                  <strong>{{ fundClass.shareClass ? `${fundClass.shareClass} 类` : '未标类别' }}</strong>
-                  <span>{{ formatQuantity(fundClass.shares) }} 份 · 成本 ¥{{ formatMoney(fundClass.cost) }}</span>
-                </header>
-                <div class="fund-class-values">
-                  <div>
-                    <span>估值</span>
-                    <b>¥{{ formatMoney(fundClass.value) }}</b>
-                  </div>
-                  <div>
-                    <span>持有盈亏</span>
-                    <b :class="amountTone(fundClass.holdingProfit)">
-                      {{ formatSignedMoney(fundClass.holdingProfit) }}
-                    </b>
-                  </div>
-                  <div>
-                    <span>已实现盈亏</span>
-                    <b :class="amountTone(fundClass.realizedProfit)">
-                      {{ formatSignedMoney(fundClass.realizedProfit) }}
-                    </b>
-                  </div>
-                </div>
-                <p class="fund-class-meta">
-                  {{ fundClass.netValue === null ? '净值来源不一致' : `净值 ${formatQuantity(fundClass.netValue)}` }}
-                </p>
-                <div class="holding-actions">
-                  <div v-for="holding in fundClass.platforms" :key="holding.positionId" class="holding-action-row">
-                    <div class="holding-copy">
-                      <strong>{{ holding.platform || '未标平台' }}</strong>
-                      <small v-if="fundClass.platforms.length > 1">{{ formatQuantity(holding.shares) }} 份</small>
+            <Transition name="collapse-reveal">
+              <div v-if="expandedFund === fund.key" class="fund-detail">
+                <section
+                  v-for="({ fundClass, quote }, index) in expandedClasses"
+                  :key="fundClass.key ?? index"
+                  class="fund-class"
+                >
+                  <header class="fund-class-head">
+                    <strong>{{ fundClass.shareClass ? `${fundClass.shareClass} 类` : '未标类别' }}</strong>
+                    <span>{{ maskQuantity(fundClass.shares) }} 份 · 成本 {{ maskMoney(fundClass.cost) }}</span>
+                  </header>
+                  <div class="fund-class-values">
+                    <div>
+                      <span>估值</span>
+                      <b>{{ maskMoney(fundClass.value) }}</b>
                     </div>
-                    <div class="holding-buttons">
-                      <button type="button" @click="openSheet('buy', holding.positionId)">买入</button>
-                      <button type="button" @click="openSheet('sell', holding.positionId)">卖出</button>
-                      <button type="button" @click="openSheet('shares', holding.positionId)">调整份额</button>
+                    <div>
+                      <span>持有盈亏</span>
+                      <b :class="amountsMasked ? '' : amountTone(fundClass.holdingProfit)">
+                        {{ maskSignedMoney(fundClass.holdingProfit) }}
+                      </b>
+                    </div>
+                    <div>
+                      <span>已实现盈亏</span>
+                      <b :class="amountsMasked ? '' : amountTone(fundClass.realizedProfit)">
+                        {{ maskSignedMoney(fundClass.realizedProfit) }}
+                      </b>
                     </div>
                   </div>
-                </div>
-                <p class="fund-class-code">
-                  {{ fundClass.code ?? fundClass.platforms[0]?.code ?? '未填代码' }} ·
-                  {{ fundClass.identityBasis ?? (fundClass.platforms[0]?.code ? '按基金代码和类别匹配' : '按规范化基金名称和类别匹配') }}
-                </p>
-              </section>
+                  <p class="fund-class-meta">
+                    持仓均价 {{ holdingAverage(fundClass) }} · {{ quote.summary }}
+                  </p>
+                  <div class="holding-actions">
+                    <div v-for="holding in fundClass.platforms" :key="holding.positionId" class="holding-action-row">
+                      <div class="holding-copy">
+                        <strong>{{ holding.platform || '未标平台' }}</strong>
+                        <small v-if="fundClass.platforms.length > 1">{{ maskQuantity(holding.shares) }} 份</small>
+                        <small v-if="quote.split">
+                          {{ holding.hasEffectiveQuote && holding.netValueDate ? quoteText(holding.netValue, holding.netValueDate) : '行情待补' }}
+                        </small>
+                      </div>
+                      <div class="holding-buttons">
+                        <button type="button" @click="openSheet('buy', holding.positionId)">买入</button>
+                        <button type="button" @click="openSheet('sell', holding.positionId)">卖出</button>
+                        <button type="button" @click="openSheet('shares', holding.positionId)">调整份额</button>
+                      </div>
+                    </div>
+                  </div>
+                  <p class="fund-class-code">
+                    {{ fundClass.code ?? fundClass.platforms[0]?.code ?? '未填代码' }} ·
+                    {{ fundClass.identityBasis ?? (fundClass.platforms[0]?.code ? '按基金代码和类别匹配' : '按规范化基金名称和类别匹配') }}
+                  </p>
+                </section>
 
-              <p v-if="fund.classes.length > 1" class="summary-note">
-                同一基金的 A/C 类分别列示份额和净值，不合并份额，也不平均净值。
-                <template v-if="!fund.hasEffectiveQuotes"> 部分持仓行情依据不足，估值仅供参考。</template>
-              </p>
-              <p v-else-if="!fund.hasEffectiveQuotes" class="summary-note">部分持仓行情依据不足，估值仅供参考。</p>
-            </div>
+                <p v-if="fund.classes.length > 1" class="summary-note">
+                  同一基金的 A/C 类分别列示份额和净值，不合并份额，也不平均净值。
+                  <template v-if="!fund.hasEffectiveQuotes"> 部分持仓行情依据不足，估值仅供参考。</template>
+                </p>
+                <p v-else-if="!fund.hasEffectiveQuotes" class="summary-note">部分持仓行情依据不足，估值仅供参考。</p>
+              </div>
+            </Transition>
           </article>
         </section>
 
@@ -1641,6 +1806,7 @@ function goBack(): void {
         <InvestmentActivityList
           v-if="filteredActivityRows.length"
           :rows="filteredActivityRows"
+          :amounts-masked="amountsMasked"
           stagger
           @select="openActivityRow"
         />
@@ -1674,7 +1840,7 @@ function goBack(): void {
                 · 下期 {{ plan.nextDueDate ? formatBusinessDate(plan.nextDueDate) : '待定' }}
               </small>
             </div>
-            <b>¥{{ formatMoney(plan.amount) }}</b>
+            <b>{{ maskMoney(plan.amount) }}</b>
             <RouterLink to="/plans">管理</RouterLink>
           </article>
         </section>
@@ -1689,6 +1855,7 @@ function goBack(): void {
       :open="groupSheetOpen"
       :groups="groups"
       :all-funds="allFunds"
+      :amounts-masked="amountsMasked"
       :detail-id="groupDetailId"
       :editing-group-id="editingGroupId"
       :busy="groupBusy"
@@ -1715,11 +1882,11 @@ function goBack(): void {
       <div class="sheet-summary">
         <div v-if="sheet !== 'buyConfirm'" class="summary-line">
           <span>可用现金</span>
-          <b>¥{{ formatMoney(overview?.cashBalance) }}</b>
+          <b>{{ maskMoney(overview?.cashBalance) }}</b>
         </div>
         <div v-if="selectedPosition && sheet !== 'buyConfirm'" class="summary-line">
           <span>当前持仓</span>
-          <b>{{ formatQuantity(selectedPosition.shares) }} 份</b>
+          <b>{{ maskQuantity(selectedPosition.shares) }} 份</b>
         </div>
         <div v-if="selectedPendingBuy" class="summary-line">
           <span>基金</span>
@@ -1731,7 +1898,7 @@ function goBack(): void {
         </div>
         <div v-if="selectedPendingBuy" class="summary-line">
           <span>待确认扣款</span>
-          <b>¥{{ formatMoney(selectedPendingBuy.amount) }} · 申购费 ¥{{ formatMoney(selectedPendingBuy.fee) }}</b>
+          <b>{{ maskMoney(selectedPendingBuy.amount) }} · 申购费 {{ maskMoney(selectedPendingBuy.fee) }}</b>
         </div>
         <div v-if="selectedPendingBuy" class="summary-line">
           <span>确认净值日</span>
@@ -1739,11 +1906,11 @@ function goBack(): void {
         </div>
         <div v-if="selectedSellApplication" class="summary-line">
           <span>申请赎回</span>
-          <b>{{ formatQuantity(selectedSellApplication.shares) }} 份</b>
+          <b>{{ maskQuantity(selectedSellApplication.shares) }} 份</b>
         </div>
         <div v-if="selectedPendingArrival" class="summary-line">
           <span>待到账</span>
-          <b>¥{{ formatMoney(selectedPendingArrival.amount) }}</b>
+          <b>{{ maskMoney(selectedPendingArrival.amount) }}</b>
         </div>
       </div>
 
@@ -1763,7 +1930,7 @@ function goBack(): void {
 
       <form v-else class="form-stack" @submit.prevent="submit">
         <template v-if="sheet === 'opening'">
-          <label class="form-field">
+          <label class="form-field form-field--stacked">
             <span>基金名称 / 代码</span>
 
             <div v-if="selectedFund" class="fund-selected">
@@ -1815,7 +1982,7 @@ function goBack(): void {
           <div class="form-row">
             <label class="form-field">
               <span>持有份额</span>
-              <input v-model="form.shares" type="text" inputmode="decimal" placeholder="0.0000" />
+              <input v-model="shareInput" type="text" inputmode="decimal" placeholder="0.0000" />
             </label>
             <label class="form-field">
               <span>持仓成本（元）</span>
@@ -1829,7 +1996,7 @@ function goBack(): void {
             <small>这笔持仓在这一天成立；补录历史持仓时请选择实际日期。</small>
           </label>
 
-          <div class="form-field">
+          <div class="form-field form-field--stacked">
             <span>建账前已实现收益（元）</span>
             <div class="signed-input-row">
               <div class="sign-toggle" role="group" aria-label="收益正负">
@@ -1874,7 +2041,7 @@ function goBack(): void {
         <template v-else-if="sheet === 'shares'">
           <label class="form-field">
             <span>核对后实际份额</span>
-            <input v-model="form.shares" type="text" inputmode="decimal" placeholder="0.0000" />
+            <input v-model="shareInput" type="text" inputmode="decimal" placeholder="0.0000" />
             <small>份额调整会生成当天的持仓核对记录，成本保持不变。</small>
           </label>
         </template>
@@ -1890,7 +2057,7 @@ function goBack(): void {
           </label>
           <label class="form-field">
             <span>申请赎回份额</span>
-            <input v-model="form.shares" type="text" inputmode="decimal" placeholder="0.0000" />
+            <input v-model="shareInput" type="text" inputmode="decimal" placeholder="0.0000" />
             <small>申请后份额冻结，仍计入持仓估值；确认时才减少份额并转为待到账。</small>
           </label>
           <label class="form-field">
@@ -1903,16 +2070,13 @@ function goBack(): void {
           <div class="form-row">
             <label class="form-field">
               <span>确认赎回份额</span>
-              <input v-model="form.shares" type="text" inputmode="decimal" placeholder="0.0000" />
+              <input v-model="shareInput" type="text" inputmode="decimal" placeholder="0.0000" />
             </label>
             <label class="form-field">
               <span>成交净值</span>
               <input v-model="form.netValue" type="text" inputmode="decimal" placeholder="0.0000" />
             </label>
           </div>
-          <button type="button" class="text-button estimate-button" @click="estimateSellNetAmount">
-            按 份额 × 净值 − 费用 试算净到账
-          </button>
           <div class="form-row">
             <label class="form-field">
               <span>净值日期</span>
@@ -1924,8 +2088,14 @@ function goBack(): void {
             </label>
           </div>
           <label class="form-field">
-            <span>净到账金额（元）</span>
-            <input v-model="form.netAmount" type="text" inputmode="decimal" placeholder="0.00" />
+            <span>预计到账金额（元）</span>
+            <input v-model="netAmountInput" type="text" inputmode="decimal" :placeholder="amountsMasked ? '请手动输入' : '输完份额、净值和费用自动计算'" />
+            <small v-if="amountsMasked">金额已隐藏，请按平台确认单填写。</small>
+            <small v-else-if="form.netAmount !== null">
+              已按平台确认单修改 ·
+              <button type="button" class="text-button inline-recalc" @click="estimateSellNetAmount">恢复自动计算</button>
+            </small>
+            <small v-else-if="netAmountInput">已自动按「份额 × 净值 − 费用」算出，如有尾差可直接修改。</small>
           </label>
           <label class="form-field">
             <span>确认日期</span>
@@ -1949,7 +2119,7 @@ function goBack(): void {
         <template v-else-if="sheet === 'sellArrival'">
           <label class="form-field">
             <span>到账金额（元）</span>
-            <input v-model="form.netAmount" type="text" inputmode="decimal" placeholder="0.00" />
+            <input v-model="netAmountInput" type="text" inputmode="decimal" :placeholder="amountsMasked ? '请手动输入' : '0.00'" />
             <small>必须与待到账金额一致；如有差额，请先更正赎回确认。</small>
           </label>
           <label class="form-field">
@@ -1993,11 +2163,11 @@ function goBack(): void {
         <div class="sheet-summary">
           <div class="summary-line">
             <span>已有</span>
-            <b>{{ formatQuantity(duplicatePrompt.position.shares) }} 份 · 成本 ¥{{ formatMoney(duplicatePrompt.position.cost) }}</b>
+            <b>{{ maskQuantity(duplicatePrompt.position.shares) }} 份 · 成本 {{ maskMoney(duplicatePrompt.position.cost) }}</b>
           </div>
           <div class="summary-line">
             <span>本次录入</span>
-            <b>{{ formatQuantity(duplicatePrompt.shares) }} 份 · 成本 ¥{{ formatMoney(duplicatePrompt.cost) }}</b>
+            <b>{{ maskQuantity(duplicatePrompt.shares) }} 份 · 成本 {{ maskMoney(duplicatePrompt.cost) }}</b>
           </div>
         </div>
 
@@ -2066,7 +2236,7 @@ function goBack(): void {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-3);
 }
 
 .funds-hero {
@@ -2089,40 +2259,90 @@ function goBack(): void {
   --update-ring-color: var(--color-warning);
 }
 
-.funds-header .investment-actions {
-  margin-left: 0;
+.funds-quick-actions {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
-.investment-actions {
-  position: relative;
+.funds-quick-actions.has-positions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.investment-actions > summary {
-  list-style: none;
-  cursor: pointer;
+
+.funds-quick-actions button {
+  min-height: var(--touch-target);
+  padding-inline: var(--space-2);
 }
-.investment-actions > summary::-webkit-details-marker {
-  display: none;
-}
-.funds-actions {
-  position: absolute;
-  top: 43px;
-  right: 0;
-  z-index: 30;
-  display: grid;
-  gap: 6px;
-  width: 180px;
-  padding: 10px;
+
+.funds-pending-reminder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--touch-target);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 0;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-float);
+  border-radius: var(--radius-control);
+  background: var(--color-brand-soft);
+  color: var(--color-text-primary);
+  text-align: left;
+  font-size: var(--text-caption);
 }
-.funds-actions button {
-  min-height: 44px;
-  padding: 0 14px;
-  font-size: 0.875rem;
+
+.pending-reminder-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+}
+
+.pending-reminder-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-brand);
   font-weight: 600;
-  text-align: center;
+}
+
+.pending-reminder-action .app-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.fund-sort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.fund-sort button {
+  min-height: var(--touch-target);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+}
+
+.fund-sort button[aria-pressed="true"] {
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+  font-weight: 600;
+}
+
+.fund-sort button:disabled {
+  opacity: 0.55;
+}
+
+.fund-metric-date {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
 }
 
 .group-filter {
@@ -2156,6 +2376,22 @@ function goBack(): void {
   font-size: var(--text-footnote);
   font-weight: 500;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-move);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group-pill:hover:not(.active) {
+    background: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+}
+
+.group-pill:active {
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 .group-pill.active {
@@ -2176,6 +2412,14 @@ function goBack(): void {
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   white-space: nowrap;
+  transition:
+    color var(--motion-feedback) var(--ease-move),
+    opacity var(--motion-press-out) var(--ease-move);
+}
+
+.group-manage:active {
+  opacity: 0.72;
+  transition-duration: var(--motion-press-in);
 }
 
 .group-manage .app-icon {
@@ -2184,6 +2428,7 @@ function goBack(): void {
 }
 
 .view-tabs {
+  position: relative;
   display: flex;
   gap: 2px;
   margin-bottom: 10px;
@@ -2193,7 +2438,24 @@ function goBack(): void {
   background: var(--color-bg-surface);
 }
 
+.view-tabs-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-brand-soft);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.view-tabs-pill.is-animated {
+  transition: transform var(--motion-segment) var(--ease-move);
+}
+
 .view-tabs button {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2206,6 +2468,9 @@ function goBack(): void {
   font-size: var(--text-footnote);
   font-weight: 500;
   white-space: nowrap;
+  transition:
+    color var(--motion-feedback) var(--ease-move),
+    background-color var(--motion-feedback) var(--ease-move);
 }
 
 .tab-badge {
@@ -2230,8 +2495,14 @@ function goBack(): void {
   font-weight: 600;
 }
 
-.view-tabs button:hover:not(.active) {
-  color: var(--color-text-primary);
+.view-tabs.has-pill button.active {
+  background: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .view-tabs button:hover:not(.active) {
+    color: var(--color-text-primary);
+  }
 }
 
 .view-tabs button.active::after {
@@ -2254,9 +2525,16 @@ function goBack(): void {
   gap: 10px;
   padding: 16px;
   cursor: pointer;
+  transition: background-color var(--motion-feedback) var(--ease-move);
 }
-.fund-card > header:hover {
+@media (hover: hover) and (pointer: fine) {
+  .fund-card > header:hover {
+    background: var(--color-bg-hover);
+  }
+}
+.fund-card > header:active {
   background: var(--color-bg-hover);
+  transition-duration: var(--motion-press-in);
 }
 .fund-heading {
   display: flex;
@@ -2351,6 +2629,7 @@ function goBack(): void {
   height: 17px;
   margin-top: 3px;
   color: var(--color-text-secondary);
+  transition: transform var(--motion-feedback) var(--ease-move);
 }
 .expand-mark.expanded {
   transform: rotate(90deg);
@@ -2496,60 +2775,31 @@ function goBack(): void {
 }
 
 .holding-action-row button {
-  --glossy-light: 1;
   position: relative;
   min-height: 34px;
   padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
   background: var(--color-btn-soft-bg);
   color: var(--color-btn-soft-fg);
-  box-shadow:
-    0 2px 5px var(--color-btn-soft-shadow),
-    0 0 0 1px var(--color-btn-soft-ring);
   font-size: var(--text-caption);
   font-weight: 600;
   white-space: nowrap;
   transition:
-    transform 200ms cubic-bezier(0.22, 1.35, 0.36, 1),
-    background-color var(--motion-fast) ease;
+    transform var(--motion-press-out) var(--ease-move),
+    background-color var(--motion-feedback) var(--ease-move);
 }
 
-.holding-action-row button::before,
-.holding-action-row button::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.holding-action-row button::before {
-  padding: 1px;
-  background: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, var(--color-btn-soft-stroke)),
-    rgba(255, 255, 255, 0)
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-.holding-action-row button::after {
-  box-shadow: inset 0 0 4px 1px rgba(255, 255, 255, var(--color-btn-soft-glow));
-  opacity: var(--glossy-light);
-  transition: opacity 140ms ease;
-}
-
-.holding-action-row button:hover:not(:disabled) {
-  background: var(--color-btn-soft-bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .holding-action-row button:hover:not(:disabled) {
+    background: var(--color-btn-soft-bg-hover);
+  }
 }
 
 .holding-action-row button:active:not(:disabled) {
-  --glossy-light: 0.52;
   background: var(--color-btn-soft-bg-hover);
-  transform: scale(0.96);
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 @media (max-width: 340px) {
@@ -2641,7 +2891,6 @@ function goBack(): void {
   display: flex;
   flex-direction: column;
   max-height: 240px;
-  margin-top: 6px;
   overflow-y: auto;
   border: 0;
   border-radius: var(--radius-control);
@@ -2661,14 +2910,22 @@ function goBack(): void {
   background: transparent;
   color: var(--color-text-primary);
   text-align: left;
+  transition: background-color var(--motion-feedback) var(--ease-move);
 }
 
 .fund-search-result:last-child {
   border-bottom: 0;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .fund-search-result:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
 .fund-search-result:active {
   background: var(--color-brand-soft);
+  transition-duration: var(--motion-press-in);
 }
 
 .fund-search-result span {
@@ -2734,6 +2991,10 @@ function goBack(): void {
   font-size: var(--text-caption);
   font-weight: 600;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    color var(--motion-feedback) var(--ease-move),
+    box-shadow var(--motion-feedback) var(--ease-move);
 }
 
 .sign-toggle button[aria-pressed='true'] {
@@ -2813,10 +3074,12 @@ function goBack(): void {
   text-align: center;
 }
 
-.estimate-button {
+.estimate-button,
+.inline-recalc {
   align-self: flex-start;
-  min-height: 32px;
+  min-height: 28px;
   padding: 0;
+  color: var(--color-brand);
   font-size: var(--text-caption);
 }
 
@@ -2835,5 +3098,17 @@ function goBack(): void {
   min-height: 48px;
   border-radius: var(--radius-pill);
   font-size: 0.9375rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-tabs-pill.is-animated,
+  .expand-mark {
+    transition: none;
+  }
+
+  .group-pill:active,
+  .holding-action-row button:active:not(:disabled) {
+    transform: none;
+  }
 }
 </style>

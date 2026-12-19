@@ -9,4 +9,13 @@ public sealed record ProvidentOverviewDto(
     decimal NetChange,
     IReadOnlyList<ProvidentActivityDto> Activities,
     DateOnly PeriodFrom,
-    DateOnly PeriodTo);
+    DateOnly PeriodTo,
+    decimal OpeningBalance = 0m,
+    decimal ClosingBalance = 0m,
+    bool HasOpeningCoverage = false,
+    DateOnly? CoverageStartDate = null,
+    bool HasOpening = false,
+    bool CanSetOpeningToday = false,
+    decimal YearDeposit = 0m,
+    decimal YearWithdrawal = 0m,
+    decimal YearNetChange = 0m);

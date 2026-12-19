@@ -85,8 +85,7 @@ public sealed class StockPosition
         DateOnly? previousCloseDate,
         DateTimeOffset now)
     {
-        ValidatePrice(price, nameof(price));
-        ValidateDate(priceDate, nameof(priceDate));
+        ValidateQuote(price, priceDate, previousClose, previousCloseDate);
 
         if (priceDate >= PriceDate)
         {
@@ -96,9 +95,6 @@ public sealed class StockPosition
 
         if (previousClose is > 0m && previousCloseDate is not null)
         {
-            ValidatePrice(previousClose.Value, nameof(previousClose));
-            ValidateDate(previousCloseDate.Value, nameof(previousCloseDate));
-
             if (previousCloseDate >= priceDate)
             {
                 // 昨收必须早于行情日，否则不参与今日盈亏。
@@ -112,6 +108,18 @@ public sealed class StockPosition
 
         UpdatedAt = now;
         Version++;
+    }
+
+    public static void ValidateQuote(decimal price, DateOnly priceDate, decimal? previousClose, DateOnly? previousCloseDate)
+    {
+        ValidatePrice(price, nameof(price));
+        ValidateDate(priceDate, nameof(priceDate));
+
+        if (previousClose is > 0m && previousCloseDate is not null)
+        {
+            ValidatePrice(previousClose.Value, nameof(previousClose));
+            ValidateDate(previousCloseDate.Value, nameof(previousCloseDate));
+        }
     }
 
     public void RecordQuoteSyncAttempt(DateTimeOffset now, string? source, string? error)

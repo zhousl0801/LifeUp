@@ -8,8 +8,10 @@ import type {
 } from '../types/plan'
 import { apiRequest } from './client'
 
-export function fetchPlanOverview(): Promise<PlanOverview> {
-  return apiRequest<PlanOverview>('/api/ledger/plans')
+export function fetchPlanOverview(options?: { fresh?: boolean }): Promise<PlanOverview> {
+  return options?.fresh
+    ? apiRequest('/api/ledger/plans', { cache: 'no-store' })
+    : apiRequest('/api/ledger/plans')
 }
 
 export function fetchPlanOccurrences(page: number, pageSize = 10): Promise<PlanOccurrencePage> {
@@ -27,17 +29,17 @@ export function savePlan(input: SavePlanInput): Promise<unknown> {
   })
 }
 
-export function pausePlan(planId: string, requestId: string): Promise<unknown> {
+export function pausePlan(planId: string, requestId: string, expectedVersion?: number | null): Promise<unknown> {
   return apiRequest(`/api/ledger/plans/${encodeURIComponent(planId)}/pause`, {
     method: 'POST',
-    body: JSON.stringify({ requestId })
+    body: JSON.stringify({ requestId, expectedVersion: expectedVersion ?? undefined })
   })
 }
 
-export function resumePlan(planId: string, requestId: string): Promise<unknown> {
+export function resumePlan(planId: string, requestId: string, expectedVersion?: number | null): Promise<unknown> {
   return apiRequest(`/api/ledger/plans/${encodeURIComponent(planId)}/resume`, {
     method: 'POST',
-    body: JSON.stringify({ requestId })
+    body: JSON.stringify({ requestId, expectedVersion: expectedVersion ?? undefined })
   })
 }
 

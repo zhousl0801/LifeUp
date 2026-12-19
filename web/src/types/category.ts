@@ -10,6 +10,7 @@ export interface EntryCategory {
   iconKey?: string | null
   parentId?: string | null
   isGroup?: boolean
+  entryCount?: number
 }
 
 export interface CreateCategoryInput {

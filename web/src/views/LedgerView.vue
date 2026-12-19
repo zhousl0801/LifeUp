@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { fetchEntryPeriod, fetchEntryStats } from '../api/entries'
+import { defaultEntryPageSize, entryPeriodPath, entryStatsPath, fetchEntryPeriod, fetchEntryStats } from '../api/entries'
 import { fetchCategories } from '../api/categories'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import AppNav from '../components/AppNav.vue'
 import AppIcon from '../components/AppIcon.vue'
 import CategoryIcon from '../components/CategoryIcon.vue'
@@ -21,6 +24,12 @@ import { formatBusinessDateWithWeekday, formatMoney, sumAmounts, todayInBusiness
 import { takeLedgerReturn } from '../utils/ledgerReturn'
 import { formatPeriodLabel, periodStart, shiftAnchor } from '../utils/period'
 import type { EntryKind, EntryPeriod, EntryPeriodSummary, EntryStats, LedgerEntry } from '../types/entry'
+
+defineOptions({ name: 'LedgerView' })
+
+const maxEntryPageSize = 200
+const maxFocusEntries = 20 * defaultEntryPageSize
+const restoreConcurrency = 4
 
 interface LedgerContext {
   period: EntryPeriod
@@ -39,8 +48,8 @@ interface LedgerContext {
 
 const route = useRoute()
 const router = useRouter()
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const savedContext = window.history.state?.ledgerContext as LedgerContext | undefined
-const ledgerChange = takeLedgerReturn()
 function ledgerDate(value: unknown): string | null {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
 }
@@ -63,9 +72,24 @@ const period = ref<EntryPeriod>(
 )
 const anchor = ref(savedContext?.anchor ?? ledgerDate(route.query.date) ?? today)
 const view = ref<'calendar' | 'list' | 'chart'>(initialView)
+const periodDirection = shallowRef<-1 | 0 | 1>(0)
 const selectedDate = ref(savedContext?.selectedDate ?? anchor.value)
+const chartPeriodTrackRef = useTemplateRef<HTMLElement>('chartPeriodTrack')
+const listPeriodTrackRef = useTemplateRef<HTMLElement>('listPeriodTrack')
+const { ready: chartPeriodPillReady, animated: chartPeriodPillAnimated, indicatorStyle: chartPeriodPillStyle } = useSlidingIndicator(
+  chartPeriodTrackRef,
+  period,
+  { watchExtra: view }
+)
+const { ready: listPeriodPillReady, animated: listPeriodPillAnimated, indicatorStyle: listPeriodPillStyle } = useSlidingIndicator(
+  listPeriodTrackRef,
+  period,
+  { watchExtra: view }
+)
 const displayExpense = computed(() =>
-  period.value === 'month' || view.value !== 'list' ? stats.value?.expense ?? null : summary.value?.expense ?? null)
+  period.value === 'month' || view.value !== 'list'
+    ? stats.value?.expense ?? null
+    : summaryMatchesQuery.value ? summary.value?.expense ?? null : null)
 const statsKind = ref<StatsChartMode>(savedContext?.statsKind ?? 'expense')
 const statsByGroup = ref(savedContext?.statsByGroup ?? false)
 const stats = ref<EntryStats | null>(null)
@@ -78,9 +102,12 @@ const pageElement = ref<HTMLElement | null>(null)
 const highlightedEntry = ref('')
 let focusEntry = !savedContext && typeof route.query.focus === 'string' ? route.query.focus : ''
 let restorePosition = savedContext
-let restorePages = savedContext?.page ?? 1
-const summary = ref<EntryPeriodSummary | null>(null)
-const categoryItems = ref<EntryCategory[]>([])
+const summary = shallowRef<EntryPeriodSummary | null>(null)
+const summaryPath = shallowRef('')
+const currentEntryPath = computed(() => entryPeriodPath(entryQuery()))
+const summaryMatchesQuery = computed(() => summaryPath.value === currentEntryPath.value)
+let restoreWindow = savedContext ? { path: currentEntryPath.value, page: savedContext.page } : undefined
+const categoryItems = ref(readCachedSnapshot<EntryCategory[]>('/api/ledger/categories') ?? [])
 const categoryIconsByKind = computed(() => new Map(
   categoryItems.value.filter(category => !category.isGroup)
     .map(category => [`${category.kind}:${category.name}`, category.iconKey])
@@ -134,7 +161,8 @@ const groupedEntries = computed(() => {
   }))
 })
 
-if (ledgerChange) {
+function applyLedgerReturn(ledgerChange: ReturnType<typeof takeLedgerReturn>): void {
+  if (!ledgerChange) return
   const { action, entry } = ledgerChange
   if (action === 'reverse') {
     toast.success('账单已撤销')
@@ -147,13 +175,18 @@ if (ledgerChange) {
 
     toast.success(action === 'create' ? '已保存' : '已保存修改')
   }
-} else if (focusEntry) {
-  toast.success('已保存')
 }
 
+const initialChange = takeLedgerReturn()
+applyLedgerReturn(initialChange)
+if (!initialChange && focusEntry) toast.success('已保存')
+
+let returnContext: LedgerContext | undefined
 onBeforeRouteLeave((to) => {
   if (to.name !== 'entry' && to.name !== 'categories') return
-  const visibleRow = entryRows().find(row => row.getBoundingClientRect().bottom > 0)
+  const visibleRow = summaryMatchesQuery.value
+    ? entryRows().find(row => row.getBoundingClientRect().bottom > 0)
+    : undefined
   const context: LedgerContext = {
     period: period.value,
     anchor: anchor.value,
@@ -164,12 +197,13 @@ onBeforeRouteLeave((to) => {
     search: search.value,
     statsKind: statsKind.value,
     statsByGroup: statsByGroup.value,
-    page: summary.value?.page ?? 1,
+    page: summaryMatchesQuery.value ? summary.value?.page ?? 1 : 1,
     scrollTop: window.scrollY,
     visibleRow: visibleRow?.dataset.entryId
       ? { id: visibleRow.dataset.entryId, top: visibleRow.getBoundingClientRect().top }
       : undefined
   }
+  returnContext = context
   window.history.replaceState({ ...window.history.state, ledgerContext: context }, '')
 })
 
@@ -187,6 +221,7 @@ function matchesFilters(entry: LedgerEntry): boolean {
 
 watch(() => route.query, (query, previous) => {
   if (route.name !== 'ledger' || (query.date === previous.date && query.focus === previous.focus)) return
+  if (!active && (!query.date && !query.focus || window.history.state?.ledgerContext)) return
 
   const nextAnchor = ledgerDate(query.date) ?? today
   const queryChanges = hasFilters.value || period.value !== 'month' || anchor.value !== nextAnchor
@@ -228,6 +263,37 @@ onMounted(() => {
   if (period.value === 'month' || view.value !== 'list') void loadStats()
 })
 
+let active = true
+let hasActivated = false
+onActivated(() => {
+  active = true
+  if (hasActivated) {
+    const context = window.history.state?.ledgerContext as LedgerContext | undefined
+    const change = takeLedgerReturn()
+    applyLedgerReturn(change)
+    if (context && returnContext && !focusEntry) restorePosition = context
+    returnContext = undefined
+
+    if (!isReadCacheFresh('/api/ledger/categories')) void loadCategories()
+    if ((period.value === 'month' || view.value !== 'list')
+      && (!statsLoading.value && (!isReadCacheFresh(entryStatsPath(period.value, anchor.value)) || restorePosition?.view === 'chart'))) {
+      void loadStats(true)
+    }
+    if (!isLoading.value && (!isReadCacheFresh(currentEntryPath.value) || restorePosition)) {
+      restoreWindow = {
+        path: currentEntryPath.value,
+        page: restorePosition?.page ?? (summaryMatchesQuery.value ? summary.value?.page ?? 1 : 1)
+      }
+      void loadEntries(false, true)
+    }
+  }
+  hasActivated = true
+})
+onDeactivated(() => {
+  active = false
+  window.clearTimeout(searchTimer)
+})
+
 function switchView(next: 'calendar' | 'list' | 'chart'): void {
   if (next === 'calendar') {
     period.value = 'month'
@@ -239,7 +305,7 @@ function switchView(next: 'calendar' | 'list' | 'chart'): void {
   view.value = next
 }
 
-async function loadStats(): Promise<void> {
+async function loadStats(silent = false): Promise<void> {
   const sequence = ++statsSequence
   statsLoading.value = true
   statsError.value = ''
@@ -249,13 +315,14 @@ async function loadStats(): Promise<void> {
     if (sequence === statsSequence) stats.value = result
   } catch (error) {
     if (sequence !== statsSequence) return
+    if (silent && stats.value) return
     stats.value = null
     statsError.value = getApiErrorMessage(error, '图表数据暂时无法读取，请稍后重试。')
   } finally {
     if (sequence === statsSequence) statsLoading.value = false
   }
 
-  if (sequence === statsSequence && stats.value && view.value === 'chart' && restorePosition?.view === 'chart') {
+  if (active && sequence === statsSequence && stats.value && view.value === 'chart' && restorePosition?.view === 'chart') {
     const { scrollTop } = restorePosition
     restorePosition = undefined
     await nextTick()
@@ -275,7 +342,7 @@ async function loadCategories(): Promise<void> {
   try {
     categoryItems.value = await fetchCategories()
   } catch {
-    categoryItems.value = []
+    // Keep the last available definitions until the next read.
   }
 }
 
@@ -285,47 +352,80 @@ onBeforeUnmount(() => {
   statsSequence++
 })
 
-async function loadEntries(append: boolean = false): Promise<void> {
+function entryQuery() {
+  return {
+    period: view.value === 'calendar' ? 'day' as const : period.value,
+    anchor: view.value === 'calendar' ? selectedDate.value : anchor.value,
+    kind: kindFilter.value === 'all' ? null : kindFilter.value,
+    category: categoryFilter.value,
+    search: search.value.trim()
+  }
+}
+
+async function loadEntries(append = false, silent = false): Promise<void> {
+  if (append && (isLoading.value || !summaryMatchesQuery.value)) return
+
   const sequence = ++loadSequence
+  const query = entryQuery()
+  const path = currentEntryPath.value
+  const isCurrent = () => sequence === loadSequence && path === currentEntryPath.value
   isLoading.value = true
   errorMessage.value = ''
 
   try {
-    const query = {
-      period: view.value === 'calendar' ? 'day' as const : period.value,
-      anchor: view.value === 'calendar' ? selectedDate.value : anchor.value,
-      kind: kindFilter.value === 'all' ? null : kindFilter.value,
-      category: categoryFilter.value,
-      search: search.value.trim()
-    }
-    const firstPage = append ? (summary.value?.page ?? 0) + 1 : 1
-    if (!append) summary.value = null
-    let result = await fetchEntryPeriod({ ...query, page: firstPage })
-    if (sequence !== loadSequence) return
-
-    const entries = append ? [...(summary.value?.entries ?? []), ...result.entries] : [...result.entries]
-    let needsFocus = focusEntry && !entries.some(entry => entry.id === focusEntry)
-    const maxFocusPages = Math.max(restorePages, 20)
-
-    while (
-      result.entries.length
-      && entries.length < result.totalCount
-      && (result.page < restorePages || (needsFocus && result.page < maxFocusPages))
-    ) {
-      result = await fetchEntryPeriod({ ...query, page: result.page + 1 })
-      if (sequence !== loadSequence) return
-      entries.push(...result.entries)
-      needsFocus = focusEntry && !entries.some(entry => entry.id === focusEntry)
-    }
-
-    summary.value = { ...result, entries }
-    restorePages = 1
     const target = focusEntry
-    const position = view.value === 'chart' ? undefined : restorePosition
+    const requestedWindow = restoreWindow?.path === path ? restoreWindow : undefined
+    const restorePages = requestedWindow?.page ?? 1
+    const restoreCount = restorePages * defaultEntryPageSize
+    const shouldBatch = !append && (restorePages > 1 || Boolean(target))
+    const pageSize = shouldBatch ? maxEntryPageSize : undefined
+    const firstPage = append ? (summary.value?.page ?? 0) + 1 : 1
+    const result = await fetchEntryPeriod({ ...query, page: firstPage, pageSize })
+    if (!isCurrent()) return
+
+    let entries = append ? [...(summary.value?.entries ?? []), ...result.entries] : [...result.entries]
+    let page = result.page
+    if (shouldBatch) {
+      const restoreLastPage = Math.ceil(Math.min(restoreCount, result.totalCount) / maxEntryPageSize)
+
+      // Only restore pages known to be needed, with bounded concurrency for long lists.
+      for (let start = 2; start <= restoreLastPage; start += restoreConcurrency) {
+        const size = Math.min(restoreConcurrency, restoreLastPage - start + 1)
+        const batch = await Promise.all(Array.from({ length: size }, (_, offset) =>
+          fetchEntryPeriod({ ...query, page: start + offset, pageSize })
+        ))
+        if (!isCurrent()) return
+        entries.push(...batch.flatMap(item => item.entries))
+      }
+
+      if (target) {
+        const focusLastPage = Math.ceil(Math.min(Math.max(restoreCount, maxFocusEntries), result.totalCount) / maxEntryPageSize)
+        for (let next = Math.max(2, restoreLastPage + 1); next <= focusLastPage; next++) {
+          if (entries.some(entry => entry.id === target)) break
+          const batch = await fetchEntryPeriod({ ...query, page: next, pageSize })
+          if (!isCurrent()) return
+          if (!batch.entries.length) break
+          entries.push(...batch.entries)
+        }
+      }
+
+      // Keep the existing 100-row pagination offsets even when reading 200 rows at a time.
+      const targetIndex = target ? entries.findIndex(entry => entry.id === target) : -1
+      const visibleCount = targetIndex < 0 && target
+        ? entries.length
+        : Math.max(restoreCount, Math.ceil((targetIndex + 1) / defaultEntryPageSize) * defaultEntryPageSize)
+      entries = entries.slice(0, visibleCount)
+      page = Math.max(1, Math.ceil(entries.length / defaultEntryPageSize))
+    }
+
+    summary.value = { ...result, page, pageSize: defaultEntryPageSize, entries }
+    summaryPath.value = path
+    restoreWindow = undefined
+    const position = requestedWindow && view.value !== 'chart' ? restorePosition : undefined
     focusEntry = ''
-    if (position) restorePosition = undefined
+    if (view.value !== 'chart') restorePosition = undefined
     await nextTick()
-    if (sequence !== loadSequence) return
+    if (!isCurrent() || !active) return
 
     if (target) {
       const row = entryRows().find(element => element.dataset.entryId === target)
@@ -342,17 +442,16 @@ async function loadEntries(append: boolean = false): Promise<void> {
       window.scrollTo({ top })
     }
   } catch (error) {
-    if (sequence !== loadSequence) {
-      return
-    }
-
-    summary.value = null
+    if (!isCurrent()) return
 
     if (error instanceof ApiError && error.status === 404) {
-      await router.replace({ name: 'setup' })
+      summary.value = null
+      summaryPath.value = ''
+      if (active) await router.replace({ name: 'setup' })
       return
     }
 
+    if (silent && summaryMatchesQuery.value) return
     errorMessage.value = getApiErrorMessage(error, '账本加载失败，请重试。')
   } finally {
     if (sequence === loadSequence) {
@@ -385,6 +484,7 @@ function shiftPeriod(direction: -1 | 1): void {
     return
   }
 
+  periodDirection.value = direction
   anchor.value = shiftAnchor(anchor.value, period.value, direction)
   if (view.value === 'calendar') {
     selectedDate.value = anchor.value.slice(0, 7) === today.slice(0, 7) ? today : anchor.value
@@ -392,6 +492,7 @@ function shiftPeriod(direction: -1 | 1): void {
 }
 
 function formatEntryAmount(entry: LedgerEntry): string {
+  if (amountsMasked.value) return '••••'
   return `${entry.kind === 'income' ? '+' : '−'}${formatMoney(entry.amount)}`
 }
 
@@ -412,6 +513,7 @@ function openEntry(entryId?: string): void {
         <strong>{{ periodLabel }}</strong>
         <button type="button" aria-label="下一周期" :disabled="!canGoNext" @click="shiftPeriod(1)">›</button>
       </div>
+      <AmountVisibilityButton />
       <RouterLink class="round-tool ledger-settings" :to="{ name: 'categories' }" aria-label="分类设置"><AppIcon name="settings" /></RouterLink>
     </header>
 
@@ -419,23 +521,30 @@ function openEntry(entryId?: string): void {
       <LedgerMonthlyBudget v-if="period === 'month'"
         :month="anchor.slice(0, 7)" :today="today" :expense="displayExpense">
         <span class="ledger-hero-label">▣ 本月支出</span>
-        <strong class="ledger-hero-amount">¥{{ formatMoney(displayExpense) }}</strong>
+        <strong class="ledger-hero-amount">{{ maskMoney(displayExpense) }}</strong>
       </LedgerMonthlyBudget>
       <div v-else class="ledger-hero-copy">
         <span class="ledger-hero-label">▣ {{ period === 'day' ? '当天' : '本年' }}支出</span>
-        <strong class="ledger-hero-amount">¥{{ formatMoney(displayExpense) }}</strong>
+        <strong class="ledger-hero-amount">{{ maskMoney(displayExpense) }}</strong>
       </div>
     </section>
 
     <section v-if="view === 'chart'" class="chart-toolbar-card">
-      <div class="period-tabs" role="group" aria-label="图表周期">
+      <div ref="chartPeriodTrack" class="period-tabs" :class="{ 'has-pill': chartPeriodPillReady }" role="group" aria-label="图表周期">
+        <span
+          v-if="chartPeriodPillReady"
+          class="period-pill"
+          :class="{ 'is-animated': chartPeriodPillAnimated }"
+          :style="chartPeriodPillStyle"
+          aria-hidden="true"
+        />
         <button v-for="item in chartPeriodOptions" :key="item.value" type="button"
           :class="{ active: period === item.value }" @click="setPeriod(item.value)">{{ item.label }}</button>
       </div>
-      <div class="toolbar-views">
-        <button type="button" class="round-tool" aria-label="收支图表" :aria-pressed="true" @click="switchView('chart')"><AppIcon name="chart" /></button>
-        <button type="button" class="round-tool" aria-label="账单列表" :aria-pressed="false" @click="switchView('list')"><AppIcon name="list" /></button>
-        <button type="button" class="round-tool" aria-label="收支日历" :aria-pressed="false" @click="switchView('calendar')"><AppIcon name="calendar" /></button>
+      <div class="toolbar-views" role="group" aria-label="账单视图">
+        <button type="button" class="view-pill" aria-label="收支日历" :aria-pressed="false" @click="switchView('calendar')"><AppIcon name="calendar" /><span>日历</span></button>
+        <button type="button" class="view-pill" aria-label="账单列表" :aria-pressed="false" @click="switchView('list')"><AppIcon name="list" /><span>列表</span></button>
+        <button type="button" class="view-pill" aria-label="收支图表" :aria-pressed="true" @click="switchView('chart')"><AppIcon name="chart" /><span>图表</span></button>
       </div>
     </section>
 
@@ -444,16 +553,25 @@ function openEntry(entryId?: string): void {
         <strong><AppIcon :name="view === 'list' ? 'list' : 'calendar'" />
           {{ view === 'list' ? '账单列表' : '收支日历' }}
         </strong>
-        <button type="button" class="round-tool" aria-label="收支图表" :aria-pressed="false" @click="switchView('chart')"><AppIcon name="chart" /></button>
-        <button type="button" class="round-tool" aria-label="账单列表" :aria-pressed="view === 'list'" @click="switchView('list')"><AppIcon name="list" /></button>
-        <button type="button" class="round-tool" aria-label="收支日历" :aria-pressed="view === 'calendar'" @click="switchView('calendar')"><AppIcon name="calendar" /></button>
+        <div class="toolbar-views" role="group" aria-label="账单视图">
+          <button type="button" class="view-pill" aria-label="收支日历" :aria-pressed="view === 'calendar'" @click="switchView('calendar')"><AppIcon name="calendar" /><span>日历</span></button>
+          <button type="button" class="view-pill" aria-label="账单列表" :aria-pressed="view === 'list'" @click="switchView('list')"><AppIcon name="list" /><span>列表</span></button>
+          <button type="button" class="view-pill" aria-label="收支图表" :aria-pressed="false" @click="switchView('chart')"><AppIcon name="chart" /><span>图表</span></button>
+        </div>
       </header>
       <template v-if="view === 'calendar'">
-        <p v-if="statsError" class="state-inline">{{ statsError }} <button type="button" @click="loadStats">重试</button></p>
-        <LedgerCalendar :month="anchor" :selected="selectedDate" :today="today"
+        <p v-if="statsError" class="state-inline">{{ statsError }} <button type="button" @click="loadStats()">重试</button></p>
+        <LedgerCalendar :month="anchor" :selected="selectedDate" :today="today" :direction="periodDirection"
           :points="stats?.points ?? []" @select="selectedDate = $event" />
       </template>
-      <div v-else class="period-tabs" role="group" aria-label="账本周期">
+      <div v-else ref="listPeriodTrack" class="period-tabs" :class="{ 'has-pill': listPeriodPillReady }" role="group" aria-label="账本周期">
+        <span
+          v-if="listPeriodPillReady"
+          class="period-pill"
+          :class="{ 'is-animated': listPeriodPillAnimated }"
+          :style="listPeriodPillStyle"
+          aria-hidden="true"
+        />
         <button v-for="item in periodOptions" :key="item.value" type="button"
           :class="{ active: period === item.value }" @click="setPeriod(item.value)">{{ item.label }}</button>
       </div>
@@ -506,19 +624,25 @@ function openEntry(entryId?: string): void {
     <LoadingState v-if="isLoading && !summary" variant="card" label="正在读取记录" />
     <LoadingState v-if="isLoading && !summary" variant="list" :rows="3" label="正在读取记录列表" />
 
-    <section v-else-if="errorMessage" class="state">
+    <section v-if="errorMessage" class="state">
       <p>{{ errorMessage }}</p>
       <LoadingButton class="secondary-button" :loading="isLoading" loading-label="加载中…" @click="loadEntries()">重新加载</LoadingButton>
     </section>
 
-    <template v-else>
-      <section v-for="group in groupedEntries" :key="group.date" class="day-group">
+    <template v-if="summary || (!isLoading && !errorMessage)">
+      <section
+        v-for="group in groupedEntries"
+        :key="group.date"
+        class="day-group"
+        :class="{ 'is-refreshing': isLoading && !summaryMatchesQuery }"
+        :aria-busy="isLoading && !summaryMatchesQuery"
+      >
         <header class="day-header">
           <span>{{ formatBusinessDateWithWeekday(group.date) }}</span>
           <span class="day-totals">
             <template v-if="summary && summary.entries.length < summary.totalCount">已显示小计 · </template>
-            <template v-if="group.income">收入 {{ formatMoney(group.income) }}</template>
-            <template v-if="group.expense">支出 {{ formatMoney(group.expense) }}</template>
+            <template v-if="group.income">收入 {{ amountsMasked ? '••••' : formatMoney(group.income) }}</template>
+            <template v-if="group.expense">支出 {{ amountsMasked ? '••••' : formatMoney(group.expense) }}</template>
           </span>
         </header>
         <div class="day-card">
@@ -545,9 +669,9 @@ function openEntry(entryId?: string): void {
         </div>
       </section>
 
-      <p v-if="view === 'calendar' && !groupedEntries.length" class="day-header">{{ formatBusinessDateWithWeekday(selectedDate) }}</p>
+      <p v-if="view === 'calendar' && !isLoading && !errorMessage && !groupedEntries.length" class="day-header">{{ formatBusinessDateWithWeekday(selectedDate) }}</p>
       <EmptyState
-        v-if="!groupedEntries.length"
+        v-if="!isLoading && !errorMessage && !groupedEntries.length"
         :title="hasFilters ? '没有符合条件的记录' : view === 'calendar' ? '这天还没有账单' : '这个周期还没有记录'"
         :description="hasFilters ? '清除筛选，查看这段时间的全部收支。' : '记下第一笔收入或支出，让日常收支更清楚。'"
         :action-label="hasFilters ? '清除筛选' : '记一笔'"
@@ -558,6 +682,7 @@ function openEntry(entryId?: string): void {
     v-if="summary && summary.entries.length < summary.totalCount"
     class="secondary-button"
     :loading="isLoading"
+    :disabled="!summaryMatchesQuery"
     loading-label="加载中…"
     @click="loadEntries(true)"
   >加载更多（已显示 {{ summary.entries.length }} / {{ summary.totalCount }}）</LoadingButton>
@@ -567,7 +692,7 @@ function openEntry(entryId?: string): void {
       <LoadingState v-if="statsLoading && !stats" variant="chart" compact label="正在读取图表" />
       <section v-else-if="statsError && !stats" class="state">
         <p>{{ statsError }}</p>
-        <LoadingButton class="secondary-button" :loading="statsLoading" loading-label="加载中…" @click="loadStats">重新加载</LoadingButton>
+        <LoadingButton class="secondary-button" :loading="statsLoading" loading-label="加载中…" @click="loadStats()">重新加载</LoadingButton>
       </section>
 
       <LedgerStatsPanel
@@ -602,9 +727,21 @@ function openEntry(entryId?: string): void {
   --ledger-accent: var(--color-brand);
   background: var(--color-bg-page);
 }
+.day-group.is-refreshing { opacity: 0.72; }
 .ledger-heading, .calendar-heading { display: flex; align-items: center; gap: 8px; }
-.ledger-heading { justify-content: space-between; margin-bottom: 14px; }
-.ledger-heading .period-nav strong { font-size: var(--text-title3); }
+.ledger-heading { justify-content: space-between; gap: var(--space-3); margin-bottom: 14px; }
+.ledger-heading .period-nav { min-width: 0; }
+.ledger-heading .period-nav strong {
+  font-size: clamp(15px, 4.8vw, var(--text-title3));
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
+.ledger-heading .period-nav button { flex-shrink: 0; }
+@media (max-width: 365px) {
+  .ledger-heading, .ledger-heading .period-nav { gap: 0; }
+  .ledger-heading .period-nav strong { font-size: var(--text-footnote); }
+}
 .round-tool {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-width: var(--touch-target); min-height: var(--touch-target); border: 0;
@@ -628,11 +765,31 @@ function openEntry(entryId?: string): void {
   margin-bottom: 14px;
   box-shadow: var(--shadow-card);
 }
-.toolbar-views { display: flex; align-items: center; gap: 6px; }
-.toolbar-views .round-tool { background: var(--color-bg-subtle); }
-.toolbar-views .round-tool[aria-pressed='true'] { background: color-mix(in srgb, var(--ledger-accent) 15%, var(--color-bg-surface)); }
+.toolbar-views { display: flex; align-items: center; gap: 4px; }
+.view-pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: var(--touch-target); padding: 0 10px; border: 0; border-radius: var(--radius-pill);
+  background: var(--color-bg-subtle); color: var(--color-text-secondary);
+  font-size: var(--text-caption); font-weight: 600; white-space: nowrap;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
+}
+.view-pill:active { transform: scale(0.97); transition-duration: var(--motion-press-in); }
+.view-pill .app-icon { width: 14px; height: 14px; }
+.view-pill[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ledger-accent) 15%, var(--color-bg-surface));
+  color: var(--ledger-accent);
+}
 .calendar-heading { margin-bottom: 8px; }
 .calendar-heading strong { display: flex; gap: 6px; align-items: center; margin-right: auto; }
+@media (max-width: 365px) {
+  .view-pill .app-icon { display: none; }
+  .view-pill { justify-content: center; min-width: var(--touch-target); padding-inline: 6px; }
+  .calendar-heading strong { font-size: var(--text-subhead); }
+}
+
 .calendar-heading .round-tool { background: var(--color-bg-subtle); }
 .calendar-heading .round-tool[aria-pressed='true'] { background: color-mix(in srgb, var(--ledger-accent) 15%, var(--color-bg-surface)); }
 
@@ -706,14 +863,35 @@ function openEntry(entryId?: string): void {
 }
 
 .period-tabs {
-  display: flex;
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-pill);
   background: var(--color-bg-subtle);
 }
 
+.period-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-surface);
+  box-shadow: 0 2px 8px var(--color-shadow);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.period-pill.is-animated {
+  transition: transform var(--motion-segment) var(--ease-move);
+}
+
 .period-tabs button {
+  position: relative;
+  z-index: 1;
   min-height: 38px;
   padding: 0 14px;
   border: 0;
@@ -722,6 +900,7 @@ function openEntry(entryId?: string): void {
   color: var(--color-text-secondary);
   font-size: var(--text-footnote);
   font-weight: 600;
+  transition: color var(--motion-feedback) var(--ease-move);
 }
 
 .period-tabs button.active {
@@ -729,6 +908,11 @@ function openEntry(entryId?: string): void {
   color: var(--color-brand);
   font-weight: 700;
   box-shadow: 0 2px 8px var(--color-shadow);
+}
+
+.period-tabs.has-pill button.active {
+  background: transparent;
+  box-shadow: none;
 }
 
 .period-nav {
@@ -746,10 +930,20 @@ function openEntry(entryId?: string): void {
   color: var(--color-brand);
   font-size: 1.125rem;
   line-height: 1;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
 }
 
-.period-nav button:hover:not(:disabled) {
-  background: var(--color-brand-soft);
+@media (hover: hover) and (pointer: fine) {
+  .period-nav button:hover:not(:disabled) {
+    background: var(--color-brand-soft);
+  }
+}
+
+.period-nav button:active:not(:disabled) {
+  transform: scale(0.92);
+  transition-duration: var(--motion-press-in);
 }
 
 .period-nav button:disabled {
@@ -889,6 +1083,7 @@ function openEntry(entryId?: string): void {
 }
 
 .entry-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -898,15 +1093,36 @@ function openEntry(entryId?: string): void {
   border-bottom: 1px solid var(--color-border-subtle);
   background: transparent;
   text-align: left;
+  transition: background-color var(--motion-press-out) var(--ease-settle);
 }
 
 .entry-row:last-child {
   border-bottom: 0;
 }
 
-.entry-row:hover,
-.entry-row.entry-highlighted {
+@media (hover: hover) and (pointer: fine) {
+  .entry-row:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.entry-row:active {
   background: var(--color-bg-hover);
+  transition-duration: var(--motion-press-in);
+}
+
+.entry-row.entry-highlighted::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--color-brand) 12%, transparent);
+  pointer-events: none;
+  animation: entry-highlight-fade var(--motion-highlight) var(--ease-settle) forwards;
+}
+
+@keyframes entry-highlight-fade {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 .entry-mark {
@@ -953,5 +1169,20 @@ function openEntry(entryId?: string): void {
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .period-pill.is-animated {
+    transition: none;
+  }
+
+  .view-pill:active,
+  .period-nav button:active:not(:disabled) {
+    transform: none;
+  }
+
+  .entry-row.entry-highlighted::after {
+    animation-duration: var(--motion-reduced-fade);
+  }
 }
 </style>

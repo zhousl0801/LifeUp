@@ -43,7 +43,11 @@ public sealed class CategoryService
 
         var categories = await _ledgerRepository.GetCategoriesAsync(ledger.Id, cancellationToken);
 
-        return categories.Select(Map).ToList();
+        var entryCounts = await _ledgerRepository.GetCategoryEntryCountsAsync(ledger.Id, cancellationToken);
+
+        return categories
+            .Select(category => Map(category, category.IsGroup ? 0 : entryCounts.GetValueOrDefault((category.Kind, category.Name))))
+            .ToList();
     }
 
     public async Task<CategoryOperationResult> CreateAsync(
@@ -125,7 +129,7 @@ public sealed class CategoryService
         UpdateCategoryRequest request,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -183,6 +187,11 @@ public sealed class CategoryService
         }
 
         var previousName = category.Name;
+        var isRenamingLeaf = !category.IsGroup && !string.Equals(previousName, name, StringComparison.Ordinal);
+        var isChangingLeafAvailability = !category.IsGroup && category.IsActive != request.IsActive;
+        var entryCount = category.IsGroup
+            ? 0
+            : await _ledgerRepository.CountCategoryEntriesAsync(ledger.Id, category.Kind, previousName, cancellationToken);
         var now = _dates.UtcNow;
         if (!category.IsGroup && request.IsActive && parentId is Guid activeParent
             && !await TouchParentAsync(ledger.Id, activeParent, now, cancellationToken))
@@ -208,33 +217,36 @@ public sealed class CategoryService
             category.Rename(name, now);
         }
 
-        if (!category.IsGroup && previousName != name)
+        if (isRenamingLeaf || isChangingLeafAvailability)
         {
-            await _ledgerRepository.RenameEntryCategoryAsync(
-                ledger.Id,
-                category.Kind,
-                previousName,
-                name,
-                cancellationToken);
+            ledger.Touch(now);
         }
 
         try
         {
-            await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            if (isRenamingLeaf)
+            {
+                await _ledgerRepository.SaveCategoryRenameAsync(ledger.Id, category.Kind, previousName, name, cancellationToken);
+            }
+            else
+            {
+                await _ledgerRepository.SaveChangesAsync(cancellationToken);
+            }
         }
         catch (ConcurrencyConflictException)
         {
+            _ledgerRepository.DiscardChanges();
             return CategoryOperationResult.Conflict("分类已变化，请刷新后重试。");
         }
 
-        return CategoryOperationResult.Success(Map(category));
+        return CategoryOperationResult.Success(Map(category, entryCount));
     }
 
     public async Task<CategoryOperationResult> DeleteAsync(
         Guid categoryId,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -248,12 +260,46 @@ public sealed class CategoryService
             return CategoryOperationResult.NotFound("分类不存在。");
         }
 
+        if (category.IsGroup)
+        {
+            return CategoryOperationResult.Invalid(["一级分类暂不支持删除，请改为停用。"]);
+        }
+
         if (category.SystemKey == SalaryCategoryKey)
         {
             return CategoryOperationResult.Invalid(["工资分类由自动记账使用，不能删除。"]);
         }
 
-        return await UpdateAsync(categoryId, new UpdateCategoryRequest(category.Name, false), cancellationToken);
+        if (category.IsActive)
+        {
+            var categories = await _ledgerRepository.GetCategoriesAsync(ledger.Id, cancellationToken);
+            if (!categories.Any(other => other.Id != category.Id && other.Kind == category.Kind && !other.IsGroup && other.IsActive))
+            {
+                return CategoryOperationResult.Invalid(["至少保留一个启用中的分类。"]);
+            }
+        }
+
+        var entryCount = await _ledgerRepository.CountCategoryEntriesAsync(ledger.Id, category.Kind, category.Name, cancellationToken);
+        if (entryCount > 0)
+        {
+            return CategoryOperationResult.Conflict($"该分类下有 {entryCount} 笔历史记录，不能直接删除，请改为停用。");
+        }
+
+        // 记账写入也会更新账本版本，避免零笔查询之后的并发记账留下缺少分类的记录。
+        ledger.Touch(_dates.UtcNow);
+        _ledgerRepository.RemoveCategory(category);
+
+        try
+        {
+            await _ledgerRepository.SaveChangesAsync(cancellationToken);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            _ledgerRepository.DiscardChanges();
+            return CategoryOperationResult.Conflict("分类已变化，请刷新后重试。");
+        }
+
+        return CategoryOperationResult.Success();
     }
 
     public async Task<CategoryOperationResult> ReorderAsync(
@@ -357,7 +403,7 @@ public sealed class CategoryService
         return true;
     }
 
-    private static EntryCategoryDto Map(EntryCategory category)
+    private static EntryCategoryDto Map(EntryCategory category, int entryCount = 0)
     {
         return new EntryCategoryDto(
             category.Id,
@@ -368,6 +414,7 @@ public sealed class CategoryService
             category.SystemKey,
             category.ParentId,
             category.IsGroup,
-            category.IconKey);
+            category.IconKey,
+            entryCount);
     }
 }

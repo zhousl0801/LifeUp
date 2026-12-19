@@ -12,21 +12,52 @@ public sealed class PlanService
     private readonly ILedgerRepository _ledgerRepository;
     private readonly IPlanRepository _planRepository;
     private readonly BusinessDateProvider _dates;
+    private readonly DerivedReadCache? _cache;
 
     public PlanService(
         ILedgerRepository ledgerRepository,
         IPlanRepository planRepository,
-        BusinessDateProvider dates)
+        BusinessDateProvider dates,
+        DerivedReadCache? cache = null)
     {
         _ledgerRepository = ledgerRepository;
         _planRepository = planRepository;
         _dates = dates;
+        _cache = cache;
     }
 
     public async Task<PlanOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var key = $"plan-overview:{_ledgerRepository.CacheVersion}";
+        var data = _cache is null
+            ? await LoadOverviewDataAsync(cancellationToken)
+            : await _cache.GetOrCreateAsync(key, () => LoadOverviewDataAsync(cancellationToken));
 
+        if (data is null)
+        {
+            return null;
+        }
+
+        // A plan can pass today's execution time while its database snapshot is still cached.
+        var today = _dates.Today;
+        var positionNames = data.Positions.ToDictionary(position => position.Id, position => position.DisplayName);
+        var mappedPlans = data.Plans.Select(plan => Map(plan, positionNames, today, data.Positions)).ToList();
+        var nextDue = mappedPlans.Where(plan => plan.IsActive && plan.NextDueDate is not null)
+            .Select(plan => plan.NextDueDate)
+            .Min();
+
+        return new PlanOverviewDto(
+            mappedPlans,
+            data.Pending.Select(Map).ToList(),
+            mappedPlans.Count(plan => plan.IsActive),
+            nextDue,
+            data.CashBalance,
+            data.ProvidentBalance);
+    }
+
+    private async Task<PlanOverviewData?> LoadOverviewDataAsync(CancellationToken cancellationToken)
+    {
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
         if (ledger is null)
         {
             return null;
@@ -35,21 +66,9 @@ public sealed class PlanService
         var plans = await _planRepository.GetPlansAsync(ledger.Id, cancellationToken);
         var pending = await _planRepository.GetActionableOccurrencesAsync(ledger.Id, cancellationToken);
         var positions = await _ledgerRepository.GetFundPositionsAsync(ledger.Id, cancellationToken);
-        var positionNames = positions.ToDictionary(position => position.Id, position => position.DisplayName);
         var provident = await _ledgerRepository.GetProvidentFundAccountAsync(ledger.Id, cancellationToken);
-        var today = _dates.Today;
-        var mappedPlans = plans.Select(plan => Map(plan, positionNames, today, positions)).ToList();
-        var nextDue = mappedPlans.Where(plan => plan.IsActive && plan.NextDueDate is not null)
-            .Select(plan => plan.NextDueDate)
-            .Min();
 
-        return new PlanOverviewDto(
-            mappedPlans,
-            pending.Select(Map).ToList(),
-            mappedPlans.Count(plan => plan.IsActive),
-            nextDue,
-            ledger.CashAccount?.Balance ?? 0m,
-            provident?.Balance ?? 0m);
+        return new PlanOverviewData(plans, pending, positions, ledger.CashAccount?.Balance ?? 0m, provident?.Balance ?? 0m);
     }
 
     public async Task<PlanOccurrencePageDto?> GetOccurrencePageAsync(
@@ -271,7 +290,7 @@ public sealed class PlanService
             "plan.pause",
             request.RequestId,
             new { PlanId = planId, Request = request },
-            () => TransitionAsync(planId, plan => plan.Pause(_dates.UtcNow), cancellationToken),
+            () => TransitionAsync(planId, request.ExpectedVersion, plan => plan.Pause(_dates.UtcNow), cancellationToken),
             result => result.Status is AssetOperationStatus.Success,
             result => result,
             AssetOperationResult<PlanDto>.Conflict,
@@ -285,7 +304,7 @@ public sealed class PlanService
             "plan.resume",
             request.RequestId,
             new { PlanId = planId, Request = request },
-            () => TransitionAsync(planId, plan => plan.Resume(_dates.Today, _dates.UtcNow), cancellationToken),
+            () => TransitionAsync(planId, request.ExpectedVersion, plan => plan.Resume(_dates.Today, _dates.UtcNow), cancellationToken),
             result => result.Status is AssetOperationStatus.Success,
             result => result,
             AssetOperationResult<PlanDto>.Conflict,
@@ -338,6 +357,7 @@ public sealed class PlanService
 
     private async Task<AssetOperationResult<PlanDto>> TransitionAsync(
         Guid planId,
+        int? expectedVersion,
         Action<AutoPlan> transition,
         CancellationToken cancellationToken)
     {
@@ -353,6 +373,11 @@ public sealed class PlanService
         if (plan is null)
         {
             return AssetOperationResult<PlanDto>.NotFound("计划不存在。");
+        }
+
+        if (expectedVersion is int version && plan.Version != version)
+        {
+            return AssetOperationResult<PlanDto>.Conflict("计划已变化，请刷新后再操作。");
         }
 
         IReadOnlyList<FundPosition> positions = plan.Type == AutoPlanType.FundSip
@@ -531,4 +556,10 @@ public sealed class PlanService
             occurrence.PlanVersion,
             occurrence.Fee);
     }
+    private sealed record PlanOverviewData(
+        IReadOnlyList<AutoPlan> Plans,
+        IReadOnlyList<PlanOccurrence> Pending,
+        IReadOnlyList<FundPosition> Positions,
+        decimal CashBalance,
+        decimal ProvidentBalance);
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Decimal from 'decimal.js'
 import { fetchMonthlyBudget, updateMonthlyBudget } from '../api/ledger'
@@ -8,6 +9,7 @@ import { formatMoney, parseAmount, sumAmounts } from '../utils/format'
 import BottomSheet from './BottomSheet.vue'
 import LoadingButton from './LoadingButton.vue'
 
+const { amountsMasked, maskMoney } = useAmountPrivacy()
 const props = defineProps<{ month: string; today: string; expense: number | null; compact?: boolean }>()
 const budget = ref<number | null>(null)
 const loading = ref(true)
@@ -31,9 +33,9 @@ const dailyAllowance = computed(() => {
   const daysLeft = lastDay - Number(props.today.slice(-2)) + 1
   return new Decimal(Math.max(remaining.value, 0)).div(daysLeft)
 })
-const budgetAmount = computed(() => '¥' + formatMoney(budget.value))
+const budgetAmount = computed(() => maskMoney(budget.value))
 const compactMoney = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
-const ringAmount = computed(() => budget.value !== null && budget.value >= 100000
+const ringAmount = computed(() => !amountsMasked.value && budget.value !== null && budget.value >= 100000
   ? '¥' + compactMoney.format(budget.value)
   : budgetAmount.value)
 let loadSequence = 0
@@ -73,7 +75,7 @@ async function save(amount: number | null): Promise<void> {
     open.value = false
     toast.success(amount === null ? '月度预算已取消' : '月度预算已保存')
   } catch (error) {
-    formError.value = getApiErrorMessage(error, '预算保存失败，请重试。')
+    toast.error(getApiErrorMessage(error, '预算保存失败，请重试。'))
   } finally {
     saving.value = false
   }
@@ -117,11 +119,11 @@ onBeforeUnmount(() => {
         @click="edit"
       >
         <span class="budget-compact-track">
-          <span class="budget-compact-fill" :style="{ width: `${Math.min(percentage ?? 0, 100)}%` }" />
+          <span class="budget-compact-fill" :style="{ transform: `scaleX(${Math.min(percentage ?? 0, 100) / 100})` }" />
         </span>
         <span class="budget-compact-text">
           <span>预算已用 {{ progressLabel || '0%' }}</span>
-          <small v-if="remaining !== null">{{ remaining < 0 ? '超支' : '剩' }} ¥{{ formatMoney(Math.abs(remaining)) }} ›</small>
+          <small v-if="remaining !== null">{{ remaining < 0 ? '超支' : '剩' }} {{ maskMoney(Math.abs(remaining)) }} ›</small>
         </span>
       </button>
       <button v-else type="button" class="budget-compact-set" @click="edit">设置本月预算 ›</button>
@@ -129,12 +131,14 @@ onBeforeUnmount(() => {
 
     <BottomSheet :open="open" :title="monthLabel + '预算'" subtitle="只应用于这个月。"
       close-icon :close-disabled="saving" @close="open = false">
-      <form class="budget-form" @submit.prevent="submit">
-        <label for="monthly-budget-amount">预算金额（元）</label>
-        <input id="monthly-budget-amount" v-model="draft" type="text" inputmode="decimal"
-          maxlength="18" placeholder="输入这个月的预算" :disabled="saving" />
-        <p v-if="formError" role="alert">{{ formError }}</p>
-        <div class="budget-form-actions" :class="{ 'can-clear': budget !== null }">
+      <form class="form-stack" @submit.prevent="submit">
+        <label class="form-field" for="monthly-budget-amount">
+          <span>预算金额（元）</span>
+          <input id="monthly-budget-amount" v-model="draft" type="text" inputmode="decimal"
+            maxlength="18" placeholder="输入这个月的预算" :disabled="saving" />
+        </label>
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <div class="form-actions">
           <button v-if="budget !== null" type="button" class="secondary-button" :disabled="saving" @click="save(null)">取消预算</button>
           <LoadingButton type="submit" class="primary-button" :loading="saving">保存</LoadingButton>
         </div>
@@ -146,10 +150,10 @@ onBeforeUnmount(() => {
     <div class="budget-copy">
       <slot />
       <small v-if="remaining !== null" class="budget-remaining" :class="{ over: remaining < 0 }">
-        {{ remaining < 0 ? '超出预算' : '剩余预算' }} ¥{{ formatMoney(Math.abs(remaining)) }}
+        {{ remaining < 0 ? '超出预算' : '剩余预算' }} {{ maskMoney(Math.abs(remaining)) }}
       </small>
       <small v-if="remaining !== null" class="budget-daily">
-        每日可花 {{ dailyAllowance === null ? '—' : '¥' + formatMoney(dailyAllowance) }}
+        每日可花 {{ dailyAllowance === null ? '—' : amountsMasked ? '••••' : '¥' + formatMoney(dailyAllowance) }}
       </small>
     </div>
     <div v-if="loadError" class="budget-retry">
@@ -172,12 +176,14 @@ onBeforeUnmount(() => {
 
     <BottomSheet :open="open" :title="monthLabel + '预算'" subtitle="只应用于这个月。"
       close-icon :close-disabled="saving" @close="open = false">
-      <form class="budget-form" @submit.prevent="submit">
-        <label for="monthly-budget-amount">预算金额（元）</label>
-        <input id="monthly-budget-amount" v-model="draft" type="text" inputmode="decimal"
-          maxlength="18" placeholder="输入这个月的预算" :disabled="saving" />
-        <p v-if="formError" role="alert">{{ formError }}</p>
-        <div class="budget-form-actions" :class="{ 'can-clear': budget !== null }">
+      <form class="form-stack" @submit.prevent="submit">
+        <label class="form-field" for="monthly-budget-amount">
+          <span>预算金额（元）</span>
+          <input id="monthly-budget-amount" v-model="draft" type="text" inputmode="decimal"
+            maxlength="18" placeholder="输入这个月的预算" :disabled="saving" />
+        </label>
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <div class="form-actions">
           <button v-if="budget !== null" type="button" class="secondary-button" :disabled="saving" @click="save(null)">取消预算</button>
           <LoadingButton type="submit" class="primary-button" :loading="saving">保存</LoadingButton>
         </div>
@@ -196,6 +202,11 @@ onBeforeUnmount(() => {
   display: grid; place-items: center; width: clamp(94px, 27vw, 112px); aspect-ratio: 1;
   padding: 7px; border: 0; border-radius: 50%; color: var(--color-text-primary);
   background: conic-gradient(var(--ledger-accent, var(--color-brand)) var(--progress), var(--color-bg-subtle) 0);
+  transition: transform var(--motion-press-out) var(--ease-settle);
+}
+.budget-ring:active {
+  transform: scale(0.96);
+  transition-duration: var(--motion-press-in);
 }
 .budget-ring.over {
   background: conic-gradient(var(--color-danger) var(--progress), var(--color-bg-subtle) 0);
@@ -215,24 +226,6 @@ onBeforeUnmount(() => {
   min-height: var(--touch-target); padding: 0 6px; border: 0; border-radius: var(--radius-control);
   color: var(--color-brand); background: transparent; font-size: var(--text-footnote);
 }
-.budget-form {
-  display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 10px 12px;
-}
-.budget-form label {
-  padding: 12px 0 12px 14px; border-radius: 16px 0 0 16px; background: var(--color-bg-surface);
-  color: var(--color-text-primary); font-size: 0.875rem; font-weight: 500;
-}
-.budget-form input {
-  appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 100%; min-height: 46px;
-  margin-left: -12px; padding: 0 14px 0 12px; border: 0; border-radius: 0 16px 16px 0;
-  background: var(--color-bg-surface); color: var(--color-text-primary);
-  font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right;
-}
-.budget-form input:focus-visible { outline: none; box-shadow: none; }
-.budget-form p { grid-column: 1 / -1; margin: 0; color: var(--color-danger); font-size: var(--text-footnote); }
-.budget-form-actions { grid-column: 1 / -1; display: grid; gap: 8px; }
-.budget-form-actions.can-clear { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-
 .monthly-budget-compact { margin-top: 12px; }
 .budget-compact-error {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -250,9 +243,10 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-pill); background: var(--color-bg-subtle);
 }
 .budget-compact-fill {
-  display: block; height: 100%; border-radius: var(--radius-pill);
+  display: block; width: 100%; height: 100%; border-radius: var(--radius-pill);
   background: var(--ledger-accent, var(--color-brand));
-  transition: width var(--motion-base) var(--ease-standard);
+  transform-origin: left center;
+  transition: transform var(--motion-data) var(--ease-move);
 }
 .budget-compact-bar.over .budget-compact-fill { background: var(--color-danger); }
 .budget-compact-text {
@@ -260,4 +254,14 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary); font-size: var(--text-caption); font-variant-numeric: tabular-nums;
 }
 .budget-compact-bar.over .budget-compact-text small { color: var(--color-danger); font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  .budget-ring:active {
+    transform: none;
+  }
+
+  .budget-compact-fill {
+    transition: none;
+  }
+}
 </style>

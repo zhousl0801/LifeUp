@@ -1,9 +1,9 @@
-import { provideStartup } from '../composables/useStartup'
-import { h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import HomeView from './HomeView.vue'
+import { ApiError, clearReadCache, readCachedSnapshot } from '../api/client'
+import { useLedgerStore } from '../stores/ledger'
 import { todayInBusinessTimeZone } from '../utils/format'
 import { useMessages } from '../composables/useMessage'
 import type { MonthChange } from '../types/ledger'
@@ -11,15 +11,19 @@ import type { AssetTrend } from '../types/trend'
 
 const mocks = vi.hoisted(() => ({
   ledger: vi.fn(),
+  badges: vi.fn(),
   funds: vi.fn(),
   trend: vi.fn(),
   dayChange: vi.fn(),
   change: vi.fn(),
   plans: vi.fn(),
-  quotes: vi.fn()
+  quotes: vi.fn(),
+  replace: vi.fn()
 }))
 
+vi.mock('../api/badges', () => ({ fetchBadges: mocks.badges }))
 vi.mock('../api/funds', () => ({ fetchFundOverview: mocks.funds }))
+vi.mock('../api/categories', () => ({ fetchCategories: vi.fn().mockResolvedValue([]) }))
 
 vi.mock('../api/ledger', () => ({
   fetchLedger: mocks.ledger,
@@ -34,7 +38,7 @@ vi.mock('../api/quotes', () => ({ refreshQuotes: mocks.quotes }))
 vi.mock('vue-router', () => ({
   RouterLink: { props: ['to'], template: '<a><slot /></a>' },
   useRoute: () => ({ name: 'home', query: {} }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
+  useRouter: () => ({ push: vi.fn(), replace: mocks.replace })
 }))
 vi.mock('../components/AssetTrendChart.vue', () => ({ default: { template: '<div class="chart-stub" />' } }))
 
@@ -133,8 +137,17 @@ const { messages, clear } = useMessages()
 beforeEach(() => {
   clear()
   vi.clearAllMocks()
+  mocks.badges.mockResolvedValue({ version: 1, startDate: shift(today, -30), badges: [] })
   mocks.dayChange.mockResolvedValue(structuredClone(monthChange))
   mocks.change.mockResolvedValue(structuredClone(monthChange))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  clearReadCache()
+  localStorage.clear()
 })
 
 test.each([
@@ -156,7 +169,7 @@ test.each([
   const view = mount(HomeView, { global: { plugins: [createPinia()] } })
   await flushPromises()
 
-  await view.get('.hero-amount button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
   const card = view.get('.month-flow')
   const segments = card.findAll<HTMLElement>('.month-flow-segment')
   expect(segments.map((segment) => segment.element.style.width)).toEqual([incomeWidth, expenseWidth])
@@ -177,7 +190,7 @@ test('shows recorded assets, no comparable month change and the seven-day trend 
   await flushPromises()
 
   expect(view.find('.hero-label').text()).toContain('已记录资产')
-  expect(view.find('.hero-change').text()).toContain('暂无可比数据')
+  expect(view.find('.hero-change').text()).toContain('暂时算不出来')
   expect(view.find('.added-note').exists()).toBe(false)
   expect(view.find('.hero-meta').exists()).toBe(false)
   expect(view.find('.trend-panel h2').text()).toBe('资产趋势')
@@ -188,7 +201,7 @@ test('shows recorded assets, no comparable month change and the seven-day trend 
   expect(view.text()).not.toContain('自动记账')
   expect(mocks.plans).not.toHaveBeenCalled()
   expect(distribution.get('[aria-label="现金资产"]').text()).not.toContain('68.8%')
-  await view.get('button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
   expect(distribution.get('[aria-label="现金资产"]').text()).toContain('68.8%')
   expect(distribution.get('[aria-label="基金资产"]').text()).toContain('暂未录入')
   expect(view.find('.chart-stub').exists()).toBe(false)
@@ -216,16 +229,16 @@ test('draws the daily asset totals once seven days are recorded', async () => {
   const fundCard = view.get('[aria-label="基金资产"]')
   expect(card.get('.card-balance').text()).toBe('¥••••')
   expect(card.find('.card-visibility').exists()).toBe(false)
-  await view.get('.hero-amount button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
   expect(view.get('.hero-value').text()).toBe('¥355,851.75')
   expect(view.get('.chart-readout').text()).toContain('¥355,851.75')
   expect(card.get('.card-balance').text()).toBe('¥244,685.00')
-  await view.get('.hero-amount button[aria-label="隐藏资产金额"]').trigger('click')
+  await view.get('.hero-amount button[aria-label="隐藏所有页面金额"]').trigger('click')
   expect(view.get('.hero-value').text()).toBe('¥••••')
   expect(view.get('.chart-readout').text()).toContain('¥••••')
   expect(card.get('.card-balance').text()).toBe('¥••••')
   expect(fundCard.get('.card-balance').text()).toBe('¥••••')
-  await view.get('.hero-amount button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
   expect(fundCard.get('.card-balance').text()).toBe('¥278,788.02')
   expect(view.find('.chart-note').exists()).toBe(false)
   expect(view.find('.trend-wait').exists()).toBe(false)
@@ -241,13 +254,13 @@ test('keeps the selected privacy state when returning to the overview', async ()
   const mountHome = () => mount(HomeView, { global: { plugins: [pinia] } })
   const first = mountHome()
   await flushPromises()
-  await first.get('button[aria-label="显示资产金额"]').trigger('click')
+  await first.get('button[aria-label="显示所有页面金额"]').trigger('click')
   first.unmount()
 
   const returned = mountHome()
   await flushPromises()
   expect(returned.get('.hero-value').text()).toBe('¥355,851.75')
-  expect(returned.find('button[aria-label="隐藏资产金额"]').exists()).toBe(true)
+  expect(returned.find('button[aria-label="隐藏所有页面金额"]').exists()).toBe(true)
   returned.unmount()
 })
 
@@ -285,7 +298,7 @@ test('defaults to today change and switches to month change', async () => {
   expect(document.body.querySelector('.breakdown-total b')?.textContent).toBe('••••')
   document.body.querySelector<HTMLButtonElement>('.sheet-close')!.click()
   await flushPromises()
-  await view.get('.hero-amount button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
   expect(view.find('.hero-change').text()).toContain('+1,000.00')
   expect(view.find('.hero-change').text()).toContain('+5.00%')
 
@@ -338,7 +351,7 @@ test('negative comparable changes show a downward arrow', async () => {
   const view = mount(HomeView, { global: { plugins: [createPinia()] } })
   await flushPromises()
   expect(view.find('.change-arrow').exists()).toBe(false)
-  await view.get('button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
   expect(view.get('.change-arrow').text()).toBe('▼')
   view.unmount()
 })
@@ -368,7 +381,7 @@ test('explains the daily increases and decreases with separate cash and investme
     expect(sheet.textContent).not.toMatch(/500\.00|120\.00|1,100\.00|2,000\.00|1,005\.00/)
     document.body.querySelector<HTMLButtonElement>('.sheet-close')!.click()
     await flushPromises()
-    await view.get('button[aria-label="显示资产金额"]').trigger('click')
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     await view.get('.hero-change').trigger('click')
     const rows = [...document.body.querySelectorAll('.breakdown-row')].map(row => row.textContent?.trim())
     expect(rows).toEqual(expect.arrayContaining([
@@ -419,7 +432,7 @@ test('includes earlier NAV profit in the headline and detail total with the NAV 
     sheet.querySelector<HTMLButtonElement>('.sheet-close')!.click()
     await flushPromises()
 
-    await view.get('button[aria-label="显示资产金额"]').trigger('click')
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     expect(view.get('.hero-change b').text()).toBe('−9,634.70')
     expect(view.get('.hero-change .change-percent').text()).toBe('-1.55%')
     await view.get('.hero-change').trigger('click')
@@ -454,7 +467,7 @@ test('does not add the fund profit twice when the NAV date matches the daily cha
   const view = mount(HomeView, { global: { plugins: [createPinia()] } })
   try {
     await flushPromises()
-    await view.get('button[aria-label="显示资产金额"]').trigger('click')
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     expect(view.get('.hero-change b').text()).toBe('−20.00')
     expect(view.find('.hero-change-context').exists()).toBe(false)
     expect(view.get('.card-fund').findAll('.card-note > span').map(note => note.text())).toEqual(['−20.00', '−1.96%'])
@@ -505,7 +518,7 @@ test('carries over the latest disclosed fund profit and rate to the fund card be
     // Masked by default
     expect(fundNotes()).toEqual(['••••', '••••'])
 
-    await view.get('button[aria-label="显示资产金额"]').trigger('click')
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     expect(fundNotes()).toEqual(['−9,198.06', '−3.26%'])
 
     // Switching to monthly scope uses monthly asset change without adding prior daily disclosure
@@ -552,7 +565,7 @@ test('shows asset changes by selected period and masks all card figures with the
   expect(cardNotes('cash')).toEqual(['••••', '••••'])
   expect(cardNotes('providentFund')).toEqual(['缴存 ••••', '提取 ••••'])
   expect(view.find('.month-flow-segment').exists()).toBe(false)
-  await view.get('.hero-amount button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
   expect(view.get('.month-flow').text()).toContain('¥9,800.00')
   expect(view.get('.month-flow').text()).toContain('¥3,268.50')
   expect(view.get('.month-surplus').text()).toContain('+6,531.50')
@@ -591,7 +604,7 @@ test('keeps the rendered trend period selected until the latest request finishes
 
   finishQuarter({ ...trend(start), range: 'quarter', points: [point(today, { totalAssets: 420000 })] })
   await flushPromises()
-  await view.get('button[aria-label="显示资产金额"]').trigger('click')
+  await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
   expect(view.get('.range-button.active').text()).toBe('3月')
   expect(view.get('.chart-readout').text()).toContain('¥420,000.00')
 
@@ -618,7 +631,7 @@ test('mounts the baseline chart while trend is loading and reuses cached trend o
 
   finishInitialTrend({ ...trend(start), range: 'week', points: [point(today, { totalAssets: 360000 })] })
   await flushPromises()
-  await first.get('button[aria-label="显示资产金额"]').trigger('click')
+  await first.get('button[aria-label="显示所有页面金额"]').trigger('click')
   expect(first.get('.chart-readout').text()).toContain('¥360,000.00')
   first.unmount()
 
@@ -637,39 +650,397 @@ test('mounts the baseline chart while trend is loading and reuses cached trend o
   returned.unmount()
 })
 
-test('opens with all saved home data while slow quotes refresh, then reloads all panels', async () => {
+test('a new store renders modern card skeletons while refreshing a persisted snapshot', async () => {
+  const start = shift(today, -30)
+  const ledgerKey = 'lifeup.api.cache.v1:/api/ledger'
+  const trendKey = 'lifeup.api.cache.v1:/api/ledger/trend?range=week'
+  const at = Date.now() - 60_000
+  localStorage.setItem(ledgerKey, JSON.stringify({ at, data: overview(start) }))
+  localStorage.setItem(trendKey, JSON.stringify({
+    at, data: { ...trend(start), range: 'week', points: [point(today, { totalAssets: 360000 })] }
+  }))
+  let resolveLedger!: (data: ReturnType<typeof overview>) => void
+  let resolveTrend!: (data: AssetTrend) => void
+  mocks.ledger.mockImplementationOnce(() => new Promise(resolve => { resolveLedger = resolve }))
+  mocks.trend.mockImplementationOnce(() => new Promise(resolve => { resolveTrend = resolve }))
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await view.vm.$nextTick()
+    expect(view.find('.home-hero .skeleton-hero').exists()).toBe(true)
+    expect(view.find('.skeleton-cards .skeleton-month-flow').exists()).toBe(true)
+    expect(view.findAll('.skeleton-asset-cards .skeleton-asset-card')).toHaveLength(5)
+    expect(view.find('.hero-sync-pill').exists()).toBe(false)
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+    expect(view.find('.hero-date').exists()).toBe(false)
+    expect(view.get('.sync-button').attributes('disabled')).toBeDefined()
+    expect(mocks.ledger).toHaveBeenCalledTimes(1)
+    expect(mocks.trend).toHaveBeenCalledWith('week')
+
+    resolveLedger(overview(start))
+    await flushPromises()
+    expect(view.find('.home-skeleton').exists()).toBe(false)
+    expect(view.find('.chart-stub').exists()).toBe(true)
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.get('.chart-readout').text()).toContain('¥360,000.00')
+
+    resolveTrend({ ...trend(start), range: 'week', points: [point(today, { totalAssets: 365000 })] })
+    await flushPromises()
+    expect(view.get('.chart-readout').text()).toContain('¥365,000.00')
+  } finally {
+    view.unmount()
+    localStorage.removeItem(ledgerKey)
+    localStorage.removeItem(trendKey)
+  }
+})
+
+test('marks an old overview on failure and switches cleanly to card skeletons on retry without writing quotes', async () => {
+  const start = shift(today, -30)
+  const key = 'lifeup.api.cache.v1:/api/ledger'
+  localStorage.setItem(key, JSON.stringify({ at: Date.now(), data: overview(start, { asOfDate: shift(today, -1) }) }))
+  let resolveRetry!: (data: ReturnType<typeof overview>) => void
+  mocks.ledger
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveRetry = resolve }))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.dayChange.mockResolvedValueOnce({
+    ...monthChange,
+    comparableChange: 123,
+    comparableBase: 1000,
+    hasComparableData: true,
+    assetChanges: [{ assetType: 'cash', change: 123, isNew: false }]
+  })
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.get('.home-status-strip.is-stale').text()).toContain('显示上次记录（截至')
+    expect(view.get('.hero-change').text()).toContain('暂时算不出来')
+    const cash = view.get('.asset-cards .card-cash')
+    expect(cash.get('.card-balance').text()).toContain('••••')
+    expect(cash.get('.card-link').attributes('aria-label')).toContain('查看现金详情')
+    await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
+    expect(cash.get('.card-balance').text()).toContain('244,685.00')
+    expect(cash.get('.card-share').text()).toContain('%')
+    expect(cash.get('.card-note').text()).toContain('—')
+    expect(cash.text()).not.toContain('+123')
+    expect(view.get('.hero-date').text()).not.toBe(view.get('.chart-readout span').text())
+    await view.get('.hero-change').trigger('click')
+    expect(document.body.textContent).toContain('总览未更新，请重试后查看变化。')
+
+    await view.get('.home-status-strip button').trigger('click')
+    await view.vm.$nextTick()
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+    expect(view.find('.hero-sync-pill').exists()).toBe(false)
+    expect(view.findAll('.home-skeleton')).toHaveLength(2)
+
+    resolveRetry(overview(start))
+    await flushPromises()
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+    expect(view.find('.home-skeleton').exists()).toBe(false)
+    expect(view.get('.asset-cards .card-cash .card-balance').text()).toContain('244,685.00')
+    expect(mocks.quotes).not.toHaveBeenCalled()
+    expect(view.find('.month-flow a').exists()).toBe(true)
+  } finally {
+    view.unmount()
+    localStorage.removeItem(key)
+  }
+})
+
+test('shows compatible cached changes after both overview and day change fail', async () => {
+  const yesterday = shift(today, -1)
+  const cached = {
+    ...monthChange, to: yesterday, hasComparableData: true, comparableChange: 123, comparableBase: 1000
+  }
+  localStorage.setItem('lifeup.api.cache.v1:/api/ledger', JSON.stringify({
+    at: Date.now(), data: overview(shift(today, -30), { asOfDate: yesterday })
+  }))
+  localStorage.setItem('lifeup.api.cache.v1:/api/ledger/day-change', JSON.stringify({ at: Date.now(), data: cached }))
+  mocks.ledger.mockRejectedValueOnce(new Error('offline'))
+  mocks.dayChange.mockRejectedValueOnce(new Error('offline'))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.get('.hero-change').text()).toContain('+123.00')
+    expect(view.find('.home-error').exists()).toBe(false)
+    await view.get('.hero-change').trigger('click')
+    expect(document.body.querySelector('.breakdown .sheet-note')?.textContent).toContain('截至')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('retains the previous day change when only the new day change request fails', async () => {
+  localStorage.setItem('lifeup.api.cache.v1:/api/ledger/day-change', JSON.stringify({
+    at: Date.now(),
+    data: { ...monthChange, hasComparableData: true, comparableChange: 123, comparableBase: 1000 }
+  }))
+  mocks.ledger.mockResolvedValueOnce(overview(shift(today, -30)))
+  mocks.dayChange.mockRejectedValueOnce(new Error('offline'))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.get('.hero-change').text()).toContain('+123.00')
+    expect(view.get('.home-error').text()).toContain('当日变化暂时无法读取')
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('renders the hero and full card skeletons immediately without a cached overview', async () => {
+  const start = shift(today, -30)
+  let resolveLedger!: (data: ReturnType<typeof overview>) => void
+  mocks.ledger.mockImplementationOnce(() => new Promise(resolve => { resolveLedger = resolve }))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await view.vm.$nextTick()
+    expect(view.get('.home-hero .skeleton-hero').attributes('aria-hidden')).toBe('true')
+    expect(view.find('.home-hero .skeleton-cards').exists()).toBe(false)
+    expect(view.find('.skeleton-cards .skeleton-month-flow').exists()).toBe(true)
+    expect(view.findAll('.skeleton-asset-cards .skeleton-asset-card')).toHaveLength(5)
+    expect(view.find('.hero-sync-pill').exists()).toBe(false)
+    expect(view.get('.sync-button').attributes('disabled')).toBeDefined()
+    resolveLedger(overview(start))
+    await flushPromises()
+    expect(view.find('.home-skeleton').exists()).toBe(false)
+    expect(view.get('.sync-button').attributes('disabled')).toBeUndefined()
+  } finally {
+    view.unmount()
+  }
+})
+
+test('uses inline skeletons instead of partial loading messages while day change and trend are still loading', async () => {
+  const start = shift(today, -30)
+  let resolveDayChange!: (value: MonthChange) => void
+  let resolveTrend!: (value: AssetTrend) => void
+  mocks.ledger.mockResolvedValueOnce(overview(start))
+  mocks.dayChange.mockImplementationOnce(() => new Promise(resolve => { resolveDayChange = resolve }))
+  mocks.trend.mockImplementationOnce(() => new Promise(resolve => { resolveTrend = resolve }))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.find('.change-skeleton').exists()).toBe(true)
+    expect(view.find('.hero-change.muted').exists()).toBe(false)
+    expect(view.find('.chart-readout .readout-skeleton').exists()).toBe(true)
+    expect(view.find('.chart-readout .sr-only').text()).toContain('正在读取7日趋势')
+
+    resolveDayChange({ ...monthChange, hasComparableData: true, comparableChange: 250, comparableBase: 10000 })
+    resolveTrend(trend(start))
+    await flushPromises()
+    expect(view.find('.change-skeleton').exists()).toBe(false)
+    expect(view.find('.chart-readout .readout-skeleton').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('pauses the skeleton on a network failure and restores cards on manual retry', async () => {
+  mocks.ledger.mockRejectedValueOnce(new ApiError(0, '网络异常', 'network'))
+    .mockResolvedValueOnce(overview(shift(today, -30)))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.get('.home-hero .home-status-strip[role="alert"]').text()).toContain('网络异常')
+    expect(view.findAll('.home-skeleton.is-paused')).toHaveLength(2)
+    expect(view.find('.hero-sync-pill').exists()).toBe(false)
+    expect(view.get('.sync-button').attributes('disabled')).toBeDefined()
+    await view.get('.home-status-strip button').trigger('click')
+    await flushPromises()
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+    expect(view.find('.asset-cards').exists()).toBe(true)
+    expect(mocks.quotes).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
+})
+
+test('routes a missing ledger to setup and discards a late trend response', async () => {
+  const actual = await vi.importActual<typeof import('../api/ledger')>('../api/ledger')
+  const start = shift(today, -30)
+  let resolveTrend!: (response: Response) => void
+  const fetchMock = vi.fn(() => new Promise<Response>(resolve => { resolveTrend = resolve }))
+  vi.stubGlobal('fetch', fetchMock)
+  mocks.ledger.mockRejectedValueOnce(new ApiError(404, '账本不存在'))
+  mocks.trend.mockImplementationOnce(actual.fetchAssetTrend)
+  const pinia = createPinia()
+  const view = mount(HomeView, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    expect(mocks.replace).toHaveBeenCalledWith({ name: 'setup' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(view.findAll('.home-skeleton')).toHaveLength(2)
+    resolveTrend(Response.json(trend(start)))
+    await flushPromises()
+    expect(useLedgerStore(pinia).trendCache).toEqual({})
+    expect(readCachedSnapshot('/api/ledger/trend?range=week')).toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('rechecks the seven-day threshold and uses card skeletons when resuming across midnight', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-10-31T15:59:59Z'))
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const start = '2026-10-25'
+  let resolveNextDay!: (data: ReturnType<typeof overview>) => void
+  mocks.ledger
+    .mockResolvedValueOnce(overview(start))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveNextDay = resolve }))
+  mocks.trend.mockResolvedValue(trend(start))
+  const view = mount(HomeView, { global: { plugins: [createPinia()], stubs: { AppNav: true } } })
+  try {
+    await flushPromises()
+    expect(view.find('.trend-wait').exists()).toBe(true)
+    expect(view.find('.home-review').exists()).toBe(false)
+    vi.setSystemTime(new Date('2026-10-31T16:00:01Z'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await view.vm.$nextTick()
+    expect(view.findAll('.home-skeleton')).toHaveLength(2)
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+    resolveNextDay(overview(start))
+    await flushPromises()
+    expect(view.find('.trend-wait').exists()).toBe(false)
+    expect(view.get('.home-review').text()).toContain('10 月积累回顾')
+    expect(mocks.ledger).toHaveBeenCalledTimes(2)
+  } finally {
+    view.unmount()
+    visibility.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
+function badgeOverview(reachedA6On: string | null, remainingA6: number | null = 0) {
+  return {
+    version: 1,
+    startDate: shift(today, -30),
+    badges: [
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000005', name: 'A5', icon: '✦', threshold: 10_000, condition: 'first', months: 1 },
+        reachedOn: reachedA6On ? shift(today, -20) : null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 0, systemTier: 'A5'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000006', name: 'A6', icon: '✦', threshold: 100_000, condition: 'first', months: 1 },
+        reachedOn: reachedA6On, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: remainingA6, systemTier: 'A6'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000007', name: 'A7', icon: '✦', threshold: 1_000_000, condition: 'first', months: 1 },
+        reachedOn: null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 644_148.25, systemTier: 'A7'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000008', name: 'A8', icon: '✦', threshold: 10_000_000, condition: 'first', months: 1 },
+        reachedOn: null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 9_644_148.25, systemTier: 'A8'
+      },
+      {
+        rule: { id: '10000000-0000-0000-0000-000000000009', name: 'A9', icon: '✦', threshold: 100_000_000, condition: 'first', months: 1 },
+        reachedOn: null, consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 99_644_148.25, systemTier: 'A9'
+      }
+    ]
+  }
+}
+
+test('shows no badge pill when unreached, masks highest tier pill by default, and opens drawer with details', async () => {
   const start = shift(today, -30)
   mocks.ledger.mockResolvedValue(overview(start))
   mocks.trend.mockResolvedValue(trend(start))
-  let finishChanges!: () => void
-  mocks.change.mockReturnValueOnce(new Promise(resolve => {
-    finishChanges = () => resolve(monthChange)
-  }))
-  let finishQuotes!: () => void
-  mocks.quotes.mockReturnValueOnce(new Promise(resolve => {
-    finishQuotes = () => resolve({ updated: 2, fundFailed: 0, stockFailed: 0, goldFailed: 0 })
-  }))
-  let ready = false
-  const view = mount({
-    setup() {
-      const startup = provideStartup()
-      void nextTick().then(() => startup.finish()).then(() => { ready = true })
-      return () => h(HomeView)
-    }
-  }, { global: { plugins: [createPinia()] } })
+  mocks.badges.mockResolvedValueOnce({ version: 1, startDate: start, badges: [] })
+
+  const unreachedView = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
   await flushPromises()
-  expect(ready).toBe(false)
-  finishChanges()
-  await flushPromises()
-  expect(ready).toBe(true)
-  expect(view.find('.chart-stub').exists()).toBe(true)
-  expect(mocks.quotes).toHaveBeenCalledWith('all')
-  expect(view.get('.sync-button').attributes('disabled')).toBeDefined()
-  finishQuotes()
-  await flushPromises()
-  for (const read of [mocks.ledger, mocks.trend, mocks.dayChange, mocks.change]) {
-    expect(read).toHaveBeenCalledTimes(2)
+  expect(unreachedView.find('.home-badge-pill').exists()).toBe(false)
+  unreachedView.unmount()
+
+  mocks.badges.mockResolvedValueOnce(badgeOverview(shift(today, -5), 0))
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const pill = view.get('.home-badge-pill')
+    expect(pill.classes()).toContain('is-masked')
+    expect(pill.attributes('data-tier')).toBeUndefined()
+    expect(pill.attributes('aria-label')).toBe('资产勋章，点击查看详情')
+    expect(pill.text()).toBe('勋章')
+    expect(pill.text()).not.toContain('A6')
+
+    await pill.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).not.toContain('A6')
+    expect(dialog.textContent).not.toContain('644,148.25')
+    expect(dialog.textContent).toContain('已隐藏')
+
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="显示所有页面金额"]')!.click()
+    await flushPromises()
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBe('A6')
+    expect(view.get('.home-badge-pill').text()).toBe('A6')
+    expect(dialog.textContent).toContain('A6')
+    expect(dialog.textContent).toContain(`达成于 ${shift(today, -5)}`)
+    expect(dialog.textContent).toContain('A7')
+    expect(dialog.textContent).toContain('644,148.25')
+    expect(dialog.textContent).toContain('全部等级')
+  } finally {
+    view.unmount()
   }
-  expect(view.get('.sync-button').attributes('disabled')).toBeUndefined()
-  view.unmount()
+})
+
+test('does not block home skeleton or quote refresh when badges fail or load slowly', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges.mockRejectedValue(new Error('badges offline'))
+  mocks.quotes.mockResolvedValue({
+    updated: 1, fundSucceeded: 1, fundFailed: 0, goldSucceeded: 0, goldFailed: 0, stockSucceeded: 0, stockFailed: 0
+  })
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(view.find('.home-skeleton').exists()).toBe(false)
+    expect(view.find('.home-badge-pill').exists()).toBe(false)
+    expect(view.find('.home-status-strip').exists()).toBe(false)
+
+    await view.find('.sync-button').trigger('click')
+    await flushPromises()
+    expect(view.find('.sync-note.error').exists()).toBe(false)
+    expect(messages.value.at(-1)?.text ?? '').toContain('已更新 1 项行情')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('reloads badges on KeepAlive reactivation when cache is invalidated', async () => {
+  const { KeepAlive, defineComponent, h, ref } = await import('vue')
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges
+    .mockResolvedValueOnce({ version: 1, startDate: start, badges: [] })
+    .mockResolvedValueOnce(badgeOverview(today, 0))
+
+  const showHome = ref(true)
+  const Host = defineComponent({
+    setup() {
+      return () => h(KeepAlive, null, showHome.value ? [h(HomeView)] : [h('div', 'other')])
+    }
+  })
+
+  const pinia = createPinia()
+  const wrapper = mount(Host, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    expect(wrapper.find('.home-badge-pill').exists()).toBe(false)
+
+    showHome.value = false
+    await flushPromises()
+    clearReadCache()
+    showHome.value = true
+    await flushPromises()
+
+    expect(wrapper.find('.home-badge-pill').exists()).toBe(true)
+    expect(mocks.badges).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
+  }
 })

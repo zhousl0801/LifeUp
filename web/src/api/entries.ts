@@ -10,6 +10,8 @@ import type {
 } from '../types/entry'
 import { apiRequest } from './client'
 
+export const defaultEntryPageSize = 100
+
 export interface EntryPeriodQuery {
   period: EntryPeriod
   anchor: string
@@ -21,12 +23,12 @@ export interface EntryPeriodQuery {
   sort?: 'dateDesc' | 'amountDesc'
 }
 
-export function fetchEntryPeriod(query: EntryPeriodQuery): Promise<EntryPeriodSummary> {
+export function entryPeriodPath(query: EntryPeriodQuery): string {
   const params = new URLSearchParams({
     period: query.period,
     anchor: query.anchor,
     page: String(query.page ?? 1),
-    pageSize: String(query.pageSize ?? 100)
+    pageSize: String(query.pageSize ?? defaultEntryPageSize)
   })
 
   if (query.kind) {
@@ -45,16 +47,24 @@ export function fetchEntryPeriod(query: EntryPeriodQuery): Promise<EntryPeriodSu
     params.set('sort', query.sort)
   }
 
-  return apiRequest<EntryPeriodSummary>(`/api/ledger/entries?${params.toString()}`)
+  return `/api/ledger/entries?${params.toString()}`
 }
 
-export function fetchEntryStats(period: EntryPeriod, anchor: string): Promise<EntryStats> {
+export function fetchEntryPeriod(query: EntryPeriodQuery): Promise<EntryPeriodSummary> {
+  return apiRequest<EntryPeriodSummary>(entryPeriodPath(query))
+}
+
+export function entryStatsPath(period: EntryPeriod, anchor: string): string {
   const params = new URLSearchParams({
     period,
     anchor
   })
 
-  return apiRequest<EntryStats>(`/api/ledger/entries/stats?${params.toString()}`)
+  return `/api/ledger/entries/stats?${params.toString()}`
+}
+
+export function fetchEntryStats(period: EntryPeriod, anchor: string): Promise<EntryStats> {
+  return apiRequest<EntryStats>(entryStatsPath(period, anchor))
 }
 
 export function fetchEntry(entryId: string): Promise<LedgerEntry> {

@@ -1,25 +1,28 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onMounted, ref, shallowRef } from 'vue'
 import { storeToRefs } from 'pinia'
 import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
 import BottomSheet from '../components/BottomSheet.vue'
+import BadgeCollection from '../components/BadgeCollection.vue'
 import CapitalActualCard from '../components/CapitalActualCard.vue'
 import CapitalAssumptionsSheet from '../components/CapitalAssumptionsSheet.vue'
 import CapitalProjectionChart from '../components/CapitalProjectionChart.vue'
 import CapitalYearlyTable from '../components/CapitalYearlyTable.vue'
+import FireHero from '../components/FireHero.vue'
+import FireInsightsCard from '../components/FireInsightsCard.vue'
 import GlassTrack from '../components/GlassTrack.vue'
 import GoalTabs from '../components/GoalTabs.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import LoadingState from '../components/LoadingState.vue'
-import { ApiError, getApiErrorMessage } from '../api/client'
+import { ApiError, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { fetchCapital, previewCapital, saveCapital } from '../api/capital'
 import { fetchEntryStats } from '../api/entries'
 import { fetchMonthChange, fetchMonthlyBudget } from '../api/ledger'
 import { fetchPlanOverview } from '../api/plans'
 import { toast } from '../composables/useMessage'
 import { useHomePreferencesStore } from '../stores/homePreferences'
-import type { CapitalGoalSettings, CapitalOverview, CapitalSuggestions } from '../types/capital'
+import type { CapitalGoalSettings, CapitalOverview, CapitalSuggestions, FireTrackMode } from '../types/capital'
 import type { MonthChange } from '../types/ledger'
 import { formatMonthLabel, selectYearLabels } from '../utils/capital'
 import {
@@ -30,7 +33,9 @@ import {
 } from '../utils/format'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 
-const overview = ref<CapitalOverview | null>(null)
+defineOptions({ name: 'CapitalView' })
+
+const overview = ref<CapitalOverview | null>(readCachedSnapshot<CapitalOverview>('/api/ledger/capital') ?? null)
 const previewOverview = ref<CapitalOverview | null>(null)
 const isLoading = ref(false)
 const errorMessage = ref('')
@@ -38,7 +43,7 @@ const notInitialized = ref(false)
 const sheetOpen = ref(false)
 const saving = ref(false)
 const saveError = ref('')
-const chartView = ref<'capital' | 'monthly'>('capital')
+const switchingMode = shallowRef<FireTrackMode | 'fire' | null>(null)
 const suppressAnimation = ref(false)
 const monthChangeOpen = ref(false)
 const monthChange = ref<MonthChange | null>(null)
@@ -49,10 +54,19 @@ const { amountsMasked } = storeToRefs(useHomePreferencesStore())
 let previewSequence = 0
 
 const display = computed(() => previewOverview.value ?? overview.value)
+const isFireMode = computed(() =>
+  (display.value?.fire?.goalMode ?? display.value?.settings.goalMode ?? 'fire') === 'fire'
+    && Boolean(display.value?.fire)
+)
+const fire = computed(() => isFireMode.value ? display.value?.fire : undefined)
+const activeFire = computed(() => fire.value?.[fire.value.activeMode])
 const currentMonth = todayInBusinessTimeZone().slice(0, 7)
 const currentYear = Number(currentMonth.slice(0, 4))
 const currentLabel = formatMonthLabel(currentMonth)
-const targetAmount = computed(() => display.value?.projection.targetAmount ?? null)
+const targetAmount = computed(() => {
+  if (activeFire.value) return activeFire.value.status === 'noTarget' ? null : activeFire.value.targetCapital
+  return display.value?.projection.targetAmount ?? null
+})
 const etaLabel = computed(() => display.value?.projection.etaMonth
   ? `预计 ${formatMonthLabel(display.value.projection.etaMonth)}达成`
   : null)
@@ -117,6 +131,11 @@ const ariaSummary = computed(() => {
 })
 
 onMounted(load)
+let hasActivated = false
+onActivated(() => {
+  if (hasActivated && !isLoading.value && !isReadCacheFresh('/api/ledger/capital')) void load()
+  hasActivated = true
+})
 
 async function load(): Promise<void> {
   isLoading.value = true
@@ -128,13 +147,15 @@ async function load(): Promise<void> {
     previewOverview.value = null
   } catch (error) {
     notInitialized.value = error instanceof ApiError && error.status === 404
-    errorMessage.value = getApiErrorMessage(error, '资本目标加载失败，请重试。')
+    if (notInitialized.value) overview.value = null
+    if (!overview.value) errorMessage.value = getApiErrorMessage(error, '资本目标加载失败，请重试。')
   } finally {
     isLoading.value = false
   }
 }
 
 function openAssumptions(): void {
+  if (saving.value) return
   previewSequence++
   saveError.value = ''
   previewOverview.value = null
@@ -209,7 +230,24 @@ async function handlePreview(settings: CapitalGoalSettings): Promise<void> {
   }
 }
 
+async function switchFireMode(mode?: FireTrackMode): Promise<void> {
+  const item = overview.value
+  if (!item || saving.value || sheetOpen.value || (mode && mode === fire.value?.activeMode)) return
+
+  switchingMode.value = mode ?? 'fire'
+  try {
+    await handleSave({
+      ...item.settings,
+      goalMode: 'fire',
+      ...(mode ? { fireMode: mode } : {})
+    })
+  } finally {
+    switchingMode.value = null
+  }
+}
+
 async function handleSave(settings: CapitalGoalSettings): Promise<void> {
+  if (saving.value) return
   previewSequence++
   saving.value = true
   saveError.value = ''
@@ -220,11 +258,11 @@ async function handleSave(settings: CapitalGoalSettings): Promise<void> {
     overview.value = result
     previewOverview.value = null
     sheetOpen.value = false
-    toast.success('资本目标已保存')
+    toast.success(settings.goalMode === 'fire' ? 'FIRE 设置已保存' : '资本目标已保存')
   } catch (error) {
-    saveError.value = error instanceof ApiError && error.status === 409
+    toast.error(error instanceof ApiError && error.status === 409
       ? '账本刚有新变化，请重试。'
-      : getApiErrorMessage(error, '保存失败，请重试。')
+      : getApiErrorMessage(error, '保存失败，请重试。'))
   } finally {
     saving.value = false
     await nextTick()
@@ -266,17 +304,14 @@ function signedLabel(value: number | null | undefined): string {
   return amountsMasked.value ? '••••' : formatSignedMoney(value)
 }
 
-function netTone(value: number): string {
-  return value < 0 ? 'is-negative' : 'is-mint'
-}
 </script>
 
 <template>
   <main class="page capital-page with-nav">
     <header class="capital-header">
-      <h1>目标</h1>
+      <h1>FIRE</h1>
       <div class="capital-header-actions">
-        <button type="button" class="header-action" aria-label="调整假设" @click="openAssumptions">
+        <button type="button" class="header-action" aria-label="调整假设" :disabled="saving" @click="openAssumptions">
           <AppIcon name="settings" />
         </button>
       </div>
@@ -293,10 +328,27 @@ function netTone(value: number): string {
     </section>
 
     <template v-else-if="display">
-      <section class="hero">
+      <FireHero
+        v-if="fire"
+        :fire="fire"
+        :current="display.current"
+        :projection="display.projection"
+        :current-label="currentLabel"
+        :amounts-masked="amountsMasked"
+        :animate-updates="animateUpdates"
+        :saving-mode="switchingMode === 'fire' ? null : switchingMode"
+        @switch-mode="switchFireMode"
+        @open-assumptions="openAssumptions"
+      />
+      <section v-else class="hero">
         <div class="hero-top">
           <span class="hero-label">{{ display.current.coverageComplete ? '当前资本' : '已记录资产' }}</span>
-          <AmountVisibilityButton />
+          <div class="hero-actions">
+            <LoadingButton class="fire-return" :loading="switchingMode === 'fire'" :disabled="saving" loading-label="切换中" @click="switchFireMode()">
+              切回 FIRE
+            </LoadingButton>
+            <AmountVisibilityButton />
+          </div>
         </div>
 
         <h2 class="hero-amount">
@@ -314,7 +366,7 @@ function netTone(value: number): string {
         <div class="hero-stats">
           <div class="stat">
             <span>月均积累</span>
-            <b :class="netTone(display.projection.monthlyNetAccumulation)">
+            <b :class="amountsMasked ? '' : amountTone(display.projection.monthlyNetAccumulation)">
               {{ signedLabel(display.projection.monthlyNetAccumulation) }}
             </b>
           </div>
@@ -346,50 +398,73 @@ function netTone(value: number): string {
         <RouterLink to="/assets">去补录</RouterLink>
       </p>
 
+      <FireInsightsCard
+        v-if="fire?.insights"
+        :insights="fire.insights"
+        :expense-window-months="fire.expenseWindowMonths"
+        :amounts-masked="amountsMasked"
+      />
+
       <button v-if="targetAmount === null" type="button" class="set-goal" @click="openAssumptions">
         <span class="set-goal-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /></svg>
         </span>
         <span class="set-goal-copy">
-          <b>设定目标</b>
-          <small>先定一个数字，看看多久能到</small>
+          <b>{{ isFireMode ? '设置 FIRE 支出基准' : '设定目标' }}</b>
+          <small>{{ isFireMode ? '记账满 1 个完整月自动估算，或手动填写预期月支出' : '先定一个数字，看看多久能到' }}</small>
         </span>
         <span class="set-goal-pulse" aria-hidden="true"></span>
       </button>
 
-      <template v-if="display.projection.status !== 'reached'">
+      <template v-if="(activeFire?.status ?? display.projection.status) !== 'reached'">
         <CapitalProjectionChart
           :points="display.projection.points"
           :target-amount="targetAmount"
-          :view="chartView"
+          :fire="fire"
           :amounts-masked="amountsMasked"
           :current-total="display.current.total"
           :current-month="currentMonth"
-          @update:view="chartView = $event"
         />
 
         <CapitalYearlyTable
           :years="display.projection.years"
-          :eta-month="display.projection.etaMonth"
+          :is-fire-mode="isFireMode"
+          :eta-month="activeFire ? activeFire.etaMonth : display.projection.etaMonth"
           :target-amount="targetAmount"
           :amounts-masked="amountsMasked"
         />
       </template>
 
       <section v-else class="capital-card reached-card">
-        <h2>目标已达成</h2>
-        <p>{{ amountsMasked ? '••••' : `¥${shortMoney(targetAmount ?? 0)}` }} 的目标已经完成。</p>
+        <template v-if="fire && activeFire">
+          <h2>已达成 {{ fire.activeMode === 'lean' ? 'Lean FIRE' : '标准 FIRE' }}</h2>
+          <p>
+            当前被动月薪 {{ moneyLabel(fire.currentPassiveMonthlyCashflow) }}，已完全覆盖
+            {{ moneyLabel(activeFire.monthlyExpense) }}/月 的目标开销。
+          </p>
+        </template>
+        <template v-else>
+          <h2>目标已达成</h2>
+          <p>{{ amountsMasked ? '••••' : `¥${shortMoney(targetAmount ?? 0)}` }} 的目标已经完成。</p>
+        </template>
       </section>
 
       <CapitalActualCard
         :actual="display.actualMonth"
+        :is-fire-mode="isFireMode"
+        :fire-baseline-monthly-expense="activeFire?.monthlyExpense"
         :amounts-masked="amountsMasked"
         @open-change="openMonthChange"
       />
 
+      <BadgeCollection />
+
       <CapitalAssumptionsSheet
         :open="sheetOpen"
-        :settings="display.settings"
+        :settings="overview?.settings ?? display.settings"
+        :fire="overview?.fire"
+        :amounts-masked="amountsMasked"
+        :current-year="currentYear"
         :effective="display.effective"
         :suggestions="suggestions"
         :preview="previewOverview"
@@ -412,7 +487,7 @@ function netTone(value: number): string {
         <div v-else-if="monthChange" class="change-list">
           <div class="change-row">
             <span>市值变动</span>
-            <b :class="amountTone(monthChange.marketValueChange)">{{ signedLabel(monthChange.marketValueChange) }}</b>
+            <b :class="amountsMasked ? '' : amountTone(monthChange.marketValueChange)">{{ signedLabel(monthChange.marketValueChange) }}</b>
           </div>
           <div class="change-row">
             <span>净存入</span>
@@ -434,6 +509,7 @@ function netTone(value: number): string {
             <span>新增记录</span>
             <b>{{ signedLabel(monthChange.addedRecords) }}</b>
           </div>
+          <p v-if="monthChange.hasComparableData && monthChange.marketValueChange === null" class="sheet-note">资产范围有变或核对依据不足，暂时无法拆分内部划转和投资收益。</p>
           <p v-for="note in monthChange.notes" :key="note" class="sheet-note">{{ note }}</p>
         </div>
       </BottomSheet>
@@ -445,6 +521,7 @@ function netTone(value: number): string {
 
 <style scoped>
 .capital-page {
+  font-variant-numeric: tabular-nums;
   padding-bottom: calc(97px + env(safe-area-inset-bottom));
 }
 
@@ -477,9 +554,23 @@ function netTone(value: number): string {
   border: 0;
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-header-button);
   color: var(--color-text-primary);
   place-items: center;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .header-action:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.header-action:active {
+  transform: scale(0.95);
+  transition-duration: var(--motion-press-in);
 }
 
 .hero {
@@ -487,21 +578,9 @@ function netTone(value: number): string {
   overflow: hidden;
   padding: 20px;
   border-radius: var(--radius-card);
-  background: var(--color-hero-glow), linear-gradient(150deg, var(--color-hero-bg), var(--color-hero-bg-end));
-  box-shadow: var(--shadow-hero);
+  border: 1px solid var(--color-hero-border);
+  background: var(--color-hero-card-bg);
   color: var(--color-hero-text);
-}
-
-.hero::after {
-  position: absolute;
-  top: -90px;
-  right: -70px;
-  width: 220px;
-  height: 220px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.07);
-  content: "";
-  pointer-events: none;
 }
 
 .hero-top {
@@ -510,6 +589,23 @@ function netTone(value: number): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fire-return {
+  min-height: var(--touch-target);
+  padding: 0 12px;
+  border: 1px solid var(--color-hero-border);
+  border-radius: var(--radius-control);
+  background: var(--color-hero-chip);
+  color: inherit;
+  font-size: var(--text-caption);
+  font-weight: 600;
 }
 
 .hero-label {
@@ -551,7 +647,7 @@ function netTone(value: number): string {
 }
 
 .hero-gap b {
-  color: var(--color-hero-line);
+  color: var(--color-text-link);
   font-weight: 700;
 }
 
@@ -589,18 +685,10 @@ function netTone(value: number): string {
   line-height: 1.1;
 }
 
-.stat b.is-mint {
-  color: var(--color-hero-line);
-}
-
-.stat b.is-negative {
-  color: var(--color-finance-gain-on-hero);
-}
-
 .divider {
   width: 1px;
   height: 34px;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--color-hero-border);
 }
 
 .eta-line {
@@ -644,11 +732,23 @@ function netTone(value: number): string {
   margin-top: 14px;
   padding: 10px 16px;
   border: 0;
-  border-radius: 20px;
-  background: var(--color-brand);
-  box-shadow: 0 12px 28px rgba(72, 64, 194, 0.22);
-  color: var(--color-on-brand);
+  border-radius: var(--radius-control);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
   text-align: left;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
+}
+
+.set-goal:hover {
+  background: var(--color-btn-primary-bg-hover);
+}
+
+.set-goal:active {
+  background: var(--color-btn-primary-bg-active);
+  transform: scale(0.98);
+  transition-duration: var(--motion-press-in);
 }
 
 .set-goal-icon {
@@ -657,7 +757,7 @@ function netTone(value: number): string {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.16);
+  background: color-mix(in srgb, currentColor 9%, transparent);
   place-items: center;
 }
 
@@ -693,19 +793,13 @@ function netTone(value: number): string {
   height: 10px;
   margin-left: auto;
   border-radius: 50%;
-  background: var(--color-accent-mint);
-  animation: goal-pulse 2s ease-out infinite;
-}
-
-@keyframes goal-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(124, 231, 177, 0.55); }
-  70% { box-shadow: 0 0 0 8px rgba(124, 231, 177, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(124, 231, 177, 0); }
+  background: var(--color-btn-primary-fg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .set-goal-pulse {
-    animation: none;
+  .header-action:active,
+  .set-goal:active {
+    transform: none;
   }
 }
 

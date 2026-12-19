@@ -2,13 +2,14 @@
 import { computed, ref } from 'vue'
 import type { CapitalYearRow } from '../types/capital'
 import { formatMonthLabel } from '../utils/capital'
-import { MaskedMoney, formatMoney, formatSignedMoney } from '../utils/format'
+import { MaskedMoney, amountTone, formatMoney, formatSignedMoney } from '../utils/format'
 
 const props = defineProps<{
   years: CapitalYearRow[]
   etaMonth: string | null
   targetAmount: number | null
   amountsMasked: boolean
+  isFireMode?: boolean
 }>()
 
 const expanded = ref<number[]>([])
@@ -78,15 +79,21 @@ function signed(value: number): string {
             {{ amount(row.yearEndCapital) }}
             <span v-if="row.isGoalYear" class="badge">达成</span>
           </span>
-          <span class="delta">{{ row.isGoalYear && row.total === 0 ? '—' : signed(row.total) }}</span>
-          <span class="chev" aria-hidden="true">{{ isExpanded(row.year) ? '⌃' : '⌄' }}</span>
+          <span class="delta" :class="amountsMasked ? '' : amountTone(row.total)">{{ row.isGoalYear && row.total === 0 ? '—' : signed(row.total) }}</span>
+          <span class="chev" :class="{ open: isExpanded(row.year) }" aria-hidden="true">⌄</span>
         </button>
 
-        <div v-if="isExpanded(row.year)" class="details">
-          <span>净储蓄 <b>{{ amount(row.netSavings) }}</b></span>
-          <span>公积金缴存 <b>{{ amount(row.providentDeposit) }}</b></span>
-          <span>投资收益 <b>{{ amount(row.return) }}</b></span>
-        </div>
+        <Transition name="collapse-reveal">
+          <div v-if="isExpanded(row.year)" class="details">
+            <span>净储蓄 <b>{{ amount(row.netSavings) }}</b></span>
+            <span>公积金缴存 <b>{{ amount(row.providentDeposit) }}</b></span>
+            <span>投资收益 <b>{{ amount(row.return) }}</b></span>
+            <template v-if="isFireMode && row.passiveMonthlyCashflow != null">
+              <span>年末被动月薪 <b>{{ amountsMasked ? '••••' : `¥${formatMoney(row.passiveMonthlyCashflow)}/月` }}</b></span>
+              <span v-if="row.freedomPercent != null">自由度 <b>{{ row.freedomPercent.toFixed(1) }}%</b></span>
+            </template>
+          </div>
+        </Transition>
       </div>
     </div>
 
@@ -97,6 +104,7 @@ function signed(value: number): string {
 
 <style scoped>
 .capital-card {
+  font-variant-numeric: tabular-nums;
   margin-top: 14px;
   padding: 17px;
   border-radius: var(--radius-card);
@@ -146,7 +154,7 @@ function signed(value: number): string {
   border-top: 0;
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
-  box-shadow: inset 3px 0 0 var(--color-accent-mint-strong);
+  box-shadow: inset 3px 0 0 var(--color-brand);
 }
 
 .row-main {
@@ -158,9 +166,22 @@ function signed(value: number): string {
   min-height: 44px;
   padding: 6px 4px;
   border: 0;
+  border-radius: var(--radius-control);
   background: none;
   color: var(--color-text-primary);
   text-align: left;
+  transition: background-color var(--motion-press-out) var(--ease-settle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row-main:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.row-main:active {
+  background: var(--color-bg-hover);
+  transition-duration: var(--motion-press-in);
 }
 
 .year {
@@ -176,7 +197,7 @@ function signed(value: number): string {
 }
 
 .delta {
-  color: var(--color-finance-gain);
+  color: var(--color-text-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -189,16 +210,28 @@ function signed(value: number): string {
   margin-left: 6px;
   padding: 2px 7px;
   border-radius: var(--radius-pill);
-  background: var(--color-accent-mint);
-  color: var(--color-on-accent-mint);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
   font-size: 10px;
   font-weight: 600;
 }
 
 .chev {
+  display: inline-block;
   color: var(--color-text-secondary);
   font-size: 12px;
   text-align: center;
+  transition: transform var(--motion-feedback) var(--ease-move);
+}
+
+.chev.open {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chev {
+    transition: none;
+  }
 }
 
 .details {

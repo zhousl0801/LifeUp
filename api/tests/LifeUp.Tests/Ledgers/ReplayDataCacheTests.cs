@@ -15,6 +15,33 @@ public sealed class ReplayDataCacheTests
     private static readonly DateTimeOffset Now = new(2026, 10, 21, 2, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task DefaultLifetimeKeepsReplayAndDerivedReadsForFifteenMinutes()
+    {
+        var clock = new AdjustableTimeProvider(Now);
+        var replayCache = new ReplayDataCache(clock);
+        var derivedCache = new DerivedReadCache(clock);
+        var ledgerId = Guid.NewGuid();
+        var first = await replayCache.GetOrCreateAsync(
+            ledgerId, _ => Task.FromResult(Empty()), CancellationToken.None);
+        derivedCache.Set("overview", first);
+
+        clock.Advance(TimeSpan.FromMinutes(14));
+
+        var warm = await replayCache.GetOrCreateAsync(
+            ledgerId, _ => Task.FromResult(Empty()), CancellationToken.None);
+        Assert.Same(first, warm);
+        Assert.True(derivedCache.TryGet<LedgerReplayData>("overview", out var derived));
+        Assert.Same(first, derived);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        var expired = await replayCache.GetOrCreateAsync(
+            ledgerId, _ => Task.FromResult(Empty()), CancellationToken.None);
+        Assert.NotSame(first, expired);
+        Assert.False(derivedCache.TryGet<LedgerReplayData>("overview", out _));
+    }
+
+    [Fact]
     public async Task RepositorySaveInvalidatesCachedReplayData()
     {
         var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
@@ -133,6 +160,18 @@ public sealed class ReplayDataCacheTests
             CancellationToken.None);
 
         Assert.Equal(2, calls);
+    }
+
+    private sealed class AdjustableTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan elapsed)
+        {
+            _utcNow += elapsed;
+        }
     }
 
     private static LedgerReplayData Empty()

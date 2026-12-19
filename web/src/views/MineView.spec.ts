@@ -38,26 +38,52 @@ test('salary profile entry opens the detail page', () => {
   view.unmount()
 })
 
-test('theme setting switches between system, light and dark', async () => {
+test('theme setting provides independent native radio groups and updates the row', async () => {
   const view = mount(MineView, mountOptions)
-  await flushPromises()
+  try {
+    const themeRow = view.findAll('button').find((button) => button.text().startsWith('主题配色'))!
+    expect(themeRow.text()).toContain('币安金 · 跟随系统')
+    await themeRow.trigger('click')
+    await flushPromises()
 
-  const themeRow = view.findAll('button').find((button) => button.text().startsWith('主题配色'))!
-  await themeRow.trigger('click')
-  await flushPromises()
+    function options(groupName: string) {
+      const group = [...document.querySelectorAll('.sheet fieldset')]
+        .find((fieldset) => fieldset.querySelector('legend')?.textContent === groupName)!
+      return [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+    }
 
-  const options = [...document.querySelectorAll<HTMLButtonElement>('.sheet .theme-option')]
-  expect(options).toHaveLength(3)
-  expect(options[0]!.getAttribute('aria-checked')).toBe('true')
+    function option(radios: HTMLInputElement[], label: string) {
+      return radios.find((radio) => radio.labels?.[0]?.textContent?.includes(label))!
+    }
 
-  options[2]!.click()
-  await flushPromises()
+    const modes = options('外观模式')
+    const presets = options('主题风格')
+    expect(modes).toHaveLength(3)
+    expect(presets).toHaveLength(6)
+    expect(option(modes, '跟随系统').checked).toBe(true)
+    expect(option(presets, '币安金').checked).toBe(true)
 
-  expect(document.documentElement.dataset.colorScheme).toBe('dark')
-  expect(document.querySelectorAll<HTMLButtonElement>('.sheet .theme-option')[2]!.getAttribute('aria-checked'))
-    .toBe('true')
+    option(modes, '暗色').click()
+    const wise = option(presets, '北欧青柠')
+    wise.click()
+    await flushPromises()
 
-  view.unmount()
+    expect(option(modes, '暗色').checked).toBe(true)
+    expect(wise.checked).toBe(true)
+    expect(document.documentElement.dataset.colorScheme).toBe('dark')
+    expect(document.documentElement.dataset.theme).toBe('wise')
+    expect(themeRow.text()).toContain('北欧青柠 · 暗色')
+
+    option(modes, '亮色').click()
+    await flushPromises()
+
+    expect(wise.checked).toBe(true)
+    expect(document.documentElement.dataset.colorScheme).toBe('light')
+    expect(document.documentElement.dataset.theme).toBe('wise')
+    expect(themeRow.text()).toContain('北欧青柠 · 亮色')
+  } finally {
+    view.unmount()
+  }
 })
 
 test('profile name is saved locally and shown in the settings row', async () => {
@@ -87,4 +113,27 @@ test('profile name is saved locally and shown in the settings row', async () => 
   expect(document.querySelector<HTMLInputElement>('.sheet .profile-field input')!.value).toBe('小明')
 
   view.unmount()
+})
+
+test('tabbing from the selected final radio group wraps focus to the sheet close button', async () => {
+  const view = mount(MineView, mountOptions)
+  const visible = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(20)
+  try {
+    await view.findAll('button').find((button) => button.text().startsWith('主题配色'))!.trigger('click')
+    await flushPromises()
+    const selected = document.querySelector<HTMLInputElement>('input[name="theme-preset"]:checked')!
+    const close = document.querySelector<HTMLButtonElement>('.sheet .sheet-close')!
+
+    selected.focus()
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    selected.dispatchEvent(tab)
+    expect(tab.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(close)
+
+    close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(selected)
+  } finally {
+    visible.mockRestore()
+    view.unmount()
+  }
 })

@@ -5,6 +5,8 @@ namespace LifeUp.Api.Plans;
 
 public sealed class PlanSchedulerService : BackgroundService
 {
+    private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(3);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOptions<PlanSchedulerOptions> _options;
     private readonly ILogger<PlanSchedulerService> _logger;
@@ -27,10 +29,12 @@ public sealed class PlanSchedulerService : BackgroundService
         }
 
         var interval = TimeSpan.FromSeconds(Math.Max(5, _options.Value.IntervalSeconds));
-        using var timer = new PeriodicTimer(interval);
 
         try
         {
+            await Task.Delay(StartupDelay, stoppingToken);
+            using var timer = new PeriodicTimer(interval);
+
             do
             {
                 await RunAsync(stoppingToken);

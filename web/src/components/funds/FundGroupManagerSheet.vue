@@ -2,7 +2,7 @@
 import Decimal from 'decimal.js'
 import { computed } from 'vue'
 import type { FundGroup, FundSummary } from '../../types/fund'
-import { formatMoney, sumAmounts } from '../../utils/format'
+import { formatMoney, MaskedMoney, sumAmounts } from '../../utils/format'
 import AppIcon from '../AppIcon.vue'
 import BottomSheet from '../BottomSheet.vue'
 import LoadingButton from '../LoadingButton.vue'
@@ -11,6 +11,7 @@ const props = defineProps<{
   open: boolean
   groups: FundGroup[]
   allFunds: FundSummary[]
+  amountsMasked: boolean
   detailId: string | null
   editingGroupId: string | null
   editingGroupName: string
@@ -50,6 +51,9 @@ const groupAssetFunds = computed(() =>
   [...props.allFunds].sort((left, right) =>
     new Decimal(right.assetValue).comparedTo(left.assetValue)
       || left.name.localeCompare(right.name, 'zh-Hans-CN')))
+function displayMoney(value: number): string {
+  return props.amountsMasked ? MaskedMoney : `¥${formatMoney(value)}`
+}
 </script>
 
 <template>
@@ -60,7 +64,8 @@ const groupAssetFunds = computed(() =>
     :close-disabled="busy"
     @close="emit('close')"
   >
-    <div v-if="managedGroup" class="group-detail">
+    <Transition name="content-fade" mode="out-in">
+    <div v-if="managedGroup" :key="managedGroup.id" class="group-detail">
       <button type="button" class="group-back" @click="emit('backToList')">
         <AppIcon name="chevron-back" />
         全部分组
@@ -97,7 +102,7 @@ const groupAssetFunds = computed(() =>
       <div class="group-summary">
         <div>
           <span>已选资产（元）</span>
-          <b>¥{{ formatMoney(managedGroupValue) }}</b>
+          <b>{{ displayMoney(managedGroupValue) }}</b>
         </div>
         <div>
           <span>已选资产数</span>
@@ -120,7 +125,7 @@ const groupAssetFunds = computed(() =>
         >
           <span class="group-asset-copy">
             <strong>{{ fund.name }}</strong>
-            <small>当前持仓 ¥{{ formatMoney(fund.assetValue) }} · {{ fund.classes.length }} 个类别</small>
+            <small>当前持仓 {{ displayMoney(fund.assetValue) }} · {{ fund.classes.length }} 个类别</small>
             <small v-if="fund.groupId && fund.groupId !== managedGroup.id" class="group-asset-hint">
               该产品已放置「{{ fund.groupName }}」中
             </small>
@@ -146,7 +151,7 @@ const groupAssetFunds = computed(() =>
         >
           <span>
             <strong>{{ group.name }}</strong>
-            <small>{{ group.fundCount }} 只基金 · ¥{{ formatMoney(group.confirmedValue) }}</small>
+            <small>{{ group.fundCount }} 只基金 · {{ displayMoney(group.confirmedValue) }}</small>
           </span>
           <AppIcon name="chevron" />
         </button>
@@ -154,7 +159,7 @@ const groupAssetFunds = computed(() =>
       <p v-else class="summary-note">还没有分组，先在下方新增一个。</p>
 
       <form class="form-stack" @submit.prevent="emit('submitGroup')">
-        <label class="form-field">
+        <label class="form-field form-field--stacked">
           <span>新增分组</span>
           <div class="group-create-row">
             <input
@@ -171,6 +176,7 @@ const groupAssetFunds = computed(() =>
 
       <p class="summary-note">分组只改变查看范围，不影响持仓、成本和收益。</p>
     </div>
+    </Transition>
 
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
   </BottomSheet>
@@ -179,14 +185,11 @@ const groupAssetFunds = computed(() =>
 <style scoped>
 .group-create-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .group-create-row input {
   flex: 1;
-  min-width: 0;
-  text-align: left;
-  text-align-last: left;
 }
 
 .group-create-row button {
@@ -311,6 +314,11 @@ const groupAssetFunds = computed(() =>
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   text-align: left;
+  transition: background-color var(--motion-feedback) var(--ease-move);
+}
+
+.group-asset-row:active:not(:disabled) {
+  background: var(--color-bg-hover);
 }
 
 .group-asset-row.selected {
@@ -348,7 +356,7 @@ const groupAssetFunds = computed(() =>
   border: 2px solid var(--color-brand);
   border-right-color: transparent;
   border-radius: 50%;
-  animation: group-check-spin 0.7s linear infinite;
+  animation: group-check-spin var(--motion-busy-cycle) var(--ease-linear) infinite;
 }
 
 .group-check.checked .group-check-spinner {
@@ -371,6 +379,9 @@ const groupAssetFunds = computed(() =>
   border: 1.5px solid var(--color-border-default);
   border-radius: 50%;
   color: var(--color-on-brand);
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    border-color var(--motion-feedback) var(--ease-move);
 }
 
 .group-check.checked {
@@ -381,6 +392,12 @@ const groupAssetFunds = computed(() =>
 .group-check .app-icon {
   width: 14px;
   height: 14px;
+  animation: check-pop var(--motion-feedback) var(--ease-enter);
+}
+
+@keyframes check-pop {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 .group-manage-list {
@@ -401,10 +418,27 @@ const groupAssetFunds = computed(() =>
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   text-align: left;
+  transition: background-color var(--motion-feedback) var(--ease-move);
 }
 
-.group-manage-row:hover {
+@media (hover: hover) and (pointer: fine) {
+  .group-manage-row:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.group-manage-row:active {
   background: var(--color-bg-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-check-spinner {
+    animation: none;
+  }
+
+  .group-check .app-icon {
+    animation: motion-feedback-in var(--motion-reduced-fade) var(--ease-linear);
+  }
 }
 
 .group-manage-row > span {
@@ -452,7 +486,7 @@ const groupAssetFunds = computed(() =>
 }
 
 .summary-note {
-  margin: 14px 0 0;
+  margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   line-height: 1.7;

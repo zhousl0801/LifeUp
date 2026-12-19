@@ -5,8 +5,9 @@ import type {
 } from '../types/provident'
 import { apiRequest } from './client'
 
-export function fetchProvidentOverview(): Promise<ProvidentOverview> {
-  return apiRequest<ProvidentOverview>('/api/ledger/provident')
+export function fetchProvidentOverview(month?: string, options?: { fresh?: boolean }): Promise<ProvidentOverview> {
+  const path = month ? `/api/ledger/provident?month=${encodeURIComponent(month)}` : '/api/ledger/provident'
+  return options?.fresh ? apiRequest(path, { cache: 'no-store' }) : apiRequest(path)
 }
 
 export function depositProvident(input: ProvidentRecordInput): Promise<ProvidentMutationResult> {

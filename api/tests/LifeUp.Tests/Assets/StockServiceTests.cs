@@ -352,6 +352,62 @@ public sealed class StockServiceTests
             Guid.NewGuid());
     }
 
+    [Fact]
+    public async Task RefreshAllAsync_PrefetchesConcurrentlyAndSavesSuccessAndFailureTogether()
+    {
+        var context = await CreateContextAsync();
+        var provider = new ConcurrentStockQuotes();
+        var stocks = context.WithQuotes(provider).Stocks;
+        var token = CancellationToken.None;
+        var buy = BuyRequest(Today, 100m, 10m, 0m);
+        Assert.Equal(AssetOperationStatus.Created, (await stocks.BuyAsync(buy, token)).Status);
+        Assert.Equal(AssetOperationStatus.Created, (await stocks.BuyAsync(buy with
+        {
+            Code = "600000",
+            Name = "失败股票",
+            RequestId = Guid.NewGuid()
+        }, token)).Status);
+        var saves = context.Repository.SaveCount;
+
+        var result = await stocks.RefreshAllAsync(token);
+
+        Assert.NotNull(result.Result);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(1, context.Repository.SaveCount - saves);
+        Assert.Equal(1, result.Result.Updated);
+        var item = Assert.Single(result.Result.Items);
+        Assert.Equal("600519", item.Code);
+        Assert.Equal(1200m, item.Value);
+        Assert.Equal(11m, item.PreviousClose);
+        Assert.Contains("行情暂不可用", Assert.Single(result.Result.Errors));
+        Assert.Equal("行情暂不可用",
+            context.Repository.StockPositions.Single(position => position.Code == "600000").LastQuoteError);
+    }
+
+    private sealed class ConcurrentStockQuotes : IStockQuoteProvider
+    {
+        private readonly TaskCompletionSource _bothStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public async Task<ExternalStockQuote> GetLatestAsync(StockMarket market, string code, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _calls) == 2)
+            {
+                _bothStarted.SetResult();
+            }
+
+            await _bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
+            if (code == "600000")
+            {
+                throw new QuoteUnavailableException("行情暂不可用");
+            }
+
+            return new ExternalStockQuote(market, code, code, 12m, Today, 11m, Today.AddDays(-1), "test", Now);
+        }
+    }
+
     private static async Task<TestContext> CreateContextAsync(decimal cashBalance = 10000m)
     {
         var repository = new FakeLedgerRepository();

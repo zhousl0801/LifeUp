@@ -30,7 +30,7 @@ public sealed class LedgerEntryService
         int pageSize = 100,
         string? sort = null)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -42,6 +42,7 @@ public sealed class LedgerEntryService
         page = Math.Clamp(page, 1, 1_000_000);
         pageSize = Math.Clamp(pageSize, 1, 200);
         var totals = await _ledgerRepository.GetEntryTotalsAsync(ledger.Id, from, to, cancellationToken);
+        var hasFilters = kind is not null || !string.IsNullOrWhiteSpace(category) || !string.IsNullOrWhiteSpace(search);
         var entries = await _ledgerRepository.GetEntryPageAsync(
             ledger.Id,
             from,
@@ -52,7 +53,8 @@ public sealed class LedgerEntryService
             page,
             pageSize,
             sort,
-            cancellationToken);
+            cancellationToken,
+            knownTotalCount: hasFilters ? null : totals.Count);
 
         return new EntryPeriodDto(period, from, to, totals.Income, totals.Expense, totals.Income - totals.Expense,
             entries.Items.Select(Map).ToList(), page, pageSize, entries.TotalCount);
@@ -177,9 +179,9 @@ public sealed class LedgerEntryService
         LedgerEntrySource source,
         CancellationToken cancellationToken)
     {
-        return new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteAsync(
+        return new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteWithLedgerAsync(
             "entry.create", request.RequestId, request,
-            () => CreateCoreAsync(request, source, cancellationToken),
+            ledger => CreateCoreAsync(ledger, request, source, cancellationToken),
             result => result.Status is EntryOperationStatus.Success or EntryOperationStatus.Created,
             result => result with { Status = EntryOperationStatus.Success },
             EntryOperationResult.Conflict,
@@ -188,12 +190,11 @@ public sealed class LedgerEntryService
     }
 
     private async Task<EntryOperationResult> CreateCoreAsync(
+        Ledger? ledger,
         CreateLedgerEntryRequest request,
         LedgerEntrySource source,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
-
         if (ledger is null)
         {
             return EntryOperationResult.NotFound("账本尚未初始化。");
@@ -235,6 +236,7 @@ public sealed class LedgerEntryService
             return EntryOperationResult.Invalid([categoryError]);
         }
 
+        var openingDate = ledger.CashAccount.OpeningDate;
         EnsureCashCovers(ledger.CashAccount, request.BusinessDate);
 
         var now = _businessDateProvider.UtcNow;
@@ -252,7 +254,7 @@ public sealed class LedgerEntryService
 
         entry.SetHistoryMetadata(ledger.AllocateFactSequence(), request.RelatedCashAdjustmentId);
         await _ledgerRepository.AddEntryAsync(entry, cancellationToken);
-        await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).RebuildAsync(ledger.Id, entry.Id, cancellationToken);
+        await UpdateCashProjectionAsync(ledger, entry, null, openingDate, cancellationToken);
 
 
         return EntryOperationResult.Created(
@@ -261,9 +263,9 @@ public sealed class LedgerEntryService
 
     public Task<EntryOperationResult> UpdateAsync(Guid entryId, UpdateLedgerEntryRequest request, CancellationToken cancellationToken)
     {
-        return new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteAsync(
+        return new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteWithLedgerAsync(
             "entry.update", request.RequestId, new { EntryId = entryId, Request = request },
-            () => UpdateCoreAsync(entryId, request, cancellationToken),
+            ledger => UpdateCoreAsync(ledger, entryId, request, cancellationToken),
             result => result.Status is EntryOperationStatus.Success or EntryOperationStatus.Created,
             result => result with { Status = EntryOperationStatus.Success },
             EntryOperationResult.Conflict,
@@ -272,12 +274,11 @@ public sealed class LedgerEntryService
     }
 
     private async Task<EntryOperationResult> UpdateCoreAsync(
+        Ledger? ledger,
         Guid entryId,
         UpdateLedgerEntryRequest request,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
-
         if (ledger is null)
         {
             return EntryOperationResult.NotFound("账本尚未初始化。");
@@ -288,7 +289,7 @@ public sealed class LedgerEntryService
             throw new InvalidOperationException("账本缺少现金账户。");
         }
 
-        var entry = await _ledgerRepository.GetEntryAsync(entryId, cancellationToken);
+        var entry = await _ledgerRepository.GetEntryForUpdateAsync(entryId, cancellationToken);
 
         if (entry is null || entry.LedgerId != ledger.Id)
         {
@@ -300,6 +301,8 @@ public sealed class LedgerEntryService
             return EntryOperationResult.Conflict("该记录已撤销，不能修改。");
         }
 
+        var previous = BusinessFact.From(entry);
+        var openingDate = ledger.CashAccount.OpeningDate;
         var businessToday = _businessDateProvider.Today;
         var errors = LedgerEntry.Validate(
             request.Kind,
@@ -352,7 +355,7 @@ public sealed class LedgerEntryService
             request.Note,
             now);
         entry.SetHistoryMetadata(entry.BusinessSequence, request.RelatedCashAdjustmentId);
-        await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).RebuildAsync(ledger.Id, entry.Id, cancellationToken);
+        await UpdateCashProjectionAsync(ledger, entry, previous, openingDate, cancellationToken);
 
         return EntryOperationResult.Success(
             new EntryMutationResultDto(Map(entry), ledger.CashAccount.Balance));
@@ -360,9 +363,9 @@ public sealed class LedgerEntryService
 
     public Task<EntryOperationResult> ReverseAsync(Guid entryId, ReverseLedgerEntryRequest request, CancellationToken cancellationToken)
     {
-        return new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteAsync(
+        return new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteWithLedgerAsync(
             "entry.reverse", request.RequestId, new { EntryId = entryId, Request = request },
-            () => ReverseCoreAsync(entryId, request, cancellationToken),
+            ledger => ReverseCoreAsync(ledger, entryId, request, cancellationToken),
             result => result.Status is EntryOperationStatus.Success or EntryOperationStatus.Created,
             result => result with { Status = EntryOperationStatus.Success },
             EntryOperationResult.Conflict,
@@ -371,12 +374,11 @@ public sealed class LedgerEntryService
     }
 
     private async Task<EntryOperationResult> ReverseCoreAsync(
+        Ledger? ledger,
         Guid entryId,
         ReverseLedgerEntryRequest request,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetForUpdateAsync(cancellationToken);
-
         if (ledger is null)
         {
             return EntryOperationResult.NotFound("账本尚未初始化。");
@@ -387,7 +389,7 @@ public sealed class LedgerEntryService
             throw new InvalidOperationException("账本缺少现金账户。");
         }
 
-        var entry = await _ledgerRepository.GetEntryAsync(entryId, cancellationToken);
+        var entry = await _ledgerRepository.GetEntryForUpdateAsync(entryId, cancellationToken);
 
         if (entry is null || entry.LedgerId != ledger.Id)
         {
@@ -404,15 +406,64 @@ public sealed class LedgerEntryService
             return EntryOperationResult.Invalid(new[] { "撤销原因不能超过 200 个字符。" });
         }
 
+        var previous = BusinessFact.From(entry);
         var now = _businessDateProvider.UtcNow;
-        var businessToday = _businessDateProvider.Today;
 
         entry.Reverse(request.Reason, now);
-        await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider).RebuildAsync(ledger.Id, entry.Id, cancellationToken);
+        await UpdateCashProjectionAsync(ledger, entry, previous, ledger.CashAccount.OpeningDate, cancellationToken);
 
 
         return EntryOperationResult.Success(
             new EntryMutationResultDto(Map(entry), ledger.CashAccount.Balance));
+    }
+
+    private async Task UpdateCashProjectionAsync(
+        Ledger ledger, LedgerEntry entry, BusinessFact? previous, DateOnly? oldOpeningDate, CancellationToken cancellationToken)
+    {
+        if (await TryUpdateCashTailAsync(ledger, entry, previous, oldOpeningDate, cancellationToken))
+        {
+            return;
+        }
+
+        await new LedgerHistoryRebuilder(_ledgerRepository, _businessDateProvider)
+            .RebuildAsync(ledger.Id, entry.Id, cancellationToken);
+    }
+
+    private async Task<bool> TryUpdateCashTailAsync(
+        Ledger ledger, LedgerEntry entry, BusinessFact? previous, DateOnly? oldOpeningDate, CancellationToken cancellationToken)
+    {
+        var cash = ledger.CashAccount;
+        var today = _businessDateProvider.Today;
+        if (!cash.HistoryConfirmed || cash.OpeningBalance is null || cash.OpeningDate is not DateOnly openingDate
+            || openingDate != oldOpeningDate || entry.CashEffect == 0m || entry.RelatedCashAdjustmentId is not null
+            || entry.BusinessDate < ledger.StartDate || entry.BusinessDate < openingDate || entry.BusinessDate > today
+            || (previous is not null && (previous.RelatedCashAdjustmentId is not null || previous.Date != cash.AsOfDate
+                || previous.Date < ledger.StartDate || previous.Date < openingDate || previous.Date > today))
+            || (previous is null && entry.BusinessDate < cash.AsOfDate))
+        {
+            return false;
+        }
+
+        // An anchor can reorder a linked fact on the same day, but never beyond the anchor itself.
+        // The last stored date/sequence therefore bounds all effective cash fact positions.
+        var latestOther = await _ledgerRepository.GetLatestOtherCashFactAsync(ledger.Id, entry.Id, today, cancellationToken);
+        var previousCashDate = latestOther?.Date ?? openingDate;
+        var reversed = entry.Status == LedgerEntryStatus.Reversed;
+        if (cash.AsOfDate != (previous?.Date ?? previousCashDate)
+            || (previous is not null && latestOther?.IsBefore(previous.Date, previous.Sequence) == false)
+            || (!reversed && latestOther?.IsBefore(entry.BusinessDate, entry.BusinessSequence) == false))
+        {
+            return false;
+        }
+
+        var balance = cash.Balance - (previous?.CashEffect ?? 0m) + (reversed ? 0m : entry.CashEffect);
+        if (balance < 0m || balance > CashAccount.MaximumBalance)
+        {
+            return false;
+        }
+
+        cash.RestoreProjection(balance, reversed ? previousCashDate : entry.BusinessDate, _businessDateProvider.UtcNow);
+        return true;
     }
 
     private async Task<string?> ValidateCategoryAsync(

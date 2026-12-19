@@ -52,8 +52,9 @@ public sealed class HistoryService
             Version = cash.Version
         };
         var audit = await _repository.GetHistoryAuditAsync(ledger.Id, cancellationToken);
+        var supersededPrices = await _repository.GetSupersededPricesAsync(ledger.Id, cancellationToken);
         return new HistoryOverviewDto(ledger.Version, opening, facts.OrderByDescending(fact => fact.Date).ThenByDescending(fact => fact.Sequence).ToList(),
-            data.Prices.OrderByDescending(price => price.EffectiveDate).ThenByDescending(price => price.RevisionOrder)
+            data.Prices.Where(price => !price.IsSuperseded).Concat(supersededPrices).OrderByDescending(price => price.EffectiveDate).ThenByDescending(price => price.RevisionOrder)
                 .Select(price => new HistoryPriceDto(price.Id, price.PositionId, price.AssetType.ToString(), price.Price, price.EffectiveDate,
                     price.Source, price.ObtainedAt, price.IsSuperseded)).ToList(), audit,
             new LedgerReplayCalculator().Calculate(data, facts, date, currentDate: _dates.Today));

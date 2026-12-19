@@ -36,7 +36,7 @@ const stubs = {
   RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }
 }
 
-test('shows every asset card and keeps each balance, fill and link tied to its asset', () => {
+test('renders flat asset cards with each balance, proportion and detail link', () => {
   const view = mount(AssetDistribution, {
     props: {
       overview: { ...overview, stock: { ...overview.stock, notHeld: true } },
@@ -47,8 +47,9 @@ test('shows every asset card and keeps each balance, fill and link tied to its a
 
   const cards = view.findAll('article')
   expect(cards.map(card => card.attributes('aria-label'))).toEqual([
-    '现金资产', '基金资产', '股票资产', '公积金资产', '贵金属资产'
+    '现金资产', '基金资产', '公积金资产', '贵金属资产'
   ])
+  expect(view.text()).toContain('已隐藏不持有的资产（股票）')
   const cash = view.get('[aria-label="现金资产"]')
   expect(cash.get('.card-balance').text()).toBe('¥2,000.00')
   expect(cash.text()).toContain('57.1%')
@@ -58,15 +59,15 @@ test('shows every asset card and keeps each balance, fill and link tied to its a
   expect(fund.get('.card-balance').text()).toBe('暂未录入')
   expect(fund.get('a').attributes('href')).toBe('/funds')
   expect(fund.get('a').text()).toBe('录入')
-  const stock = view.get('[aria-label="股票资产"]')
-  expect(stock.get('.card-balance').text()).toBe('不持有')
-  expect(stock.find('a').exists()).toBe(false)
   const provident = view.get('[aria-label="公积金资产"]')
   expect(provident.text()).toContain('28.6%')
   expect(provident.get('a').attributes('href')).toBe('/provident')
-  const gradients = view.findAll('.card-glow linearGradient').map(gradient => gradient.attributes('id'))
-  expect(gradients).toHaveLength(3)
-  expect(new Set(gradients).size).toBe(gradients.length)
+  const gold = view.get('[aria-label="贵金属资产"]')
+  expect(gold.get('.card-balance').text()).toBe('¥500.00')
+  expect(gold.get('.card-share strong').text()).toBe('14.3%')
+  expect(gold.get('a').attributes('href')).toBe('/gold')
+  expect(view.findAll('.asset-cards > .distribution-card')).toHaveLength(4)
+  expect(view.find('.card-glow').exists()).toBe(false)
   view.unmount()
 })
 
@@ -114,7 +115,7 @@ test('editable mode offers add and not-held actions for missing assets', async (
   view.unmount()
 })
 
-test('hideFundCount removes the fund count but keeps pending amounts', () => {
+test('the asset list shows both the fund count and pending amount in the fund summary', () => {
   const fundOverview: LedgerOverview = {
     ...overview,
     fund: {
@@ -125,21 +126,14 @@ test('hideFundCount removes the fund count but keeps pending amounts', () => {
     }
   }
 
-  const withCount = mount(AssetDistribution, {
+  const view = mount(AssetDistribution, {
     props: { overview: fundOverview, comparable: false },
     global: { stubs }
   })
-  expect(withCount.text()).toContain('持有 24 只基金 · 待确认 1,800.00')
-  withCount.unmount()
 
-  const withoutCount = mount(AssetDistribution, {
-    props: { overview: fundOverview, comparable: false, hideFundCount: true },
-    global: { stubs }
-  })
-  const fundRow = withoutCount.findAll('.asset-row')[1]!
-  expect(fundRow.text()).toContain('待确认 1,800.00')
-  expect(fundRow.text()).not.toContain('持有 24 只基金')
-  withoutCount.unmount()
+  expect(view.get('.asset-row a[href="/funds"] .asset-main small').text())
+    .toBe('持有 24 只基金 · 待确认 1,800.00')
+  view.unmount()
 })
 
 
@@ -159,5 +153,19 @@ test('the asset list conceals balances, proportions and notes containing monetar
   expect(view.get('.asset-amount').text()).toBe('¥••••')
   expect(view.text()).not.toMatch(/375\.00|499\.00|123\.00|57\.1%/)
   expect(view.find('.ratio-segment').exists()).toBe(false)
+  view.unmount()
+})
+
+test('long card balances use an explicit unit with full precision in the accessible name', async () => {
+  const view = mount(AssetDistribution, {
+    props: { cards: true, overview: { ...overview, gold: { ...overview.gold, amount: 12080818.38 } } },
+    global: { stubs }
+  })
+  const card = view.get('.card-gold')
+  expect(card.get('.card-balance').text()).toContain('万')
+  expect(card.get('a').attributes('aria-label')).toContain('12,080,818.38')
+  await view.setProps({ amountsMasked: true })
+  expect(card.html()).not.toContain('12,080,818.38')
+  expect(card.html()).not.toContain('万')
   view.unmount()
 })

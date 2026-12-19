@@ -2,10 +2,11 @@
 import { navigateBack } from '../utils/navigation'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { fetchMonthChange, updateAssetCoverage } from '../api/ledger'
-import { getApiErrorMessage } from '../api/client'
 import { toast } from '../composables/useMessage'
 import AppNav from '../components/AppNav.vue'
+import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import MoneyAmount from '../components/MoneyAmount.vue'
 import AssetDistribution from '../components/AssetDistribution.vue'
 import BackButton from '../components/BackButton.vue'
@@ -19,8 +20,8 @@ import type { AssetKey, LedgerOverview, MonthChange } from '../types/ledger'
 const router = useRouter()
 const ledgerStore = useLedgerStore()
 const privacy = useHomePreferencesStore()
-const overview = ref<LedgerOverview | null>(null)
-const monthChange = ref<MonthChange | null>(null)
+const overview = ref<LedgerOverview | null>(ledgerStore.overview)
+const monthChange = ref<MonthChange | null>(readCachedSnapshot<MonthChange>('/api/ledger/month-change') ?? null)
 const isLoading = ref(false)
 const coverageBusyKey = ref<AssetKey | null>(null)
 const errorMessage = ref('')
@@ -101,28 +102,25 @@ async function load(): Promise<void> {
   errorMessage.value = ''
 
   try {
-    const status = await ledgerStore.load()
-
-    if (status === 'missing') {
-      await router.replace({ name: 'setup' })
-      return
-    }
-
-    if (status === 'error') {
-      errorMessage.value = ledgerStore.errorMessage ?? '资产数据加载失败，请重试。'
-      return
-    }
-
-    overview.value = ledgerStore.overview
-
-    try {
-      monthChange.value = await fetchMonthChange()
-    } catch {
-      monthChange.value = null
-    }
+    await Promise.all([loadOverview(), loadMonthChange()])
   } finally {
     isLoading.value = false
   }
+}
+
+async function loadOverview(): Promise<void> {
+  const status = await ledgerStore.load()
+  overview.value = ledgerStore.overview
+  if (status === 'missing') {
+    await router.replace({ name: 'setup' })
+  } else if (status === 'error' && !overview.value) {
+    errorMessage.value = ledgerStore.errorMessage ?? '资产数据加载失败，请重试。'
+  }
+}
+
+async function loadMonthChange(): Promise<void> {
+  const change = await fetchMonthChange().catch(() => null)
+  if (change) monthChange.value = change
 }
 
 async function toggleNotHeld(key: AssetKey, notHeld: boolean): Promise<void> {
@@ -145,7 +143,7 @@ async function toggleNotHeld(key: AssetKey, notHeld: boolean): Promise<void> {
     ledgerStore.overview = overview.value
     toast.success(notHeld ? '已标记不持有' : '已恢复待录入')
   } catch (error) {
-    errorMessage.value = getApiErrorMessage(error, '保存失败，请重试。')
+    toast.error(getApiErrorMessage(error, '保存失败，请重试。'))
   } finally {
     coverageBusyKey.value = null
   }
@@ -168,8 +166,8 @@ function goHome(): void {
       </div>
     </header>
 
-    <LoadingState v-if="isLoading" variant="hero" label="正在读取资产" />
-    <LoadingState v-if="isLoading" variant="list" :rows="3" label="正在读取资产分布" />
+    <LoadingState v-if="isLoading && !overview" variant="hero" label="正在读取资产" />
+    <LoadingState v-if="isLoading && !overview" variant="list" :rows="3" label="正在读取资产分布" />
 
     <section v-else-if="errorMessage && !overview" class="state">
       <p>{{ errorMessage }}</p>
@@ -178,10 +176,12 @@ function goHome(): void {
 
     <template v-else-if="overview">
       <section class="hero">
-        <p class="hero-label">
-          {{ overview.coverageComplete ? '总资产' : '已记录资产' }}
-          <span class="tag">{{ overview.currency }}</span>
-        </p>
+        <div class="hero-top">
+          <p class="hero-label">
+            {{ overview.coverageComplete ? '总资产' : '已记录资产' }}
+          </p>
+          <AmountVisibilityButton />
+        </div>
         <h1 class="hero-value"><span class="currency">¥</span><MoneyAmount :value="overview.totalAssets" :masked="privacy.amountsMasked" prefix="" /></h1>
       </section>
 
@@ -268,15 +268,25 @@ function goHome(): void {
   margin-left: auto;
   padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-brand);
   font-size: 0.875rem;
   font-weight: 600;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
 }
 
-.maintenance-link:hover {
-  background: var(--color-brand-soft);
+@media (hover: hover) and (pointer: fine) {
+  .maintenance-link:hover {
+    background: var(--color-brand-soft);
+  }
+}
+
+.maintenance-link:active {
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
 }
 
 .maintenance-list {
@@ -326,7 +336,7 @@ function goHome(): void {
   min-height: var(--touch-target);
   padding: 0 12px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-brand-soft);
   color: var(--color-brand);
   font-size: var(--text-footnote);
@@ -345,9 +355,16 @@ function goHome(): void {
   margin: 0 0 16px;
   padding: var(--card-padding);
   border-radius: var(--radius-card);
-  background: var(--color-hero-glow), linear-gradient(180deg, var(--color-hero-bg) 0%, var(--color-hero-bg-end) 100%);
-  box-shadow: var(--shadow-hero);
+  border: 1px solid var(--color-hero-border);
+  background: var(--color-hero-card-bg);
   color: var(--color-hero-text);
+}
+
+.hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .hero-label {
@@ -362,7 +379,7 @@ function goHome(): void {
 
 .tag {
   padding: 2px 8px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-hero-surface);
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
@@ -428,11 +445,26 @@ function goHome(): void {
   flex: 0 0 auto;
   min-height: 40px;
   padding: 0 16px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-brand);
   font-size: var(--text-footnote);
   font-weight: 600;
   text-decoration: none;
+  transition:
+    background-color var(--motion-feedback) var(--ease-move),
+    transform var(--motion-press-out) var(--ease-settle);
+}
+
+.callout-action:active {
+  transform: scale(0.97);
+  transition-duration: var(--motion-press-in);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .maintenance-link:active,
+  .callout-action:active {
+    transform: none;
+  }
 }
 </style>

@@ -20,7 +20,7 @@ public sealed class EntryStatsService
         DateOnly? anchor,
         CancellationToken cancellationToken)
     {
-        var ledger = await _ledgerRepository.GetAsync(cancellationToken);
+        var ledger = await _ledgerRepository.GetReadOnlyAsync(cancellationToken);
 
         if (ledger is null)
         {
@@ -38,8 +38,21 @@ public sealed class EntryStatsService
         var (from, to) = EntryPeriodRange.For(period, anchorDate);
         var dataTo = to < today ? to : today;
         var dataFrom = from > today ? today.AddDays(1) : from;
-        IReadOnlyList<LedgerEntry> entries = dataFrom <= dataTo
-            ? await _ledgerRepository.GetEntriesAsync(ledger.Id, dataFrom, dataTo, cancellationToken)
+        var (previousFrom, previousTo, comparisonLabel) = ResolvePreviousRange(period, from, to, dataTo);
+        var isComparable = dataFrom <= dataTo
+            && previousFrom <= previousTo
+            && ledger.StartDate <= previousFrom
+            && ledger.StartDate <= from;
+
+        IReadOnlyList<EntryStatsRow> rows = dataFrom <= dataTo
+            ? await _ledgerRepository.GetEntryStatsRowsAsync(
+                ledger.Id, dataFrom, dataTo, isComparable ? previousFrom : null, isComparable ? previousTo : null, cancellationToken)
+            : [];
+        IReadOnlyList<EntryStatsRow> entries = isComparable
+            ? rows.Where(entry => entry.BusinessDate >= dataFrom && entry.BusinessDate <= dataTo).ToList()
+            : rows;
+        IReadOnlyList<EntryStatsRow> previousEntries = isComparable
+            ? rows.Where(entry => entry.BusinessDate >= previousFrom && entry.BusinessDate <= previousTo).ToList()
             : [];
         var income = entries.Where(entry => entry.Kind == LedgerEntryKind.Income).Sum(entry => entry.Amount);
         var expense = entries.Where(entry => entry.Kind == LedgerEntryKind.Expense).Sum(entry => entry.Amount);
@@ -47,7 +60,7 @@ public sealed class EntryStatsService
         var coveredDays = CalculateCoveredDays(period, coverageStart, dataFrom > dataTo ? from.AddDays(-1) : dataTo);
         var note = BuildNote(from, dataFrom, dataTo, ledger.StartDate);
 
-        var categories = await _ledgerRepository.GetCategoriesAsync(ledger.Id, cancellationToken);
+        var categories = await _ledgerRepository.GetCategoriesReadOnlyAsync(ledger.Id, cancellationToken);
         var groupNames = categories
             .Where(category => category.IsGroup)
             .ToDictionary(category => category.Id, category => category.Name);
@@ -61,15 +74,6 @@ public sealed class EntryStatsService
             .ToDictionary(category => (category.Kind, category.Name), category => category.IconKey);
         var points = BuildPoints(period, from, dataTo, entries, iconsByCategory);
 
-        var (previousFrom, previousTo, comparisonLabel) = ResolvePreviousRange(period, from, to, dataTo);
-        var isComparable = dataFrom <= dataTo
-            && previousFrom <= previousTo
-            && ledger.StartDate <= previousFrom
-            && ledger.StartDate <= from;
-
-        IReadOnlyList<LedgerEntry> previousEntries = isComparable
-            ? await _ledgerRepository.GetEntriesAsync(ledger.Id, previousFrom, previousTo, cancellationToken)
-            : [];
         var comparison = BuildComparison(
             isComparable,
             comparisonLabel,
@@ -134,7 +138,7 @@ public sealed class EntryStatsService
             BuildTopEntries(entries, LedgerEntryKind.Expense, iconsByCategory),
             BuildTopEntries(entries, LedgerEntryKind.Income, iconsByCategory));
 
-        string GroupName(LedgerEntry entry) => groupsByCategory.GetValueOrDefault((entry.Kind, entry.Category), "未归类");
+        string GroupName(EntryStatsRow entry) => groupsByCategory.GetValueOrDefault((entry.Kind, entry.Category), "未归类");
     }
 
     private static (DateOnly From, DateOnly To, string Label) ResolvePreviousRange(
@@ -184,7 +188,7 @@ public sealed class EntryStatsService
         DateOnly previousTo,
         decimal income,
         decimal expense,
-        IReadOnlyList<LedgerEntry> previousEntries)
+        IReadOnlyList<EntryStatsRow> previousEntries)
     {
         if (!isComparable)
         {
@@ -238,9 +242,9 @@ public sealed class EntryStatsService
     }
 
     private static Dictionary<string, decimal> BuildPreviousTotals(
-        IReadOnlyList<LedgerEntry> entries,
+        IReadOnlyList<EntryStatsRow> entries,
         LedgerEntryKind kind,
-        Func<LedgerEntry, string>? categoryName = null)
+        Func<EntryStatsRow, string>? categoryName = null)
     {
         return entries
             .Where(entry => entry.Kind == kind)
@@ -249,7 +253,7 @@ public sealed class EntryStatsService
     }
 
     private static IReadOnlyList<EntryStatsTopEntryDto> BuildTopEntries(
-        IReadOnlyList<LedgerEntry> entries,
+        IReadOnlyList<EntryStatsRow> entries,
         LedgerEntryKind kind,
         IReadOnlyDictionary<(LedgerEntryKind Kind, string Name), string?> iconsByCategory)
     {
@@ -274,7 +278,7 @@ public sealed class EntryStatsService
         EntryPeriod period,
         DateOnly from,
         DateOnly to,
-        IReadOnlyList<LedgerEntry> entries,
+        IReadOnlyList<EntryStatsRow> entries,
         IReadOnlyDictionary<(LedgerEntryKind Kind, string Name), string?> iconsByCategory)
     {
         if (to < from)
@@ -304,7 +308,7 @@ public sealed class EntryStatsService
                 var dayEntries = entriesByDate[date];
                 var income = 0m;
                 var expense = 0m;
-                LedgerEntry? representative = null;
+                EntryStatsRow? representative = null;
 
                 foreach (var entry in dayEntries)
                 {
@@ -370,10 +374,10 @@ public sealed class EntryStatsService
     }
 
     private static IReadOnlyList<EntryStatsCategoryDto> BuildCategories(
-        IReadOnlyList<LedgerEntry> entries,
+        IReadOnlyList<EntryStatsRow> entries,
         LedgerEntryKind kind,
         decimal total,
-        Func<LedgerEntry, string>? categoryName = null,
+        Func<EntryStatsRow, string>? categoryName = null,
         IReadOnlyDictionary<(LedgerEntryKind Kind, string Name), string?>? iconsByCategory = null,
         IReadOnlyDictionary<(LedgerEntryKind Kind, string Name), string>? groupsByCategory = null,
         IReadOnlyDictionary<string, decimal>? previousTotals = null)

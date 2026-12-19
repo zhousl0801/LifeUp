@@ -9,11 +9,23 @@ public interface ILedgerRepository
 {
     long CacheVersion => 0;
 
+    // 仅供不展示行情同步状态、持仓版本或更新时间的估值查询使用。
+    long ValuationCacheVersion => CacheVersion;
+
     Task<IReadOnlyList<HistoryAuditDto>> GetHistoryAuditAsync(Guid ledgerId, CancellationToken cancellationToken);
 
     Task<LedgerReplayData> GetReplayDataAsync(Guid ledgerId, CancellationToken cancellationToken);
 
     Task<LedgerReplayData> GetReplayDataReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<PriceObservation>> GetSupersededPricesAsync(Guid ledgerId, CancellationToken cancellationToken);
+
+    async Task<bool> HasLegacyRequestAsync(Guid ledgerId, Guid requestId, CancellationToken cancellationToken)
+        => await FindEntryByRequestIdAsync(ledgerId, requestId, cancellationToken) is not null
+            || await FindAssetTransactionByRequestIdAsync(ledgerId, requestId, cancellationToken) is not null;
+
+    Task<CashFactTail?> GetLatestOtherCashFactAsync(
+        Guid ledgerId, Guid entryId, DateOnly through, CancellationToken cancellationToken);
 
     Task AddPriceObservationAsync(PriceObservation price, CancellationToken cancellationToken);
 
@@ -41,7 +53,16 @@ public interface ILedgerRepository
         int page,
         int pageSize,
         string? sort = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? knownTotalCount = null);
+
+    Task<IReadOnlyList<EntryStatsRow>> GetEntryStatsRowsAsync(
+        Guid ledgerId,
+        DateOnly from,
+        DateOnly to,
+        DateOnly? previousFrom,
+        DateOnly? previousTo,
+        CancellationToken cancellationToken);
 
     Task<IReadOnlyList<AssetTransaction>> GetAllAssetTransactionsAsync(Guid ledgerId, CancellationToken cancellationToken);
 
@@ -49,11 +70,31 @@ public interface ILedgerRepository
 
     Task<Ledger?> GetAsync(CancellationToken cancellationToken);
 
+    Task<Ledger?> GetReadOnlyAsync(CancellationToken cancellationToken) => GetAsync(cancellationToken);
+
+    Task<IReadOnlyList<EntryCategory>> GetCategoriesReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken)
+        => GetCategoriesAsync(ledgerId, cancellationToken);
+
+    Task<IReadOnlyList<FundGroup>> GetFundGroupsReadOnlyAsync(Guid ledgerId, CancellationToken cancellationToken)
+        => GetFundGroupsAsync(ledgerId, cancellationToken);
+
+    Task<CashReadSnapshot?> GetCashReadSnapshotAsync(
+        DateOnly from,
+        DateOnly through,
+        CancellationToken cancellationToken);
+
+    Task<ProvidentReadSnapshot?> GetProvidentReadSnapshotAsync(
+        DateOnly through,
+        CancellationToken cancellationToken);
+
     Task<Ledger?> GetForUpdateAsync(CancellationToken cancellationToken);
 
     Task AddAsync(Ledger ledger, CashAccount cashAccount, CancellationToken cancellationToken);
 
     Task<LedgerEntry?> GetEntryAsync(Guid entryId, CancellationToken cancellationToken);
+
+    Task<LedgerEntry?> GetEntryForUpdateAsync(Guid entryId, CancellationToken cancellationToken)
+        => GetEntryAsync(entryId, cancellationToken);
 
     Task<LedgerEntry?> FindEntryByRequestIdAsync(Guid ledgerId, Guid requestId, CancellationToken cancellationToken);
 
@@ -67,6 +108,16 @@ public interface ILedgerRepository
 
     Task<IReadOnlyList<EntryCategory>> GetCategoriesAsync(
         Guid ledgerId,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyDictionary<(LedgerEntryKind Kind, string Category), int>> GetCategoryEntryCountsAsync(
+        Guid ledgerId,
+        CancellationToken cancellationToken);
+
+    Task<int> CountCategoryEntriesAsync(
+        Guid ledgerId,
+        LedgerEntryKind kind,
+        string name,
         CancellationToken cancellationToken);
 
     Task<EntryCategory?> GetCategoryAsync(
@@ -92,7 +143,7 @@ public interface ILedgerRepository
 
     void RemoveCategory(EntryCategory category);
 
-    Task RenameEntryCategoryAsync(
+    Task SaveCategoryRenameAsync(
         Guid ledgerId,
         LedgerEntryKind kind,
         string oldName,
@@ -182,6 +233,8 @@ public interface ILedgerRepository
         Guid ledgerId,
         Guid requestId,
         CancellationToken cancellationToken);
+
+    Task SaveQuoteChangesAsync(CancellationToken cancellationToken) => SaveChangesAsync(cancellationToken);
 
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }

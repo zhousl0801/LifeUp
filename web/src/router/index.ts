@@ -1,7 +1,16 @@
 import { nextTick } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { isChunkLoadError, scheduleChunkRecovery } from '../utils/chunkRecovery'
+import { commitRouteMotion } from '../utils/routeMotion'
 import { syncStatusBarColor } from '../utils/theme'
 import HomeView from '../views/HomeView.vue'
+
+let popstatePending = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => {
+    popstatePending = true
+  })
+}
 
 const router = createRouter({
   history: createWebHashHistory(import.meta.env.BASE_URL),
@@ -10,7 +19,7 @@ const router = createRouter({
   },
   routes: [
     { path: '/plans', name: 'plans', component: () => import('../views/PlanView.vue') },
-    { path: '/capital', name: 'capital', component: () => import('../views/CapitalView.vue') },
+    { path: '/capital', alias: '/fire', name: 'capital', component: () => import('../views/CapitalView.vue') },
     {
       path: '/',
       name: 'home',
@@ -68,6 +77,11 @@ const router = createRouter({
       component: () => import('../views/StocksView.vue')
     },
     {
+      path: '/stocks/pnl',
+      name: 'stock-pnl',
+      component: () => import('../views/StockPnlView.vue')
+    },
+    {
       path: '/funds/:view?',
       name: 'funds',
       component: () => import('../views/FundsView.vue')
@@ -84,8 +98,23 @@ const router = createRouter({
   ]
 })
 
+router.onError((error, to) => {
+  popstatePending = false
+  if (isChunkLoadError(error)) {
+    scheduleChunkRecovery(error, to.fullPath)
+  } else {
+    console.error(error)
+  }
+})
+
 // 新页面渲染完成后再读取顶部色条颜色，使状态栏 theme-color 与当前页面顶部同色。
-router.afterEach(() => {
+router.afterEach((to, from, failure) => {
+  const isBack = popstatePending
+  popstatePending = false
+  if (failure) {
+    return
+  }
+  commitRouteMotion(to, from, isBack)
   void nextTick().then(syncStatusBarColor)
 })
 

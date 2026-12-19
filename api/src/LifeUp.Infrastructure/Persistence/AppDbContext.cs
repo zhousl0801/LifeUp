@@ -1,3 +1,4 @@
+using System.Data;
 using LifeUp.Domain.Assets;
 using LifeUp.Domain.Cash;
 using LifeUp.Domain.Ledgers;
@@ -11,7 +12,36 @@ public sealed class AppDbContext : DbContext
     public AppDbContext(DbContextOptions<AppDbContext> options)
         : base(options)
     {
+        Options = options;
     }
+
+    internal async Task<T> ReadSnapshotAsync<T>(
+        Func<CancellationToken, Task<T>> readAsync,
+        CancellationToken cancellationToken)
+    {
+        if (!Database.IsRelational())
+        {
+            return await readAsync(cancellationToken);
+        }
+
+        var executionStrategy = Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync(async token =>
+        {
+            await using var transaction = await Database.BeginTransactionAsync(
+                IsolationLevel.RepeatableRead, token);
+
+            if (Database.IsNpgsql())
+            {
+                await Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", token);
+            }
+
+            var snapshot = await readAsync(token);
+            await transaction.CommitAsync(token);
+            return snapshot;
+        }, cancellationToken);
+    }
+
+    internal DbContextOptions<AppDbContext> Options { get; }
 
     public DbSet<PriceObservation> PriceObservations => Set<PriceObservation>();
 
