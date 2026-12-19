@@ -39,6 +39,7 @@ import LoadingButton from '../components/LoadingButton.vue'
 import BottomSheet from '../components/BottomSheet.vue'
 import { useUnsavedSheet } from '../composables/useUnsavedSheet'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
+import FundExposurePanel from '../components/FundExposurePanel.vue'
 import FundReturnsPanel from '../components/FundReturnsPanel.vue'
 import InvestmentActivityList, { type InvestmentActivityRow } from '../components/InvestmentActivityList.vue'
 import UpdateRing from '../components/UpdateRing.vue'
@@ -87,7 +88,7 @@ import type {
 import type { AutoPlan } from '../types/plan'
 
 type SheetKind = 'opening' | 'buy' | 'buyConfirm' | 'shares' | 'sell' | 'sellConfirm' | 'sellArrival'
-type PortfolioView = 'positions' | 'returns' | 'activities' | 'plans'
+type PortfolioView = 'positions' | 'exposure' | 'returns' | 'activities' | 'plans'
 type GroupScope = 'all' | 'ungrouped' | string
 
 const positionSortOptions = [
@@ -103,7 +104,7 @@ const platformOptions = ['券商直销', '支付宝', '天天基金', '银行']
 
 const route = useRoute()
 const router = useRouter()
-const portfolioViews: PortfolioView[] = ['positions', 'returns', 'activities', 'plans']
+const portfolioViews: PortfolioView[] = ['positions', 'exposure', 'returns', 'activities', 'plans']
 
 function normalizeView(value: unknown): PortfolioView {
   const candidate = Array.isArray(value) ? value[0] : value
@@ -1593,6 +1594,7 @@ function goBack(): void {
           aria-hidden="true"
         />
         <button type="button" role="tab" :aria-selected="activeView === 'positions'" :class="{ active: activeView === 'positions' }" @click="setView('positions')">持仓明细</button>
+        <button type="button" role="tab" :aria-selected="activeView === 'exposure'" :class="{ active: activeView === 'exposure' }" @click="setView('exposure')">持仓穿透</button>
         <button type="button" role="tab" :aria-selected="activeView === 'returns'" :class="{ active: activeView === 'returns' }" @click="setView('returns')">收益日历</button>
         <button
           type="button"
@@ -1628,7 +1630,11 @@ function goBack(): void {
           <AppIcon name="chevron" />
         </button>
       </div>
-      <template v-if="activeView === 'returns'">
+      <template v-if="activeView === 'exposure'">
+        <p v-if="amountsMasked" class="meta" role="status">金额已隐藏，开启金额显示后可查看持仓穿透。</p>
+        <FundExposurePanel v-else :position-ids="scopedPositionIds" />
+      </template>
+      <template v-else-if="activeView === 'returns'">
         <FundReturnsPanel
           :group-id="returnsGroupId"
           :ungrouped="returnsUngrouped"
@@ -2430,6 +2436,7 @@ function goBack(): void {
 .view-tabs {
   position: relative;
   display: flex;
+  overflow-x: auto;
   gap: 2px;
   margin-bottom: 10px;
   padding: 4px;
@@ -2460,7 +2467,7 @@ function goBack(): void {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 0;
+  min-width: max-content;
   min-height: 40px;
   padding: 0 4px;
   border-radius: var(--radius-pill);

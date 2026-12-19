@@ -85,6 +85,8 @@ builder.Services.AddScoped<ProvidentFundService>();
 builder.Services.AddScoped<GoldService>();
 builder.Services.AddScoped<StockService>();
 builder.Services.AddScoped<FundService>();
+builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient<IFundDisclosureProvider, EastmoneyDisclosureProvider>(client => client.Timeout = TimeSpan.FromSeconds(6));
 builder.Services.AddScoped<FundGroupService>();
 builder.Services.AddScoped<FundReturnService>();
 builder.Services.AddScoped<BackupService>();

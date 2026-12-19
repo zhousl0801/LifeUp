@@ -164,3 +164,22 @@ export function refreshFundQuote(positionId: string): Promise<FundQuoteRefreshRe
     method: 'POST'
   })
 }
+
+export interface FundExposure {
+  total: number
+  uncovered: number
+  items: {
+    kind: 'index' | 'stock'
+    key: string
+    name: string
+    amount: number
+    sources: { fund: string; code: string; date: string | null; percent: number; amount: number }[]
+  }[]
+  warnings: { fund: string; code: string; reason: string }[]
+}
+
+export function fetchFundExposure(ids: Set<string>, signal: AbortSignal) {
+  return apiRequest<FundExposure>('/api/ledger/funds/exposure', {
+    method: 'POST', body: JSON.stringify([...ids]), signal
+  })
+}

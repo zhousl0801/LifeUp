@@ -26,6 +26,17 @@ public sealed class FundsController : AssetOperationsControllerBase
         return overview is null ? LedgerNotFound() : Ok(overview);
     }
 
+    [HttpPost("exposure")]
+    [ProducesResponseType<FundExposure>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> Exposure([FromBody] Guid[] positionIds,
+        [FromServices] IFundDisclosureProvider provider, CancellationToken token)
+    {
+        var overview = await _fundService.GetOverviewAsync(token);
+        if (overview is null) return LedgerNotFound();
+        var ids = positionIds.ToHashSet();
+        return Ok(await FundExposure.AnalyzeAsync(overview.Positions.Where(p => ids.Contains(p.Id)), provider, token));
+    }
+
     [HttpGet("search")]
     [ProducesResponseType<IReadOnlyList<FundSearchResultDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
