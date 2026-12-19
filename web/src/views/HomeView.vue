@@ -529,7 +529,6 @@ onBeforeUnmount(() => {
               type="button"
               class="hero-change"
               :aria-expanded="changeSheetOpen"
-              :aria-describedby="hasChangeContext ? 'hero-change-context' : undefined"
               @click="openChangeSheet"
             >
               <span v-if="!amountsMasked" class="change-arrow" aria-hidden="true" :class="amountTone(displayedChange)">{{ displayedChange > 0 ? '▲' : displayedChange < 0 ? '▼' : '—' }}</span>
@@ -579,11 +578,6 @@ onBeforeUnmount(() => {
               >本月</button>
             </div>
           </div>
-          <p v-if="hasChangeContext" id="hero-change-context" class="hero-change-context">
-            含 <template v-if="priorFundDisclosure"><time :datetime="priorFundDisclosure.date">{{ formatBusinessDate(priorFundDisclosure.date) }}</time>净值收益</template>
-            <template v-if="priorFundDisclosure && priorStockProfit"> · </template>
-            <template v-if="priorStockProfit"><time :datetime="priorStockProfit.date">{{ formatBusinessDate(priorStockProfit.date) }}</time>股票盈亏{{ priorStockProfit.complete ? '' : '（估算）' }}</template>
-          </p>
         </div>
 
         <section class="trend-panel" :aria-busy="trendLoading">
@@ -1112,12 +1106,6 @@ onBeforeUnmount(() => {
 .hero-change.muted b {
   color: var(--color-hero-text-secondary);
   font-weight: 500;
-}
-
-.hero-change-context {
-  margin: var(--space-2) 0 0;
-  color: var(--color-hero-text-secondary);
-  font-size: var(--text-caption);
 }
 
 .change-arrow {

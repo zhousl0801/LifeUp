@@ -423,7 +423,7 @@ test('includes earlier NAV profit in the headline and detail total with the NAV 
     await flushPromises()
     expect(mocks.funds).not.toHaveBeenCalled()
     expect(view.get('.hero-change').text()).not.toContain('9,634.70')
-    expect(view.get('.hero-change-context time').attributes('datetime')).toBe(disclosureDate)
+    expect(view.find('.hero-change-context').exists()).toBe(false)
     await view.get('.hero-change').trigger('click')
     await flushPromises()
     let sheet = document.body.querySelector('[role="dialog"]')!
@@ -1065,11 +1065,12 @@ test('shows the last stock session alongside an earlier NAV without changing mon
   const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
   try {
     await flushPromises()
-    expect(view.get('.hero-change-context').findAll('time').map(t => t.attributes('datetime')))
-      .toEqual([shift(today, -2), date])
+    expect(view.find('.hero-change-context').exists()).toBe(false)
     expect(view.get('.card-stock').text()).not.toContain('+50.00')
     await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     expect(view.get('.hero-change b').text()).toBe('+20.00')
+    expect(view.text()).not.toContain('净值收益')
+    expect(view.get('.hero-change').attributes('aria-describedby')).toBeUndefined()
     expect(view.get('.card-stock').text()).toContain('+50.00')
     expect(view.get('.card-stock').text()).toContain('+5.00%')
     await view.get('.hero-change').trigger('click')
