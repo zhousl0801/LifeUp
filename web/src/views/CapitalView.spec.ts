@@ -18,7 +18,6 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   capital: vi.fn(),
-  badges: vi.fn(),
   preview: vi.fn(),
   save: vi.fn(),
   monthChange: vi.fn(),
@@ -27,7 +26,6 @@ const mocks = vi.hoisted(() => ({
   stats: vi.fn()
 }))
 
-vi.mock('../api/badges', () => ({ fetchBadges: mocks.badges }))
 vi.mock('../api/capital', () => ({
   fetchCapital: mocks.capital,
   previewCapital: mocks.preview,
@@ -59,6 +57,7 @@ vi.mock('../components/GlassTrack.vue', () => ({
 vi.mock('../components/CapitalProjectionChart.vue', () => ({
   default: {
     name: 'CapitalProjectionChart',
+    props: ['monthlyNetAccumulation', 'blendedAnnualReturnPercent', 'savingsRatePercent', 'embedded'],
     template: '<div class="chart-stub" />'
   }
 }))
@@ -185,20 +184,6 @@ async function createTestRouter() {
 
 async function mountView(data: CapitalOverview) {
   mocks.capital.mockResolvedValue(data)
-  mocks.badges.mockResolvedValue({
-    version: 1,
-    startDate: '2026-09-01',
-    badges: [
-      {
-        rule: { id: '10000000-0000-0000-0000-000000000005', name: 'A5', icon: '✦', threshold: 10_000, condition: 'first', months: 1 },
-        reachedOn: '2026-09-01', consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 0, systemTier: 'A5'
-      },
-      {
-        rule: { id: '10000000-0000-0000-0000-000000000006', name: 'A6', icon: '✦', threshold: 100_000, condition: 'first', months: 1 },
-        reachedOn: '2026-10-21', consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 0, systemTier: 'A6'
-      }
-    ]
-  })
   mocks.plans.mockResolvedValue({
     plans: [],
     pendingOccurrences: [],
@@ -278,6 +263,7 @@ test('renders the reached state without the projection cards', async () => {
 
   expect(view.text()).toContain('目标已达成')
   expect(view.find('.chart-stub').exists()).toBe(false)
+  expect(view.find('.forecast-params').exists()).toBe(false)
 })
 
 test('shows the depleted status and the incomplete coverage note', async () => {
@@ -428,13 +414,39 @@ test('keeps the sheet open and shows a 409 error', async () => {
   expect(errorToast).toHaveBeenCalledWith('账本刚有新变化，请重试。')
 })
 
-test('renders FIRE freedom and persists the selected Lean track', async () => {
+test('renders streamlined FIRE hero, order of sections, merged header, and removes duplicate badges', async () => {
   mocks.save.mockResolvedValue(overview({ fire: { ...fireFixture, activeMode: 'lean' } }))
   const view = await mountView(overview({ fire: fireFixture }))
   expect(view.get('h1').text()).toBe('FIRE')
-  expect(view.text()).toContain('38.5%')
-  expect(view.text()).toContain('还需 7 年 4 个月')
-  expect(view.text()).toContain('Coast FIRE 已达')
+  expect(view.find('.capital-header .goal-tabs').exists()).toBe(true)
+  expect(view.find('.capital-header [aria-label="调整假设"]').exists()).toBe(true)
+  expect(view.find('.badge-card').exists()).toBe(false)
+
+  const hero = view.get('.fire-hero')
+  expect(hero.text()).toContain('财务自由度')
+  expect(hero.text()).toContain('38.5%')
+  expect(hero.text()).toContain('还需 7 年 4 个月')
+  expect(hero.text()).toContain('当前资产')
+  expect(hero.text()).toContain('目标资产')
+  expect(hero.text()).toContain('被动月薪')
+  expect(hero.text()).toContain('月缺口')
+  expect(hero.text()).not.toContain('提取')
+  expect(hero.text()).not.toContain('Coast')
+  expect(hero.text()).not.toContain('已全覆盖')
+  expect(hero.text()).not.toContain('综合储蓄率')
+  expect(hero.text()).not.toContain('月均积累')
+  expect(hero.text()).not.toContain('组合年化')
+
+  const html = view.html()
+  expect(html.indexOf('本月实际')).toBeGreaterThan(html.indexOf('财务自由度'))
+  expect(html.indexOf('本月实际')).toBeLessThan(html.indexOf('加速期'))
+  expect(html.indexOf('加速期')).toBeLessThan(html.indexOf('chart-stub'))
+
+  const chartStub = view.findComponent({ name: 'CapitalProjectionChart' })
+  expect(chartStub.props('monthlyNetAccumulation')).toBe(6_800)
+  expect(chartStub.props('blendedAnnualReturnPercent')).toBe(4.2)
+  expect(chartStub.props('savingsRatePercent')).toBe(54.2)
+
   await view.get('[data-fire-mode="lean"]').trigger('click')
   await flushPromises()
   expect(mocks.save).toHaveBeenLastCalledWith({ ...settings, goalMode: 'fire', fireMode: 'lean' })
@@ -478,6 +490,21 @@ test('renders FIRE reached card without empty projection cards', async () => {
   }))
 
   expect(view.text()).toContain('已达成 标准 FIRE')
+  expect(view.get('.fire-hero').text()).not.toContain('已全覆盖')
+  expect(view.get('.fire-hero').text()).toContain('¥0')
   expect(view.find('.chart-stub').exists()).toBe(false)
+
+  const reachedCard = view.get('.reached-card')
+  expect(reachedCard.find('.params-grid').exists()).toBe(false)
+  await reachedCard.get('.params-toggle').trigger('click')
+  expect(reachedCard.get('.params-grid').text()).toContain('+6,800.00')
+  expect(reachedCard.get('.params-grid').text()).toContain('4.2%')
+  expect(reachedCard.get('.params-grid').text()).toContain('54.2%')
+
+  await view.get('.fire-hero button[aria-label="隐藏所有页面金额"]').trigger('click')
+  expect(reachedCard.get('.params-grid').text()).toContain('••••')
+  expect(reachedCard.get('.params-grid').text()).not.toContain('6,800.00')
+  expect(reachedCard.get('.params-grid').text()).toContain('4.2%')
+  expect(reachedCard.get('.params-grid').text()).toContain('54.2%')
   view.unmount()
 })

@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import type { CapitalYearRow } from '../types/capital'
-import { formatMonthLabel } from '../utils/capital'
 import { MaskedMoney, amountTone, formatMoney, formatSignedMoney } from '../utils/format'
 
 const props = defineProps<{
@@ -10,8 +9,10 @@ const props = defineProps<{
   targetAmount: number | null
   amountsMasked: boolean
   isFireMode?: boolean
+  embedded?: boolean
 }>()
 
+const open = shallowRef(false)
 const expanded = ref<number[]>([])
 
 const rows = computed<CapitalYearRow[]>(() => {
@@ -58,87 +59,97 @@ function signed(value: number): string {
 </script>
 
 <template>
-  <section class="capital-card">
-    <div class="card-head">
-      <div class="title-row">
-        <span class="card-title">每年积累</span>
-        <span class="forecast-tag">预测</span>
+  <section v-if="rows.length" :class="embedded ? 'yearly-embedded' : 'capital-card'">
+    <button
+      type="button"
+      class="table-toggle"
+      :aria-expanded="open"
+      @click="open = !open"
+    >
+      <span>{{ open ? '收起年度明细' : '查看年度明细' }}</span>
+      <span class="toggle-chev" :class="{ open }" aria-hidden="true">⌄</span>
+    </button>
+
+    <Transition name="collapse-reveal">
+      <div v-if="open" class="rows">
+        <div v-for="row in rows" :key="row.year" class="year-row" :class="{ goal: row.isGoalYear }">
+          <button
+            type="button"
+            class="row-main"
+            :aria-expanded="isExpanded(row.year)"
+            @click="toggle(row.year)"
+          >
+            <span class="year">{{ row.year }}</span>
+            <span class="cap">
+              {{ amount(row.yearEndCapital) }}
+              <span v-if="row.isGoalYear" class="badge">达成</span>
+            </span>
+            <span class="delta" :class="amountsMasked ? '' : amountTone(row.total)">{{ row.isGoalYear && row.total === 0 ? '—' : signed(row.total) }}</span>
+            <span class="chev" :class="{ open: isExpanded(row.year) }" aria-hidden="true">⌄</span>
+          </button>
+
+          <Transition name="collapse-reveal">
+            <div v-if="isExpanded(row.year)" class="details">
+              <span>净储蓄 <b>{{ amount(row.netSavings) }}</b></span>
+              <span>公积金缴存 <b>{{ amount(row.providentDeposit) }}</b></span>
+              <span>投资收益 <b>{{ amount(row.return) }}</b></span>
+              <template v-if="isFireMode && row.passiveMonthlyCashflow != null">
+                <span>年末被动月薪 <b>{{ amountsMasked ? '••••' : `¥${formatMoney(row.passiveMonthlyCashflow)}/月` }}</b></span>
+                <span v-if="row.freedomPercent != null">自由度 <b>{{ row.freedomPercent.toFixed(1) }}%</b></span>
+              </template>
+              <span class="detail-note">净储蓄含年终奖</span>
+            </div>
+          </Transition>
+        </div>
       </div>
-    </div>
-
-    <div class="rows">
-      <div v-for="row in rows" :key="row.year" class="year-row" :class="{ goal: row.isGoalYear }">
-        <button
-          type="button"
-          class="row-main"
-          :aria-expanded="isExpanded(row.year)"
-          @click="toggle(row.year)"
-        >
-          <span class="year">{{ row.year }}</span>
-          <span class="cap">
-            {{ amount(row.yearEndCapital) }}
-            <span v-if="row.isGoalYear" class="badge">达成</span>
-          </span>
-          <span class="delta" :class="amountsMasked ? '' : amountTone(row.total)">{{ row.isGoalYear && row.total === 0 ? '—' : signed(row.total) }}</span>
-          <span class="chev" :class="{ open: isExpanded(row.year) }" aria-hidden="true">⌄</span>
-        </button>
-
-        <Transition name="collapse-reveal">
-          <div v-if="isExpanded(row.year)" class="details">
-            <span>净储蓄 <b>{{ amount(row.netSavings) }}</b></span>
-            <span>公积金缴存 <b>{{ amount(row.providentDeposit) }}</b></span>
-            <span>投资收益 <b>{{ amount(row.return) }}</b></span>
-            <template v-if="isFireMode && row.passiveMonthlyCashflow != null">
-              <span>年末被动月薪 <b>{{ amountsMasked ? '••••' : `¥${formatMoney(row.passiveMonthlyCashflow)}/月` }}</b></span>
-              <span v-if="row.freedomPercent != null">自由度 <b>{{ row.freedomPercent.toFixed(1) }}%</b></span>
-            </template>
-          </div>
-        </Transition>
-      </div>
-    </div>
-
-    <p class="note">分项四舍五入，合计可能有 0.01 差异；净储蓄含年终奖。</p>
-    <p v-if="etaMonth" class="goal-note">预计 {{ formatMonthLabel(etaMonth) }}达成</p>
+    </Transition>
   </section>
 </template>
 
 <style scoped>
+.yearly-embedded {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid var(--color-border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
 .capital-card {
   font-variant-numeric: tabular-nums;
   margin-top: 14px;
-  padding: 17px;
+  padding: 6px 17px;
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-card);
 }
 
-.card-head {
-  margin-bottom: 6px;
-}
-
-.title-row {
+.table-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-
-.card-title {
-  font-size: var(--text-subhead);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.forecast-tag {
-  padding: 1px 6px;
-  border-radius: var(--radius-tag);
-  background: var(--color-brand-soft);
+  justify-content: space-between;
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--color-brand);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: var(--text-footnote);
+  font-weight: 500;
+}
+
+.toggle-chev {
+  display: inline-block;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  transition: transform var(--motion-feedback) var(--ease-move);
+}
+
+.toggle-chev.open {
+  transform: rotate(180deg);
 }
 
 .rows {
-  margin-top: 2px;
+  padding-bottom: 6px;
 }
 
 .year-row {
@@ -229,7 +240,8 @@ function signed(value: number): string {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chev {
+  .chev,
+  .toggle-chev {
     transition: none;
   }
 }
@@ -249,14 +261,8 @@ function signed(value: number): string {
   font-variant-numeric: tabular-nums;
 }
 
-.note,
-.goal-note {
-  margin: 8px 0 0;
+.detail-note {
+  width: 100%;
   color: var(--color-text-secondary);
-  font-size: 11px;
-}
-
-.goal-note {
-  color: var(--color-brand);
 }
 </style>

@@ -896,21 +896,23 @@ function goBack(): void {
 <template>
   <main class="page plan-page with-nav">
     <header class="plan-header">
-      <BackButton @back="goBack" />
-      <h1>自动记账</h1>
-      <AmountVisibilityButton />
-      <button
-        type="button"
-        class="header-action"
-        :disabled="busyAction === 'run'"
-        :aria-label="busyAction === 'run' ? '正在执行' : '立即执行'"
-        :title="busyAction === 'run' ? '正在执行' : '立即执行'"
-        @click="runNow"
-      >
-        <AppIcon name="refresh" :class="{ spinning: busyAction === 'run' }" />
-      </button>
+      <h1 class="sr-only">自动记账</h1>
+      <BackButton class="plan-header-btn" @back="goBack" />
+      <GoalTabs class="plan-header-tabs" />
+      <div class="plan-header-actions">
+        <AmountVisibilityButton />
+        <button
+          type="button"
+          class="header-action"
+          :disabled="busyAction === 'run'"
+          :aria-label="busyAction === 'run' ? '正在执行' : '立即执行'"
+          :title="busyAction === 'run' ? '正在执行' : '立即执行'"
+          @click="runNow"
+        >
+          <AppIcon name="refresh" :class="{ spinning: busyAction === 'run' }" />
+        </button>
+      </div>
     </header>
-    <GoalTabs />
 
     <LoadingState v-if="isLoading && !overview" variant="card" label="正在读取自动计划" />
     <LoadingState v-if="isLoading && !overview" variant="list" :rows="3" label="正在读取计划列表" />
@@ -1447,21 +1449,57 @@ function goBack(): void {
 
 .plan-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: 6px;
+  margin-bottom: 14px;
 }
 
-.plan-header h1 {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.4px;
+.sr-only {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.plan-header-btn {
+  flex: 0 0 auto;
+}
+
+.plan-header-tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.plan-header-actions :deep(.amount-visibility) {
+  margin-block: 0;
+  margin-inline-start: 0;
+}
+
+@media (max-width: 360px) {
+  .plan-header {
+    gap: 4px;
+  }
+
+  .plan-header-actions {
+    gap: 2px;
+  }
 }
 
 .header-action {
   display: inline-flex;
+  flex: 0 0 auto;
   justify-content: center;
   align-items: center;
   width: var(--touch-target);

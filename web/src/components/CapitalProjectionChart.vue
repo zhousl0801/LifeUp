@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import type { EChartsOption } from 'echarts'
 import type { CapitalChartView, CapitalProjectionPoint, FireOverview } from '../types/capital'
+import CapitalForecastParams from './CapitalForecastParams.vue'
 import InlineRetry from './InlineRetry.vue'
 import { useEChart } from '../composables/useEChart'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
@@ -16,6 +17,10 @@ const props = defineProps<{
   amountsMasked: boolean
   currentTotal: number
   currentMonth: string
+  embedded?: boolean
+  monthlyNetAccumulation?: number
+  blendedAnnualReturnPercent?: number
+  savingsRatePercent?: number
 }>()
 
 const emit = defineEmits<{
@@ -44,7 +49,6 @@ const { ready: chipPillReady, animated: chipPillAnimated, indicatorStyle: chipPi
   { activeSelector: '.on' }
 )
 const summary = computed(() => monthlySummary(props.points))
-const titles: Record<CapitalChartView, string> = { cashflow: '自由现金流', capital: '积累曲线', monthly: '每月积累' }
 const labels: Record<CapitalChartView, string> = {
   cashflow: 'FIRE 现金流预测图，比较被动年现金流和预期年支出',
   capital: '资本积累预测图，展示净积累、投资收益和目标线',
@@ -89,11 +93,10 @@ const { failed, retry } = useEChart(container, buildOption, {
 </script>
 
 <template>
-  <section class="capital-card">
+  <section :class="embedded ? 'forecast-embedded' : 'capital-card'">
     <div class="card-head" :class="{ 'is-fire': fireMode }">
       <div class="title-row">
-        <span class="card-title">{{ titles[view] }}</span>
-        <span class="forecast-tag">预测</span>
+        <span class="card-title">未来预测</span>
       </div>
       <div ref="chips" class="chips" :class="{ 'has-pill': chipPillReady, 'is-fire': fireMode }" role="tablist" aria-label="积累图表视图">
         <span
@@ -137,10 +140,21 @@ const { failed, retry } = useEChart(container, buildOption, {
         <span><i class="return"></i>投资收益</span>
       </template>
     </div>
+
+    <CapitalForecastParams
+      :amounts-masked="amountsMasked"
+      :monthly-net-accumulation="monthlyNetAccumulation"
+      :blended-annual-return-percent="blendedAnnualReturnPercent"
+      :savings-rate-percent="savingsRatePercent"
+    />
   </section>
 </template>
 
 <style scoped>
+.forecast-embedded {
+  min-width: 0;
+}
+
 .capital-card {
   margin-top: 14px;
   padding: 17px;
@@ -169,15 +183,6 @@ const { failed, retry } = useEChart(container, buildOption, {
   letter-spacing: -0.01em;
 }
 
-.forecast-tag {
-  padding: 1px 6px;
-  border-radius: var(--radius-tag);
-  background: var(--color-brand-soft);
-  color: var(--color-brand);
-  font-size: 10px;
-  font-weight: 600;
-}
-
 .chips {
   position: relative;
   display: inline-grid;
@@ -195,6 +200,10 @@ const { failed, retry } = useEChart(container, buildOption, {
 
 .chips.is-fire {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.chips.is-fire .chip {
+  padding-inline: 4px;
 }
 
 .chips-pill {
@@ -316,6 +325,7 @@ const { failed, retry } = useEChart(container, buildOption, {
 }
 
 .capital-card,
+.forecast-embedded,
 :deep(.cashflow-tooltip) {
   font-variant-numeric: tabular-nums;
 }

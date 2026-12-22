@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { CapitalCurrent, CapitalProjection, FireOverview, FireTrackMode } from '../types/capital'
+import type { CapitalCurrent, FireOverview, FireTrackMode } from '../types/capital'
 import { formatCapitalAmount, formatMonthLabel } from '../utils/capital'
-import { amountTone, formatSignedMoney } from '../utils/format'
 import AmountVisibilityButton from './AmountVisibilityButton.vue'
 import GlassTrack from './GlassTrack.vue'
 import LoadingButton from './LoadingButton.vue'
@@ -10,7 +9,6 @@ import LoadingButton from './LoadingButton.vue'
 const props = defineProps<{
   fire: FireOverview
   current: CapitalCurrent
-  projection: CapitalProjection
   currentLabel: string
   amountsMasked: boolean
   animateUpdates: boolean
@@ -19,7 +17,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'switch-mode': [mode: FireTrackMode]
-  'open-assumptions': []
 }>()
 
 const trackModes = [
@@ -53,10 +50,9 @@ const horizon = computed(() => {
     }
   }
 })
-const showCoastReached = computed(() =>
-  props.fire.coast.achievable && props.fire.coast.reached && active.value.status !== 'reached'
-)
-const coverageLabel = computed(() => props.current.coverageComplete ? '总资产' : '已记录资产')
+const coverageLabel = computed(() => props.current.coverageComplete ? '当前资产' : '已记录资产')
+const targetLabel = computed(() => active.value.status === 'noTarget' ? '—' : money(active.value.targetCapital, true))
+const gapLabel = computed(() => active.value.status === 'noTarget' ? '待设基准' : money(active.value.monthlyCashflowGap))
 const trackSummary = computed(() => `${modeLabel.value} 轨道，自由度 ${active.value.progressPercent.toFixed(1)}%，${horizon.value.title}`)
 
 function money(value: number, compact = false): string {
@@ -81,36 +77,17 @@ function money(value: number, compact = false): string {
           @click="emit('switch-mode', mode.value)"
         >{{ mode.label }}</LoadingButton>
       </div>
-      <div class="fire-actions">
-        <button type="button" class="swr-chip" @click="emit('open-assumptions')">{{ fire.safeWithdrawalRatePercent }}% 提取</button>
-        <AmountVisibilityButton />
-      </div>
+      <AmountVisibilityButton class="fire-eye" />
     </div>
 
     <div class="freedom">
       <div>
-        <span class="micro">{{ modeLabel }} 自由度</span>
-        <h2>{{ active.progressPercent.toFixed(1) }}<span>%</span></h2>
+        <span class="micro">财务自由度</span>
+        <h2 class="freedom-value">{{ active.progressPercent.toFixed(1) }}<span>%</span></h2>
       </div>
       <div class="horizon">
         <strong>{{ horizon.title }}</strong>
         <span v-if="horizon.note" class="micro">{{ horizon.note }}</span>
-        <span v-if="showCoastReached" class="coast-chip">Coast FIRE 已达</span>
-      </div>
-    </div>
-
-    <div class="fire-cashflow-well">
-      <div class="cashflow-row">
-        <span>被动月薪 <b class="fire-highlight">{{ money(fire.currentPassiveMonthlyCashflow) }}</b> / {{ money(active.monthlyExpense) }}</span>
-        <span v-if="active.status === 'noTarget'">待设基准</span>
-        <b v-else-if="active.monthlyCashflowGap === 0" class="fire-highlight">已全覆盖</b>
-        <span v-else>月缺口 <b>{{ money(active.monthlyCashflowGap) }}</b></span>
-      </div>
-      <div class="cashflow-row">
-        <span>{{ coverageLabel }} {{ money(current.total, true) }} / 目标 {{ active.status === 'noTarget' ? '—' : money(active.targetCapital, true) }}</span>
-        <span v-if="fire.coast.achievable && fire.coast.thresholdCapital != null" :class="{ 'fire-highlight': fire.coast.reached }">
-          Coast {{ fire.coast.reached ? '已达' : money(fire.coast.thresholdCapital, true) }}
-        </span>
       </div>
     </div>
 
@@ -128,20 +105,26 @@ function money(value: number, compact = false): string {
       :ariaSummary="trackSummary"
     />
 
-    <div class="fire-metrics">
-      <div>
-        <span>综合储蓄率</span>
-        <b :class="{ 'fire-highlight': fire.savingsRatePercent >= 30 }">{{ fire.savingsRatePercent.toFixed(1) }}%</b>
+    <div class="fire-summary-well">
+      <div class="summary-row">
+        <div class="summary-cell">
+          <span>{{ coverageLabel }}</span>
+          <b>{{ money(current.total, true) }}</b>
+        </div>
+        <div class="summary-cell is-right">
+          <span>目标资产</span>
+          <b>{{ targetLabel }}</b>
+        </div>
       </div>
-      <div>
-        <span>月均积累</span>
-        <b :class="amountsMasked ? '' : amountTone(projection.monthlyNetAccumulation)">
-          {{ amountsMasked ? '••••' : formatSignedMoney(projection.monthlyNetAccumulation) }}
-        </b>
-      </div>
-      <div>
-        <span>组合年化</span>
-        <b>{{ projection.blendedAnnualReturnPercent.toFixed(1) }}%</b>
+      <div class="summary-row">
+        <div class="summary-cell">
+          <span>被动月薪</span>
+          <b class="fire-highlight">{{ money(fire.currentPassiveMonthlyCashflow) }}</b>
+        </div>
+        <div class="summary-cell is-right">
+          <span>月缺口</span>
+          <b>{{ gapLabel }}</b>
+        </div>
       </div>
     </div>
   </section>
@@ -159,7 +142,6 @@ function money(value: number, compact = false): string {
 }
 
 .fire-top,
-.fire-actions,
 .mode-switch {
   display: flex;
   align-items: center;
@@ -167,46 +149,32 @@ function money(value: number, compact = false): string {
 
 .fire-top {
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: 8px;
 }
 
-.fire-actions {
-  gap: 2px;
-  margin-left: auto;
+.fire-eye {
+  margin-block: 0;
 }
 
-.mode-switch,
-.swr-chip {
+.mode-switch {
+  min-width: 0;
+  padding: 2px;
   border: 1px solid var(--color-hero-border);
   border-radius: var(--radius-control);
   background: var(--color-hero-chip);
 }
 
-.mode-switch {
-  padding: 2px;
-}
-
-.mode-chip,
-.swr-chip {
+.mode-chip {
   min-width: var(--touch-target);
   min-height: 36px;
   padding: 0 10px;
-  color: inherit;
-  font-size: var(--text-caption);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.swr-chip {
-  min-height: var(--touch-target);
-}
-
-.mode-chip {
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-hero-text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  white-space: nowrap;
   transition:
     background-color var(--motion-feedback) var(--ease-move),
     color var(--motion-feedback) var(--ease-move);
@@ -222,8 +190,8 @@ function money(value: number, compact = false): string {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
-  margin: 16px 0 14px;
+  gap: 10px;
+  margin: 16px 0 8px;
 }
 
 .micro {
@@ -232,16 +200,16 @@ function money(value: number, compact = false): string {
   font-size: var(--text-caption);
 }
 
-.freedom h2 {
+.freedom-value {
   margin: 4px 0 0;
-  font-size: var(--text-display);
+  font-size: clamp(2rem, 11vw, var(--text-display));
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.04em;
   white-space: nowrap;
 }
 
-.freedom h2 span {
+.freedom-value span {
   margin-left: 2px;
   color: var(--color-text-link);
   font-size: 0.65em;
@@ -251,77 +219,58 @@ function money(value: number, compact = false): string {
   display: grid;
   justify-items: end;
   gap: 3px;
+  min-width: 0;
   text-align: right;
 }
 
 .horizon strong {
   font-size: var(--text-subhead);
+  overflow-wrap: anywhere;
 }
 
-.coast-chip {
-  padding: 3px 7px;
-  border: 1px solid var(--color-hero-border);
-  border-radius: var(--radius-tag);
-  background: var(--color-brand-soft);
-  color: var(--color-text-link);
-  font-size: var(--text-caption);
-}
-
-.fire-cashflow-well {
+.fire-summary-well {
+  margin-top: 8px;
   padding: 12px 14px;
   border: 1px solid var(--color-hero-border);
   border-radius: var(--radius-card);
   background: var(--color-hero-chip);
 }
 
-.cashflow-row {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  color: var(--color-hero-text-secondary);
-  font-size: var(--text-caption);
+.summary-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
-.cashflow-row + .cashflow-row {
-  margin-top: 8px;
-  padding-top: 8px;
+.summary-row + .summary-row {
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--color-hero-border);
 }
 
-.cashflow-row b {
-  color: var(--color-hero-text);
-}
-
-.fire-metrics {
+.summary-cell {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 4px;
-  text-align: center;
+  gap: 2px;
+  min-width: 0;
 }
 
-.fire-metrics div + div {
-  border-left: 1px solid var(--color-hero-border);
+.summary-cell.is-right {
+  text-align: right;
 }
 
-.fire-metrics span,
-.fire-metrics b {
-  display: block;
-}
-
-.fire-metrics span {
+.summary-cell span {
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
 }
 
-.fire-metrics b {
-  margin-top: 4px;
+.summary-cell b {
+  color: var(--color-hero-text);
   font-size: var(--text-subhead);
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
-.fire-highlight,
-.cashflow-row .fire-highlight {
+.summary-cell .fire-highlight {
   color: var(--color-text-link);
 }
 </style>

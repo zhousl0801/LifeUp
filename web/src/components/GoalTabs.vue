@@ -36,7 +36,7 @@ const { ready: pillReady, animated: pillAnimated, indicatorStyle } = useSlidingI
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  margin-bottom: 14px;
+  min-width: 0;
   padding: 4px;
   border: 1px solid var(--color-surface-border);
   border-radius: var(--radius-control);
@@ -65,12 +65,15 @@ const { ready: pillReady, animated: pillAnimated, indicatorStyle } = useSlidingI
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
   min-height: 44px;
+  padding: 0 6px;
   border-radius: var(--radius-control);
   color: var(--color-text-secondary);
-  font-size: 14px;
+  font-size: clamp(12px, 3.6vw, 14px);
   font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
   transition: color var(--motion-feedback) var(--ease-move);
 }
 
@@ -84,6 +87,22 @@ const { ready: pillReady, animated: pillAnimated, indicatorStyle } = useSlidingI
 .goal-tabs.has-pill .goal-tab.active {
   background: transparent;
   box-shadow: none;
+}
+
+@media (max-width: 360px) {
+  .goal-tabs {
+    gap: 2px;
+    padding: 3px;
+  }
+
+  .goal-tabs-pill {
+    top: 3px;
+    bottom: 3px;
+  }
+
+  .goal-tab {
+    padding: 0 4px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

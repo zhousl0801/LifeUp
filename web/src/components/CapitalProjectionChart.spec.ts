@@ -140,6 +140,8 @@ test('defaults to FIRE cashflow and highlights the first annual-expense crossove
     }
   })
   await flushPromises()
+  expect(view.get('.card-title').text()).toBe('未来预测')
+  expect(view.find('.forecast-tag').exists()).toBe(false)
   expect(view.get('[aria-selected="true"]').text()).toBe('现金流')
   const option = chart.setOption.mock.calls.at(-1)![0] as ChartOption & {
     series: Array<{ markPoint?: { data: { coord: [string, number] }[] } }>
@@ -149,5 +151,35 @@ test('defaults to FIRE cashflow and highlights the first annual-expense crossove
   expect(option.series[0]!.markPoint?.data[0]?.coord).toEqual(['2027-01', 73000])
   expect(option.tooltip.formatter([{ dataIndex: 0 }])).toContain('38.5%')
   expect(option.tooltip.formatter([{ dataIndex: 0 }])).not.toContain('27,720')
+  view.unmount()
+})
+
+test('expands forecast metrics on demand and masks monthly accumulation', async () => {
+  runtime.load.mockResolvedValue({ init: () => chart })
+  const view = mount(CapitalProjectionChart, {
+    props: {
+      points: points.slice(0, 3),
+      fire: fireFixture,
+      targetAmount: 1800000,
+      amountsMasked: false,
+      currentTotal: 693000,
+      currentMonth: '2026-11',
+      monthlyNetAccumulation: 6800,
+      blendedAnnualReturnPercent: 4.2,
+      savingsRatePercent: 54.2
+    }
+  })
+  await flushPromises()
+
+  expect(view.find('.params-grid').exists()).toBe(false)
+  await view.get('.params-toggle').trigger('click')
+  expect(view.get('.params-grid').text()).toContain('+6,800.00')
+  expect(view.get('.params-grid').text()).toContain('4.2%')
+  expect(view.get('.params-grid').text()).toContain('54.2%')
+
+  await view.setProps({ amountsMasked: true })
+  expect(view.get('.params-grid').text()).toContain('••••')
+  expect(view.get('.params-grid').text()).not.toContain('6,800.00')
+  expect(view.get('.params-grid').text()).toContain('54.2%')
   view.unmount()
 })

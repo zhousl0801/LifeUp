@@ -1,12 +1,16 @@
 <script setup lang="ts">
+import { computed, shallowRef, watch } from 'vue'
 import type { FireInsights } from '../types/capital'
 import { maskInsightAmounts } from '../utils/capital'
+import BottomSheet from './BottomSheet.vue'
 
-defineProps<{
+const props = defineProps<{
   insights: FireInsights
   expenseWindowMonths: number
   amountsMasked: boolean
 }>()
+
+const sheetOpen = shallowRef(false)
 
 const stageTones: Record<string, string> = {
   起步期: 'sky',
@@ -24,25 +28,69 @@ const suggestionTones: Record<string, string> = {
   收益试算: 'violet',
   高储蓄率: 'emerald'
 }
+
+const primarySuggestion = computed(() => props.insights.suggestions[0] ?? null)
+const headlineText = computed(() => props.insights.headline.trim())
+const windowCaption = computed(() =>
+  props.expenseWindowMonths > 0 ? `近 ${props.expenseWindowMonths} 月账单` : '基于当前假设'
+)
+const hasMoreDetails = computed(() => {
+  if (primarySuggestion.value) {
+    return Boolean(headlineText.value)
+      || props.insights.coveredCategories.length > 0
+      || props.insights.suggestions.length > 1
+  }
+  return props.insights.coveredCategories.length > 0
+})
+
+watch(hasMoreDetails, (value) => {
+  if (!value) sheetOpen.value = false
+})
 </script>
 
 <template>
   <section class="fire-insights" aria-label="自由加速建议">
-    <header>
+    <header class="insights-head">
       <span class="badge" :data-tone="stageTones[insights.stage]">{{ insights.stage }}</span>
-      <span class="caption">{{ expenseWindowMonths > 0 ? `近 ${expenseWindowMonths} 月账单` : '基于当前假设' }}</span>
+      <button
+        v-if="hasMoreDetails"
+        type="button"
+        class="more-btn"
+        @click="sheetOpen = true"
+      >更多建议 ›</button>
     </header>
-    <p class="headline">{{ maskInsightAmounts(insights.headline, amountsMasked) }}</p>
-    <div v-if="insights.coveredCategories.length" class="covered">
-      <span class="caption">已覆盖：</span>
-      <span v-for="category in insights.coveredCategories" :key="category" class="badge" data-tone="emerald">{{ category }}</span>
+
+    <div v-if="primarySuggestion" class="primary-suggestion">
+      <span class="badge" :data-tone="suggestionTones[primarySuggestion.badge]">{{ primarySuggestion.badge }}</span>
+      <span>{{ maskInsightAmounts(primarySuggestion.text, amountsMasked) }}</span>
     </div>
-    <ul v-if="insights.suggestions.length" class="suggestions">
-      <li v-for="(suggestion, index) in insights.suggestions.slice(0, 3)" :key="`${suggestion.badge}-${index}`">
-        <span class="badge" :data-tone="suggestionTones[suggestion.badge]">{{ suggestion.badge }}</span>
-        <span>{{ maskInsightAmounts(suggestion.text, amountsMasked) }}</span>
-      </li>
-    </ul>
+    <p v-else-if="headlineText" class="headline">{{ maskInsightAmounts(headlineText, amountsMasked) }}</p>
+
+    <BottomSheet
+      :open="sheetOpen"
+      title="自由加速建议"
+      :subtitle="windowCaption"
+      @close="sheetOpen = false"
+    >
+      <div class="insights-drawer">
+        <div class="drawer-stage">
+          <span class="badge" :data-tone="stageTones[insights.stage]">{{ insights.stage }}</span>
+          <p v-if="headlineText" class="drawer-headline">{{ maskInsightAmounts(headlineText, amountsMasked) }}</p>
+        </div>
+
+        <div v-if="insights.coveredCategories.length" class="covered">
+          <span class="caption">已覆盖：</span>
+          <span v-for="category in insights.coveredCategories" :key="category" class="badge" data-tone="emerald">{{ category }}</span>
+        </div>
+
+        <ul v-if="insights.suggestions.length" class="suggestions">
+          <li v-for="(suggestion, index) in insights.suggestions" :key="`${suggestion.badge}-${index}`">
+            <span class="badge" :data-tone="suggestionTones[suggestion.badge]">{{ suggestion.badge }}</span>
+            <span>{{ maskInsightAmounts(suggestion.text, amountsMasked) }}</span>
+          </li>
+        </ul>
+      </div>
+    </BottomSheet>
   </section>
 </template>
 
@@ -56,7 +104,7 @@ const suggestionTones: Record<string, string> = {
   font-variant-numeric: tabular-nums;
 }
 
-header,
+.insights-head,
 .covered {
   display: flex;
   align-items: center;
@@ -64,13 +112,37 @@ header,
   gap: 6px;
 }
 
-header {
+.insights-head {
   justify-content: space-between;
+  min-height: 28px;
+}
+
+.more-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  margin: -8px 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-brand);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .caption {
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
+}
+
+.primary-suggestion {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: var(--text-footnote);
+  line-height: 1.55;
 }
 
 .headline {
@@ -79,8 +151,22 @@ header {
   line-height: 1.6;
 }
 
-.covered {
-  margin-top: 10px;
+.insights-drawer {
+  display: grid;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer-stage {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.drawer-headline {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
 }
 
 .badge {
@@ -117,7 +203,7 @@ header {
 .suggestions {
   display: grid;
   gap: 8px;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }

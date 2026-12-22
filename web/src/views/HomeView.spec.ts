@@ -942,16 +942,76 @@ function badgeOverview(reachedA6On: string | null, remainingA6: number | null = 
   }
 }
 
-test('shows no badge pill when unreached, masks highest tier pill by default, and opens drawer with details', async () => {
+test('keeps badge entry accessible when unreached or legacy-only, supports detail view, and masks all sensitive info', async () => {
   const start = shift(today, -30)
   mocks.ledger.mockResolvedValue(overview(start))
   mocks.trend.mockResolvedValue(trend(start))
   mocks.badges.mockResolvedValueOnce({ version: 1, startDate: start, badges: [] })
 
-  const unreachedView = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  const emptyView = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
   await flushPromises()
-  expect(unreachedView.find('.home-badge-pill').exists()).toBe(false)
-  unreachedView.unmount()
+  expect(emptyView.find('.home-badge-pill').exists()).toBe(false)
+  emptyView.unmount()
+
+  // Unreached system badges still expose the neutral pill so users can open the drawer.
+  mocks.badges.mockResolvedValueOnce(badgeOverview(null, null))
+  const unreachedView = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const pill = unreachedView.get('.home-badge-pill')
+    expect(pill.classes()).toContain('is-masked')
+    expect(pill.attributes('data-tier')).toBeUndefined()
+    expect(pill.text()).toBe('勋章')
+    await pill.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="显示所有页面金额"]')!.click()
+    await flushPromises()
+    expect(unreachedView.get('.home-badge-pill').classes()).toContain('is-unreached')
+    expect(dialog.textContent).toContain('暂未达标')
+    expect(dialog.textContent).toContain('下一档 · A5')
+  } finally {
+    unreachedView.unmount()
+  }
+
+  // Legacy-only custom badges stay reachable and masked until unmasked.
+  mocks.badges.mockResolvedValueOnce({
+    version: 1,
+    startDate: start,
+    badges: [
+      {
+        rule: { id: 'legacy-1', name: 'A6 纪念', icon: '🏅', threshold: 50_000, condition: 'first', months: 1 },
+        reachedOn: shift(today, -10), consecutiveMonths: 0, missingData: false, earlierGap: false, remaining: 0, systemTier: null
+      }
+    ]
+  })
+  const legacyView = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await legacyView.get('.home-badge-pill').trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('历史自定义勋章（只读）')
+    expect(dialog.textContent).toContain('历史勋章')
+    expect(dialog.textContent).not.toContain('A6 纪念')
+    expect(dialog.textContent).not.toContain('已达成全部五档等级')
+
+    await dialog.querySelector<HTMLButtonElement>('.legacy-section .tier-row')!.click()
+    await flushPromises()
+    expect(dialog.textContent).toContain('勋章信息与达成状态已隐藏')
+    expect(dialog.textContent).not.toContain('A6 纪念')
+
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="显示所有页面金额"]')!.click()
+    await flushPromises()
+    expect(dialog.textContent).toContain('🏅 A6 纪念')
+    expect(dialog.textContent).toContain(`达成于 ${shift(today, -10)}`)
+
+    dialog.querySelector<HTMLButtonElement>('.sheet-back-btn')!.click()
+    await flushPromises()
+    expect(dialog.textContent).toContain('🏅 A6 纪念')
+  } finally {
+    legacyView.unmount()
+  }
 
   mocks.badges.mockResolvedValueOnce(badgeOverview(shift(today, -5), 0))
   const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
@@ -980,6 +1040,13 @@ test('shows no badge pill when unreached, masks highest tier pill by default, an
     expect(dialog.textContent).toContain('A7')
     expect(dialog.textContent).toContain('644,148.25')
     expect(dialog.textContent).toContain('全部等级')
+
+    dialog.querySelector<HTMLButtonElement>('.tiers-list .tier-row')!.click()
+    await flushPromises()
+    expect(dialog.textContent).toContain('首次突破 1 万')
+    dialog.querySelector<HTMLButtonElement>('.sheet-back-btn')!.click()
+    await flushPromises()
+    expect(dialog.textContent).toContain('全部等级')
   } finally {
     view.unmount()
   }
@@ -998,13 +1065,222 @@ test('does not block home skeleton or quote refresh when badges fail or load slo
   try {
     await flushPromises()
     expect(view.find('.home-skeleton').exists()).toBe(false)
-    expect(view.find('.home-badge-pill').exists()).toBe(false)
+    const pill = view.get('.home-badge-pill')
+    expect(pill.classes()).toContain('is-unavailable')
+    expect(pill.attributes('data-tier')).toBeUndefined()
+    expect(pill.text()).toBe('勋章')
+    expect(pill.find('.home-badge-status-dot').exists()).toBe(true)
     expect(view.find('.home-status-strip').exists()).toBe(false)
 
     await view.find('.sync-button').trigger('click')
     await flushPromises()
     expect(view.find('.sync-note.error').exists()).toBe(false)
     expect(messages.value.at(-1)?.text ?? '').toContain('已更新 1 项行情')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('shows a neutral badge entry on initial failure, displays error and retries cleanly from the drawer', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges
+    .mockRejectedValueOnce(new Error('badges offline'))
+    .mockResolvedValueOnce(badgeOverview(shift(today, -5), 0))
+
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const pill = view.get('.home-badge-pill')
+    expect(pill.classes()).toEqual(expect.arrayContaining(['is-masked', 'is-unavailable']))
+    expect(pill.attributes('data-tier')).toBeUndefined()
+    expect(pill.text()).toBe('勋章')
+
+    await pill.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('.badge-status-strip.is-error[role="alert"]')?.textContent).toContain('勋章暂时无法读取')
+    expect(dialog.textContent).not.toContain('当前暂无勋章记录')
+
+    dialog.querySelector<HTMLButtonElement>('.badge-retry-btn')!.click()
+    await flushPromises()
+    expect(mocks.badges).toHaveBeenLastCalledWith(true)
+    expect(dialog.querySelector('.badge-status-strip')).toBeNull()
+    expect(dialog.textContent).toContain('已隐藏')
+    expect(dialog.textContent).not.toContain('A6')
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBeUndefined()
+
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="显示所有页面金额"]')!.click()
+    await flushPromises()
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBe('A6')
+    expect(dialog.textContent).toContain('A6')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('distinguishes empty success after retry from initial badge failure', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges
+    .mockRejectedValueOnce(new Error('badges offline'))
+    .mockResolvedValueOnce({ version: 1, startDate: start, badges: [] })
+
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await view.get('.home-badge-pill').trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('.badge-status-strip.is-error[role="alert"]')).not.toBeNull()
+
+    dialog.querySelector<HTMLButtonElement>('.badge-retry-btn')!.click()
+    await flushPromises()
+    expect(dialog.querySelector('.badge-status-strip')).toBeNull()
+    expect(dialog.textContent).toContain('当前暂无勋章记录')
+    expect(view.find('.home-badge-pill').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('marks cached badges as stale on refresh failure without leaking old tier on pill or closing drawer', async () => {
+  const start = shift(today, -30)
+  const badgesKey = 'lifeup.api.cache.v1:/api/ledger/badges'
+  localStorage.setItem(badgesKey, JSON.stringify({
+    at: Date.now() - 60_000,
+    data: badgeOverview(shift(today, -5), 0)
+  }))
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges
+    .mockRejectedValueOnce(new Error('badges offline'))
+    .mockRejectedValueOnce(new Error('still offline'))
+    .mockResolvedValueOnce(badgeOverview(shift(today, -5), 0))
+
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const pill = view.get('.home-badge-pill')
+    expect(pill.classes()).toEqual(expect.arrayContaining(['is-masked', 'is-unavailable']))
+    expect(pill.attributes('data-tier')).toBeUndefined()
+    expect(pill.text()).toBe('勋章')
+    expect(pill.find('.home-badge-status-dot').exists()).toBe(true)
+
+    await pill.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('.badge-status-strip.is-stale[role="status"]')?.textContent).toContain('未更新，显示上次记录')
+    expect(dialog.textContent).toContain('金额与等级已脱敏 · 上次记录')
+    expect(dialog.textContent).not.toContain('A6')
+
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="显示所有页面金额"]')!.click()
+    await flushPromises()
+    // Even when unmasked, pill remains neutral so stale A6 is not mistaken as latest.
+    expect(view.get('.home-badge-pill').classes()).toContain('is-unavailable')
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBeUndefined()
+    expect(view.get('.home-badge-pill').text()).toBe('勋章')
+    expect(dialog.textContent).toContain('当前显示上次记录，请重试更新')
+    expect(dialog.textContent).toContain('A6')
+
+    // Even if localStorage cache is cleared before another refresh failure, drawer stays open with stale warning.
+    localStorage.removeItem(badgesKey)
+    dialog.querySelector<HTMLButtonElement>('.badge-retry-btn')!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(dialog.querySelector('.badge-status-strip.is-stale[role="status"]')).not.toBeNull()
+    expect(dialog.textContent).toContain('A6')
+
+    dialog.querySelector<HTMLButtonElement>('.badge-retry-btn')!.click()
+    await flushPromises()
+    expect(dialog.querySelector('.badge-status-strip')).toBeNull()
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBe('A6')
+    expect(view.get('.home-badge-pill').text()).toBe('A6')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('shows neutral badge entry and error when cached empty badges fail to refresh', async () => {
+  const start = shift(today, -30)
+  localStorage.setItem('lifeup.api.cache.v1:/api/ledger/badges', JSON.stringify({
+    at: Date.now() - 60_000,
+    data: { version: 1, startDate: start, badges: [] }
+  }))
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.badges.mockRejectedValueOnce(new Error('badges offline'))
+
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const pill = view.get('.home-badge-pill')
+    expect(pill.classes()).toContain('is-unavailable')
+    await pill.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('.badge-status-strip.is-error[role="alert"]')?.textContent).toContain('勋章暂时无法读取')
+    expect(dialog.textContent).not.toContain('当前暂无勋章记录')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('ignores stale badge responses and errors during overlapping requests', async () => {
+  const start = shift(today, -30)
+  let rejectFirst!: (reason?: unknown) => void
+  let resolveSecond!: (value: ReturnType<typeof badgeOverview>) => void
+  let resolveThird!: (value: ReturnType<typeof badgeOverview>) => void
+  let rejectFourth!: (reason?: unknown) => void
+
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.quotes.mockResolvedValue({
+    updated: 0, fundSucceeded: 1, fundFailed: 0, goldSucceeded: 0, goldFailed: 0, stockSucceeded: 0, stockFailed: 0
+  })
+  mocks.badges
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject }))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveThird = resolve }))
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectFourth = reject }))
+
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    // Trigger quote refresh -> starts request 2 while request 1 is still pending.
+    await view.find('.sync-button').trigger('click')
+    await flushPromises()
+
+    resolveSecond(badgeOverview(shift(today, -5), 0))
+    await flushPromises()
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBe('A6')
+
+    // Late rejection from request 1 must not override fresh A6.
+    rejectFirst(new Error('late failure'))
+    await flushPromises()
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBe('A6')
+    expect(view.find('.home-badge-status-dot').exists()).toBe(false)
+
+    // Start request 3 (will resolve late with A6) and request 4 (fails first).
+    await view.find('.sync-button').trigger('click')
+    await flushPromises()
+    await view.find('.sync-button').trigger('click')
+    await flushPromises()
+
+    rejectFourth(new Error('latest failure'))
+    await flushPromises()
+    expect(view.get('.home-badge-pill').classes()).toContain('is-unavailable')
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBeUndefined()
+
+    // Late success from request 3 must not clear latest failure state.
+    resolveThird(badgeOverview(shift(today, -5), 0))
+    await flushPromises()
+    expect(view.get('.home-badge-pill').classes()).toContain('is-unavailable')
+    expect(view.get('.home-badge-pill').attributes('data-tier')).toBeUndefined()
+    expect(view.find('.home-badge-status-dot').exists()).toBe(true)
   } finally {
     view.unmount()
   }

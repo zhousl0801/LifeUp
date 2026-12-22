@@ -4,9 +4,9 @@ import { storeToRefs } from 'pinia'
 import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
 import BottomSheet from '../components/BottomSheet.vue'
-import BadgeCollection from '../components/BadgeCollection.vue'
 import CapitalActualCard from '../components/CapitalActualCard.vue'
 import CapitalAssumptionsSheet from '../components/CapitalAssumptionsSheet.vue'
+import CapitalForecastParams from '../components/CapitalForecastParams.vue'
 import CapitalProjectionChart from '../components/CapitalProjectionChart.vue'
 import CapitalYearlyTable from '../components/CapitalYearlyTable.vue'
 import FireHero from '../components/FireHero.vue'
@@ -309,15 +309,14 @@ function signedLabel(value: number | null | undefined): string {
 <template>
   <main class="page capital-page with-nav">
     <header class="capital-header">
-      <h1>FIRE</h1>
+      <h1 class="sr-only">FIRE</h1>
+      <GoalTabs class="capital-header-tabs" />
       <div class="capital-header-actions">
         <button type="button" class="header-action" aria-label="调整假设" :disabled="saving" @click="openAssumptions">
           <AppIcon name="settings" />
         </button>
       </div>
     </header>
-
-    <GoalTabs />
 
     <LoadingState v-if="isLoading && !display" variant="card" label="正在读取资本目标" />
 
@@ -332,13 +331,11 @@ function signedLabel(value: number | null | undefined): string {
         v-if="fire"
         :fire="fire"
         :current="display.current"
-        :projection="display.projection"
         :current-label="currentLabel"
         :amounts-masked="amountsMasked"
         :animate-updates="animateUpdates"
         :saving-mode="switchingMode === 'fire' ? null : switchingMode"
         @switch-mode="switchFireMode"
-        @open-assumptions="openAssumptions"
       />
       <section v-else class="hero">
         <div class="hero-top">
@@ -398,13 +395,6 @@ function signedLabel(value: number | null | undefined): string {
         <RouterLink to="/assets">去补录</RouterLink>
       </p>
 
-      <FireInsightsCard
-        v-if="fire?.insights"
-        :insights="fire.insights"
-        :expense-window-months="fire.expenseWindowMonths"
-        :amounts-masked="amountsMasked"
-      />
-
       <button v-if="targetAmount === null" type="button" class="set-goal" @click="openAssumptions">
         <span class="set-goal-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /></svg>
@@ -416,39 +406,6 @@ function signedLabel(value: number | null | undefined): string {
         <span class="set-goal-pulse" aria-hidden="true"></span>
       </button>
 
-      <template v-if="(activeFire?.status ?? display.projection.status) !== 'reached'">
-        <CapitalProjectionChart
-          :points="display.projection.points"
-          :target-amount="targetAmount"
-          :fire="fire"
-          :amounts-masked="amountsMasked"
-          :current-total="display.current.total"
-          :current-month="currentMonth"
-        />
-
-        <CapitalYearlyTable
-          :years="display.projection.years"
-          :is-fire-mode="isFireMode"
-          :eta-month="activeFire ? activeFire.etaMonth : display.projection.etaMonth"
-          :target-amount="targetAmount"
-          :amounts-masked="amountsMasked"
-        />
-      </template>
-
-      <section v-else class="capital-card reached-card">
-        <template v-if="fire && activeFire">
-          <h2>已达成 {{ fire.activeMode === 'lean' ? 'Lean FIRE' : '标准 FIRE' }}</h2>
-          <p>
-            当前被动月薪 {{ moneyLabel(fire.currentPassiveMonthlyCashflow) }}，已完全覆盖
-            {{ moneyLabel(activeFire.monthlyExpense) }}/月 的目标开销。
-          </p>
-        </template>
-        <template v-else>
-          <h2>目标已达成</h2>
-          <p>{{ amountsMasked ? '••••' : `¥${shortMoney(targetAmount ?? 0)}` }} 的目标已经完成。</p>
-        </template>
-      </section>
-
       <CapitalActualCard
         :actual="display.actualMonth"
         :is-fire-mode="isFireMode"
@@ -457,7 +414,56 @@ function signedLabel(value: number | null | undefined): string {
         @open-change="openMonthChange"
       />
 
-      <BadgeCollection />
+      <FireInsightsCard
+        v-if="fire?.insights"
+        :insights="fire.insights"
+        :expense-window-months="fire.expenseWindowMonths"
+        :amounts-masked="amountsMasked"
+      />
+
+      <section v-if="(activeFire?.status ?? display.projection.status) !== 'reached'" class="capital-card forecast-card">
+        <CapitalProjectionChart
+          embedded
+          :points="display.projection.points"
+          :target-amount="targetAmount"
+          :fire="fire"
+          :amounts-masked="amountsMasked"
+          :current-total="display.current.total"
+          :current-month="currentMonth"
+          :monthly-net-accumulation="fire ? display.projection.monthlyNetAccumulation : undefined"
+          :blended-annual-return-percent="fire ? display.projection.blendedAnnualReturnPercent : undefined"
+          :savings-rate-percent="fire ? fire.savingsRatePercent : undefined"
+        />
+
+        <CapitalYearlyTable
+          embedded
+          :years="display.projection.years"
+          :is-fire-mode="isFireMode"
+          :eta-month="activeFire ? activeFire.etaMonth : display.projection.etaMonth"
+          :target-amount="targetAmount"
+          :amounts-masked="amountsMasked"
+        />
+      </section>
+
+      <section v-else class="capital-card reached-card">
+        <template v-if="fire && activeFire">
+          <h2>已达成 {{ fire.activeMode === 'lean' ? 'Lean FIRE' : '标准 FIRE' }}</h2>
+          <p>
+            当前被动月薪 {{ moneyLabel(fire.currentPassiveMonthlyCashflow) }}，已完全覆盖
+            {{ moneyLabel(activeFire.monthlyExpense) }}/月 的目标开销。
+          </p>
+          <CapitalForecastParams
+            :amounts-masked="amountsMasked"
+            :monthly-net-accumulation="display.projection.monthlyNetAccumulation"
+            :blended-annual-return-percent="display.projection.blendedAnnualReturnPercent"
+            :savings-rate-percent="fire.savingsRatePercent"
+          />
+        </template>
+        <template v-else>
+          <h2>目标已达成</h2>
+          <p>{{ amountsMasked ? '••••' : `¥${shortMoney(targetAmount ?? 0)}` }} 的目标已经完成。</p>
+        </template>
+      </section>
 
       <CapitalAssumptionsSheet
         :open="sheetOpen"
@@ -528,26 +534,37 @@ function signedLabel(value: number | null | undefined): string {
 .capital-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   margin-bottom: 14px;
+}
+
+.sr-only {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.capital-header-tabs {
+  flex: 1;
+  min-width: 0;
 }
 
 .capital-header-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 8px;
 }
 
-.capital-header h1 {
-  margin: 0;
-  font-size: var(--text-title3);
-  font-weight: 700;
-  letter-spacing: -0.3px;
-}
-
 .header-action {
   display: grid;
+  flex: 0 0 auto;
   width: 44px;
   height: 44px;
   padding: 0;

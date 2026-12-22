@@ -351,7 +351,7 @@ onBeforeUnmount(() => {
       </template>
 
       <span class="glass-cursor" :class="{ 'is-bright': cursorBright }" aria-hidden="true"></span>
-      <span class="glass-label" :class="alignment" aria-hidden="true">{{ labelText }}</span>
+      <span v-if="!isFire || isReached" class="glass-label" :class="alignment" aria-hidden="true">{{ labelText }}</span>
       <span class="glass-goal" :class="{ 'is-reached': isReached }" aria-hidden="true"></span>
 
       <span
@@ -601,8 +601,14 @@ onBeforeUnmount(() => {
 }
 
 .glass.is-fire {
+  z-index: 5;
   height: 68px;
+  margin-top: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.glass.is-fire.is-reached {
+  margin-top: 26px;
 }
 
 .fire-star {
@@ -640,13 +646,14 @@ onBeforeUnmount(() => {
 
 .fire-pop {
   --popover-half: min(110px, 50%);
-  top: auto;
-  bottom: 66px;
+  top: 48px;
+  bottom: auto;
   left: clamp(var(--popover-half), var(--star-position), calc(100% - var(--popover-half)));
   z-index: 10;
   display: grid;
   gap: 5px;
   width: calc(var(--popover-half) * 2);
+  box-shadow: var(--shadow-float);
   white-space: normal;
 }
 

@@ -563,12 +563,16 @@ test('deleting a plan requires confirmation and sends the plan id', async () => 
   view.unmount()
 })
 
-test('plan header controls the same privacy preference as the ledger', async () => {
+test('plan header merges tabs with back, privacy and run controls', async () => {
   const pinia = createPinia()
   const view = mount(PlanView, { global: { plugins: [pinia] } })
   try {
     await flushPromises()
-    await view.get('.plan-header [aria-label="显示所有页面金额"]').trigger('click')
+    const header = view.get('.plan-header')
+    expect(header.find('.goal-tabs').exists()).toBe(true)
+    expect(header.find('[aria-label="返回"]').exists()).toBe(true)
+    expect(header.find('[aria-label="立即执行"]').exists()).toBe(true)
+    await header.get('[aria-label="显示所有页面金额"]').trigger('click')
     expect(useHomePreferencesStore(pinia).amountsMasked).toBe(false)
   } finally {
     view.unmount()

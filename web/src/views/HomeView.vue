@@ -72,8 +72,33 @@ let dayChangeSequence = 0
 let monthChangeSequence = 0
 const badgeOverview = ref<BadgeOverview | null>(readCachedSnapshot<BadgeOverview>('/api/ledger/badges') ?? null)
 const badgeSheetOpen = shallowRef(false)
+const badgeError = shallowRef('')
+const badgeLoading = shallowRef(false)
 let badgeSequence = 0
+const hasBadges = computed(() => (badgeOverview.value?.badges.length ?? 0) > 0)
 const highestBadge = computed(() => badgeOverview.value ? getHighestSystemBadge(badgeOverview.value.badges) : null)
+const showBadgePill = computed(() =>
+  !showSkeleton.value && Boolean(overview.value) && (hasBadges.value || Boolean(badgeError.value))
+)
+const badgePillNeutral = computed(() =>
+  amountsMasked.value || Boolean(badgeError.value) || !highestBadge.value
+)
+const badgePillClass = computed(() => {
+  if (badgeError.value) return amountsMasked.value ? ['is-masked', 'is-unavailable'] : 'is-unavailable'
+  if (amountsMasked.value) return 'is-masked'
+  return highestBadge.value ? `tier-${highestBadge.value.systemTier}` : 'is-unreached'
+})
+const badgePillLabel = computed(() => (badgePillNeutral.value ? '勋章' : highestBadge.value!.systemTier))
+const badgePillAriaLabel = computed(() => {
+  if (badgeError.value) {
+    return hasBadges.value
+      ? '资产勋章未更新，点击查看上次记录或重试'
+      : '资产勋章暂时无法读取，点击重试'
+  }
+  return amountsMasked.value || !highestBadge.value
+    ? '资产勋章，点击查看详情'
+    : `最高历史勋章 ${highestBadge.value.systemTier}，点击查看详情`
+})
 const quoteRefreshing = ref(false)
 const quoteError = ref('')
 
@@ -253,19 +278,25 @@ function invalidateOverviewDetails(): void {
   pendingTrendRange.value = null
   dayChangeLoading.value = false
   monthChangeLoading.value = false
+  badgeLoading.value = false
 }
 
 async function loadBadges(fresh = false): Promise<void> {
   const sequence = ++badgeSequence
+  badgeLoading.value = true
   try {
     const result = await fetchBadges(fresh)
     if (sequence === badgeSequence) {
       badgeOverview.value = result
+      badgeError.value = ''
     }
   } catch {
-    if (sequence === badgeSequence && !readCachedSnapshot('/api/ledger/badges')) {
-      badgeOverview.value = null
-      badgeSheetOpen.value = false
+    if (sequence === badgeSequence) {
+      badgeError.value = '勋章暂时无法读取，请稍后重试。'
+    }
+  } finally {
+    if (sequence === badgeSequence) {
+      badgeLoading.value = false
     }
   }
 }
@@ -290,6 +321,8 @@ async function loadLedger(refreshStaleOnly = false): Promise<void> {
     dayChange.value = null
     monthChange.value = null
     badgeOverview.value = null
+    badgeError.value = ''
+    badgeSheetOpen.value = false
     trendSelection.value = null
     if (active) await router.replace({ name: 'setup' })
     return
@@ -475,20 +508,21 @@ onBeforeUnmount(() => {
         <div class="hero-brand">
           <h1>总览</h1>
           <button
-            v-if="!showSkeleton && overview && highestBadge"
+            v-if="showBadgePill"
             type="button"
             class="home-badge-pill"
-            :class="amountsMasked ? 'is-masked' : `tier-${highestBadge.systemTier}`"
-            :data-tier="amountsMasked ? undefined : highestBadge.systemTier"
-            :aria-label="amountsMasked ? '资产勋章，点击查看详情' : `最高历史勋章 ${highestBadge.systemTier}，点击查看详情`"
+            :class="badgePillClass"
+            :data-tier="badgePillNeutral ? undefined : highestBadge?.systemTier"
+            :aria-label="badgePillAriaLabel"
             @click="badgeSheetOpen = true"
           >
             <BadgeSeal
-              :tier="highestBadge.systemTier"
-              :masked="amountsMasked"
+              :tier="badgePillNeutral ? 'legacy' : (highestBadge?.systemTier ?? 'legacy')"
+              :masked="badgePillNeutral"
               size="xs"
             />
-            <span class="home-badge-label">{{ amountsMasked ? '勋章' : highestBadge.systemTier }}</span>
+            <span class="home-badge-label">{{ badgePillLabel }}</span>
+            <span v-if="badgeError" class="home-badge-status-dot" aria-hidden="true" />
           </button>
         </div>
         <div class="hero-actions">
@@ -787,7 +821,10 @@ onBeforeUnmount(() => {
     <HomeBadgeSheet
       :open="badgeSheetOpen"
       :overview="badgeOverview"
+      :error="badgeError"
+      :loading="badgeLoading"
       @close="badgeSheetOpen = false"
+      @retry="loadBadges(true)"
     />
   </main>
 </template>
@@ -926,16 +963,28 @@ onBeforeUnmount(() => {
   --pill-border: color-mix(in srgb, var(--color-tint-rose-fg) 26%, transparent);
 }
 
-.home-badge-pill.is-masked {
+.home-badge-pill.is-masked,
+.home-badge-pill.is-unreached,
+.home-badge-pill.is-unavailable {
   --pill-fg: var(--color-hero-text-secondary);
   --pill-bg: var(--color-hero-chip);
   --pill-border: var(--color-hero-border);
 }
 
-.home-badge-pill.is-masked :deep(.badge-seal.is-masked) {
+.home-badge-pill.is-masked :deep(.badge-seal.is-masked),
+.home-badge-pill.is-unreached :deep(.badge-seal.is-masked),
+.home-badge-pill.is-unavailable :deep(.badge-seal.is-masked) {
   --seal-fg: var(--color-hero-text-secondary);
   --seal-bg: transparent;
   --seal-border: transparent;
+}
+
+.home-badge-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-tint-amber-fg);
+  flex-shrink: 0;
 }
 
 .hero-actions {

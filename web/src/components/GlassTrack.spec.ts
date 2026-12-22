@@ -230,6 +230,7 @@ it('keeps nearby FIRE stars interactive and prioritizes labels', async () => {
   ]
   const wrapper = mountTrack({ mode: 'fire', fireMilestones: milestones, amountsMasked: true })
   expect(wrapper.findAll('button.glass-star')).toHaveLength(4)
+  expect(wrapper.find('.glass-label').exists()).toBe(false)
   expect(wrapper.findAll('.glass-year').map((label) => label.text())).toEqual(['FIRE', '半退休', 'Coast', '应急垫'])
   const leanStar = wrapper.get('button[aria-label="Lean"]')
   const baristaStar = wrapper.get('button[aria-label="半退休"]')
