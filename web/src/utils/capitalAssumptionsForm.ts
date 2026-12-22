@@ -157,7 +157,7 @@ export function validateAssumptionsFields(
   }
 
   if (fields.safeWithdrawalRatePercent.trim() && parseSafeWithdrawalRate(fields.safeWithdrawalRatePercent) === null) {
-    errors.safeWithdrawalRatePercent = '安全提取率须为 1% 至 15%，最多两位小数。'
+    errors.safeWithdrawalRatePercent = '年提取率须为 1% 至 15%，最多两位小数。'
   }
 
   if (fields.coastTargetYear.trim() && parseCoastYear(fields.coastTargetYear) === null) {

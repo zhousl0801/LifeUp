@@ -31,16 +31,16 @@ public static class FireMilestoneBuilder
             && coastThreshold < active.TargetCapital)
         {
             milestones.Add(BuildMilestone("coast", "Coast", coastThreshold,
-                $"停止存钱也可在 {coast.TargetYear} 年自然自由", coast.Reached, coast.EtaMonth));
+                $"按当前收益与支出假设，停止存钱预计可在 {coast.TargetYear} 年达成", coast.Reached, coast.EtaMonth));
         }
 
         var baristaThreshold = Round(active.TargetCapital * 0.5m);
-        milestones.Add(BuildMilestone("barista", "半退休", baristaThreshold, "被动现金流覆盖一半开销",
+        milestones.Add(BuildMilestone("barista", "半退休", baristaThreshold, "可提取金额覆盖一半开销",
             current.Total >= baristaThreshold, FindProjectedMonth(baristaThreshold)));
 
         if (activeMode == "standard" && lean.TargetCapital > 0m && lean.TargetCapital < active.TargetCapital)
         {
-            milestones.Add(BuildMilestone("lean", "Lean", lean.TargetCapital, "被动现金流覆盖全部刚性支出",
+            milestones.Add(BuildMilestone("lean", "Lean", lean.TargetCapital, "可提取金额覆盖全部刚性支出",
                 current.Total >= lean.TargetCapital, lean.EtaMonth));
         }
 

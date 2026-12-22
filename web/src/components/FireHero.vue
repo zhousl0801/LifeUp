@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import Decimal from 'decimal.js'
+import { computed, shallowRef, useId } from 'vue'
 import type { CapitalCurrent, FireOverview, FireTrackMode } from '../types/capital'
 import { formatCapitalAmount, formatMonthLabel } from '../utils/capital'
 import AmountVisibilityButton from './AmountVisibilityButton.vue'
@@ -23,13 +24,15 @@ const trackModes = [
   { value: 'standard', label: '标准 FIRE' },
   { value: 'lean', label: 'Lean FIRE' }
 ] as const
+const withdrawalInfoOpen = shallowRef(false)
+const withdrawalInfoId = useId()
 const active = computed(() => props.fire[props.fire.activeMode])
 const modeLabel = computed(() => props.fire.activeMode === 'lean' ? 'Lean FIRE' : '标准 FIRE')
 const horizon = computed(() => {
   const { status, etaMonth, monthsRemaining } = active.value
   switch (status) {
     case 'reached':
-      return { title: '已达成 FIRE', note: '被动月薪已覆盖目标支出' }
+      return { title: '已达成 FIRE', note: '每月可提取已覆盖目标支出' }
     case 'noTarget':
       return { title: '待补充支出', note: '设置支出基准后开始测算' }
     case 'beyondHorizon':
@@ -51,9 +54,28 @@ const horizon = computed(() => {
   }
 })
 const coverageLabel = computed(() => props.current.coverageComplete ? '当前资产' : '已记录资产')
+const withdrawalRateText = computed(() => `${new Decimal(props.fire.safeWithdrawalRatePercent).toString()}%`)
+const withdrawalExplanation = computed(() => `按${coverageLabel.value} × 设定年提取率 ${withdrawalRateText.value} ÷ 12 估算，非实际收益。`)
 const targetLabel = computed(() => active.value.status === 'noTarget' ? '—' : money(active.value.targetCapital, true))
 const gapLabel = computed(() => active.value.status === 'noTarget' ? '待设基准' : money(active.value.monthlyCashflowGap))
-const trackSummary = computed(() => `${modeLabel.value} 轨道，自由度 ${active.value.progressPercent.toFixed(1)}%，${horizon.value.title}`)
+const progressNumber = computed(() => {
+  const rounded = new Decimal(active.value.progressPercent).toDecimalPlaces(1, Decimal.ROUND_HALF_UP)
+  if (active.value.status === 'reached') {
+    return rounded.toFixed(1)
+  }
+
+  if (rounded.gte(100)) {
+    return '<100'
+  }
+
+  const barista = props.fire.milestones.find((item) => item.key === 'barista')
+  if (barista && !barista.reached && rounded.eq(50)) {
+    return '<50'
+  }
+
+  return rounded.toFixed(1)
+})
+const trackSummary = computed(() => `${modeLabel.value} 轨道，自由度 ${progressNumber.value}%，${horizon.value.title}`)
 
 function money(value: number, compact = false): string {
   return formatCapitalAmount(value, props.amountsMasked, compact)
@@ -83,7 +105,7 @@ function money(value: number, compact = false): string {
     <div class="freedom">
       <div>
         <span class="micro">财务自由度</span>
-        <h2 class="freedom-value">{{ active.progressPercent.toFixed(1) }}<span>%</span></h2>
+        <h2 class="freedom-value">{{ progressNumber }}<span>%</span></h2>
       </div>
       <div class="horizon">
         <strong>{{ horizon.title }}</strong>
@@ -118,14 +140,37 @@ function money(value: number, compact = false): string {
       </div>
       <div class="summary-row">
         <div class="summary-cell">
-          <span>被动月薪</span>
+          <span class="summary-label-row">
+            <span>每月可提取</span>
+            <button
+              type="button"
+              class="info-button"
+              aria-label="每月可提取说明"
+              :aria-expanded="withdrawalInfoOpen"
+              :aria-controls="withdrawalInfoId"
+              @click="withdrawalInfoOpen = !withdrawalInfoOpen"
+              @keydown.esc.stop="withdrawalInfoOpen = false"
+            >
+              <span aria-hidden="true">ⓘ</span>
+            </button>
+          </span>
           <b class="fire-highlight">{{ money(fire.currentPassiveMonthlyCashflow) }}</b>
         </div>
         <div class="summary-cell is-right">
-          <span>月缺口</span>
+          <span>每月缺口</span>
           <b>{{ gapLabel }}</b>
         </div>
       </div>
+      <Transition name="collapse-reveal">
+        <p
+          v-if="withdrawalInfoOpen"
+          :id="withdrawalInfoId"
+          class="withdrawal-info-panel"
+          role="region"
+          aria-label="每月可提取说明"
+          @keydown.esc.stop="withdrawalInfoOpen = false"
+        >{{ withdrawalExplanation }}</p>
+      </Transition>
     </div>
   </section>
 </template>
@@ -261,6 +306,51 @@ function money(value: number, compact = false): string {
 .summary-cell span {
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
+}
+
+.summary-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.info-button {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-hero-text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1;
+  transition: color var(--motion-feedback) var(--ease-move);
+}
+
+.info-button::after {
+  position: absolute;
+  inset: -8px;
+  content: '';
+}
+
+.info-button[aria-expanded='true'],
+.info-button:hover {
+  color: var(--color-text-link);
+}
+
+.withdrawal-info-panel {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-hero-border);
+  color: var(--color-hero-text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
 }
 
 .summary-cell b {

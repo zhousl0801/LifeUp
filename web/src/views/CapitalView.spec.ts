@@ -428,14 +428,24 @@ test('renders streamlined FIRE hero, order of sections, merged header, and remov
   expect(hero.text()).toContain('还需 7 年 4 个月')
   expect(hero.text()).toContain('当前资产')
   expect(hero.text()).toContain('目标资产')
-  expect(hero.text()).toContain('被动月薪')
-  expect(hero.text()).toContain('月缺口')
-  expect(hero.text()).not.toContain('提取')
+  expect(hero.text()).toContain('每月可提取')
+  expect(hero.text()).toContain('每月缺口')
+  expect(hero.text()).not.toContain('提取率')
+  expect(hero.text()).not.toContain('被动月薪')
   expect(hero.text()).not.toContain('Coast')
   expect(hero.text()).not.toContain('已全覆盖')
   expect(hero.text()).not.toContain('综合储蓄率')
   expect(hero.text()).not.toContain('月均积累')
   expect(hero.text()).not.toContain('组合年化')
+
+  const infoButton = hero.get('button[aria-label="每月可提取说明"]')
+  expect(infoButton.attributes('aria-expanded')).toBe('false')
+  expect(hero.find('.withdrawal-info-panel').exists()).toBe(false)
+  await infoButton.trigger('click')
+  expect(infoButton.attributes('aria-expanded')).toBe('true')
+  expect(hero.get('.withdrawal-info-panel').text()).toBe('按当前资产 × 设定年提取率 4% ÷ 12 估算，非实际收益。')
+  await infoButton.trigger('keydown', { key: 'Escape' })
+  expect(hero.find('.withdrawal-info-panel').exists()).toBe(false)
 
   const html = view.html()
   expect(html.indexOf('本月实际')).toBeGreaterThan(html.indexOf('财务自由度'))
@@ -490,6 +500,8 @@ test('renders FIRE reached card without empty projection cards', async () => {
   }))
 
   expect(view.text()).toContain('已达成 标准 FIRE')
+  expect(view.text()).toContain('当前每月可提取')
+  expect(view.get('.fire-hero').text()).not.toContain('被动月薪')
   expect(view.get('.fire-hero').text()).not.toContain('已全覆盖')
   expect(view.get('.fire-hero').text()).toContain('¥0')
   expect(view.find('.chart-stub').exists()).toBe(false)
@@ -507,4 +519,80 @@ test('renders FIRE reached card without empty projection cards', async () => {
   expect(reachedCard.get('.params-grid').text()).toContain('4.2%')
   expect(reachedCard.get('.params-grid').text()).toContain('54.2%')
   view.unmount()
+})
+
+test('explains monthly withdrawal with exact rate precision, incomplete coverage wording and privacy masking', async () => {
+  const customRateFire = { ...fireFixture, safeWithdrawalRatePercent: 3.25 }
+  const view = await mountView(overview({
+    fire: customRateFire,
+    current: { ...overview().current, coverageComplete: false, note: '部分资产未录入或估值不足，按已记录资产推演。' }
+  }))
+
+  const hero = view.get('.fire-hero')
+  const infoButton = hero.get('button[aria-label="每月可提取说明"]')
+  await hero.get('button[aria-label="隐藏所有页面金额"]').trigger('click')
+  expect(hero.text()).toContain('••••')
+  await infoButton.trigger('click')
+  expect(hero.get('.withdrawal-info-panel').text()).toBe('按已记录资产 × 设定年提取率 3.25% ÷ 12 估算，非实际收益。')
+  expect(hero.get('.withdrawal-info-panel').text()).not.toContain('376,000')
+  expect(hero.get('.withdrawal-info-panel').text()).not.toContain('2,310')
+  view.unmount()
+})
+
+test('shows less-than bounds for rounded 100% and 50% when milestones are unreached while preserving raw progress', async () => {
+  const nearHundred = {
+    ...fireFixture,
+    standard: {
+      ...fireFixture.standard,
+      status: 'onTrack' as const,
+      progressPercent: 100
+    }
+  }
+  const nearHundredView = await mountView(overview({ fire: nearHundred }))
+  expect(nearHundredView.get('.freedom-value').text()).toBe('<100%')
+  expect(nearHundredView.findComponent({ name: 'GlassTrack' }).props('ariaSummary')).toContain('自由度 <100%')
+  expect(nearHundredView.findComponent({ name: 'GlassTrack' }).props('progressPercent')).toBe(100)
+  nearHundredView.unmount()
+
+  const reachedView = await mountView(overview({
+    fire: {
+      ...fireFixture,
+      standard: { ...fireFixture.standard, status: 'reached' as const, progressPercent: 100, monthlyCashflowGap: 0, etaMonth: null, monthsRemaining: 0 }
+    },
+    projection: { ...baseProjection, status: 'reached', points: [], years: [] }
+  }))
+  expect(reachedView.get('.freedom-value').text()).toBe('100.0%')
+  expect(reachedView.findComponent({ name: 'GlassTrack' }).props('ariaSummary')).toContain('自由度 100.0%')
+  reachedView.unmount()
+
+  const nearHalfUnreached = {
+    ...fireFixture,
+    standard: { ...fireFixture.standard, status: 'onTrack' as const, progressPercent: 49.96 },
+    milestones: fireFixture.milestones.map((item) => item.key === 'barista' ? { ...item, reached: false } : item)
+  }
+  const nearHalfView = await mountView(overview({ fire: nearHalfUnreached }))
+  expect(nearHalfView.get('.freedom-value').text()).toBe('<50%')
+  expect(nearHalfView.findComponent({ name: 'GlassTrack' }).props('ariaSummary')).toContain('自由度 <50%')
+  expect(nearHalfView.findComponent({ name: 'GlassTrack' }).props('progressPercent')).toBe(49.96)
+  nearHalfView.unmount()
+
+  const halfReached = {
+    ...fireFixture,
+    standard: { ...fireFixture.standard, status: 'onTrack' as const, progressPercent: 50 },
+    milestones: fireFixture.milestones.map((item) => item.key === 'barista' ? { ...item, reached: true } : item)
+  }
+  const halfReachedView = await mountView(overview({ fire: halfReached }))
+  expect(halfReachedView.get('.freedom-value').text()).toBe('50.0%')
+  expect(halfReachedView.findComponent({ name: 'GlassTrack' }).props('ariaSummary')).toContain('自由度 50.0%')
+  halfReachedView.unmount()
+
+  const halfWithoutBarista = {
+    ...fireFixture,
+    standard: { ...fireFixture.standard, status: 'onTrack' as const, progressPercent: 50 },
+    milestones: fireFixture.milestones.filter((item) => item.key !== 'barista')
+  }
+  const halfNoBaristaView = await mountView(overview({ fire: halfWithoutBarista }))
+  expect(halfNoBaristaView.get('.freedom-value').text()).toBe('50.0%')
+  expect(halfNoBaristaView.findComponent({ name: 'GlassTrack' }).props('ariaSummary')).toContain('自由度 50.0%')
+  halfNoBaristaView.unmount()
 })

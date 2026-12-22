@@ -2,6 +2,7 @@ import { fireFixture } from '../test/fireFixture'
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, test, vi } from 'vitest'
 import type { CapitalProjectionPoint } from '../types/capital'
+import { chartTheme } from '../utils/chartTheme'
 import CapitalProjectionChart from './CapitalProjectionChart.vue'
 
 const chart = vi.hoisted(() => ({
@@ -142,13 +143,19 @@ test('defaults to FIRE cashflow and highlights the first annual-expense crossove
   await flushPromises()
   expect(view.get('.card-title').text()).toBe('未来预测')
   expect(view.find('.forecast-tag').exists()).toBe(false)
-  expect(view.get('[aria-selected="true"]').text()).toBe('现金流')
+  expect(view.get('[aria-selected="true"]').text()).toBe('可提取金额')
+  expect(view.get('.capital-chart').attributes('aria-label')).toBe('FIRE 可提取金额预测图，比较每年可提取和预期年支出')
+  expect(view.get('.legend').text()).toContain('每年可提取')
+  expect(view.get('.legend').text()).toContain('预期年支出')
   const option = chart.setOption.mock.calls.at(-1)![0] as ChartOption & {
-    series: Array<{ markPoint?: { data: { coord: [string, number] }[] } }>
+    series: Array<{ lineStyle?: { color?: string }; markPoint?: { data: { coord: [string, number] }[] } }>
   }
-  expect(option.series.map((item) => item.name)).toEqual(['被动年现金流', '预期年支出'])
+  expect(option.series.map((item) => item.name)).toEqual(['每年可提取', '预期年支出'])
+  expect(option.series[0]!.lineStyle?.color).toBe(chartTheme().brand)
+  expect(option.series[1]!.lineStyle?.color).toBe(chartTheme().amber)
   expect(option.series[0]!.data).toEqual([27720, 60000, 73000, 74000])
   expect(option.series[0]!.markPoint?.data[0]?.coord).toEqual(['2027-01', 73000])
+  expect(option.tooltip.formatter([{ dataIndex: 0 }])).toContain('每年可提取')
   expect(option.tooltip.formatter([{ dataIndex: 0 }])).toContain('38.5%')
   expect(option.tooltip.formatter([{ dataIndex: 0 }])).not.toContain('27,720')
   view.unmount()

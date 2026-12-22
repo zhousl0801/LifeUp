@@ -22,18 +22,20 @@ const stageTones: Record<string, string> = {
 }
 
 const suggestionTones: Record<string, string> = {
-  支出杠杆: 'amber',
-  阶段捷径: 'emerald',
-  'Coast 捷径': 'sky',
-  收益试算: 'violet',
-  高储蓄率: 'emerald'
+  支出试算: 'amber',
+  'Lean 假设': 'emerald',
+  'Coast 假设': 'sky',
+  收益试算: 'violet'
 }
 
+const hasSuggestions = computed(() => props.insights.suggestions.length > 0)
 const primarySuggestion = computed(() => props.insights.suggestions[0] ?? null)
 const headlineText = computed(() => props.insights.headline.trim())
 const windowCaption = computed(() =>
   props.expenseWindowMonths > 0 ? `近 ${props.expenseWindowMonths} 月账单` : '基于当前假设'
 )
+const moreButtonLabel = computed(() => hasSuggestions.value ? '更多建议 ›' : '阶段详情 ›')
+const drawerTitle = computed(() => hasSuggestions.value ? '自由加速建议' : '阶段详情')
 const hasMoreDetails = computed(() => {
   if (primarySuggestion.value) {
     return Boolean(headlineText.value)
@@ -57,7 +59,7 @@ watch(hasMoreDetails, (value) => {
         type="button"
         class="more-btn"
         @click="sheetOpen = true"
-      >更多建议 ›</button>
+      >{{ moreButtonLabel }}</button>
     </header>
 
     <div v-if="primarySuggestion" class="primary-suggestion">
@@ -68,7 +70,7 @@ watch(hasMoreDetails, (value) => {
 
     <BottomSheet
       :open="sheetOpen"
-      title="自由加速建议"
+      :title="drawerTitle"
       :subtitle="windowCaption"
       @close="sheetOpen = false"
     >
@@ -79,7 +81,7 @@ watch(hasMoreDetails, (value) => {
         </div>
 
         <div v-if="insights.coveredCategories.length" class="covered">
-          <span class="caption">已覆盖：</span>
+          <span class="caption">估算可覆盖：</span>
           <span v-for="category in insights.coveredCategories" :key="category" class="badge" data-tone="emerald">{{ category }}</span>
         </div>
 

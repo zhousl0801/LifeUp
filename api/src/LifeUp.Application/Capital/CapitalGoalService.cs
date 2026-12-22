@@ -247,14 +247,23 @@ public sealed class CapitalGoalService
             - effective.MonthlyExpense.Value
             + effective.MonthlyProvidentDeposit.Value
             + (includesBonus ? effective.AnnualBonus.Value : 0m));
-        var note = isComplete ? null : change?.Notes.FirstOrDefault();
+        var notes = new List<string>();
+
+        if (change?.NetDeposit is null)
+        {
+            notes.Add(ResolveMissingNetDepositNote(change));
+        }
+        else if (change.ReconciliationDifference != 0m)
+        {
+            notes.Add("本月至今净存入已含核对差额。");
+        }
 
         if (includesBonus)
         {
-            note = string.IsNullOrEmpty(note)
-                ? "本月为年终奖发放月，差额可能来自到账时间。"
-                : $"{note} 本月为年终奖发放月，差额可能来自到账时间。";
+            notes.Add("全月预计已含年终奖。");
         }
+
+        var note = notes.Count > 0 ? string.Join(" ", notes) : null;
 
         return new CapitalActualMonthDto(
             today.ToString("yyyy-MM"),
@@ -265,6 +274,25 @@ public sealed class CapitalGoalService
             isComplete,
             note,
             actualExpense);
+    }
+
+    private static string ResolveMissingNetDepositNote(MonthChangeDto? change)
+    {
+        if (change is null)
+        {
+            return "本月暂无可比基线，暂无法计算净存入。";
+        }
+
+        if (!change.HasComparableData)
+        {
+            return change.Notes.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item))
+                ?? "本月暂无可比基线或估值依据不足，暂无法计算净存入。";
+        }
+
+        var hasCorrectionNote = change.Notes.Any(item => item.Contains("持仓核对", StringComparison.Ordinal));
+        return hasCorrectionNote
+            ? "本月资产范围有变或持仓核对依据不足，暂无法计算净存入。"
+            : "本月资产记录范围有变，暂无法计算净存入。";
     }
 
     private static decimal Round(decimal value)

@@ -22,8 +22,8 @@ export const fireFixture: FireOverview = {
   },
   milestones: [
     { key: 'emergency', label: '应急垫', thresholdAmount: 72000, progressPercent: 4, reached: true, date: '2024-08-01', description: '覆盖 1 年生活支出' },
-    { key: 'coast', label: 'Coast', thresholdAmount: 419400, progressPercent: 23.3, reached: true, date: '2025-11-01', description: '2051 年自然自由' },
-    { key: 'barista', label: '半退休', thresholdAmount: 900000, progressPercent: 50, reached: false, date: '2028-09-01', description: '被动现金流覆盖一半开销' }
+    { key: 'coast', label: 'Coast', thresholdAmount: 419400, progressPercent: 23.3, reached: true, date: '2025-11-01', description: '按当前收益与支出假设，停止存钱预计可在 2051 年达成' },
+    { key: 'barista', label: '半退休', thresholdAmount: 900000, progressPercent: 50, reached: false, date: '2028-09-01', description: '可提取金额覆盖一半开销' }
   ],
   categories: [
     { name: '房租', groupName: '固定', monthlyAverage: 2200, isDefaultLean: true, isLean: true, isExcluded: false },
@@ -31,8 +31,8 @@ export const fireFixture: FireOverview = {
   ],
   insights: {
     stage: '加速期',
-    headline: '被动月薪 ¥2,310，已覆盖房租。',
+    headline: '按当前假设，预计再过 1 年 10 个月达到半退休。',
     coveredCategories: ['房租'],
-    suggestions: [{ badge: '支出杠杆', text: '目标本金减少 ¥15 万，自由时间提前 9 个月。' }]
+    suggestions: [{ badge: '支出试算', text: '若每月少支出 ¥500（同时调低当前和退休目标支出），目标本金减少 ¥15 万，预计可提前 9 个月实现财务自由。' }]
   }
 }

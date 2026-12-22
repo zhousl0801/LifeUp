@@ -32,10 +32,13 @@ public sealed class FireMilestoneBuilderTests
         Assert.Equal(new FireMilestoneDto("emergency", "应急垫", 12_000m, 4m, true, "2026-03-01", "覆盖 1 年生活支出"), milestones[0]);
         Assert.Equal("2037-01-01", milestones[1].Date);
         Assert.Equal(33.3m, milestones[1].ProgressPercent);
+        Assert.Equal("按当前收益与支出假设，停止存钱预计可在 2051 年达成", milestones[1].Description);
         Assert.Equal(150_000m, milestones[2].ThresholdAmount);
         Assert.Equal("2043-07-01", milestones[2].Date);
+        Assert.Equal("可提取金额覆盖一半开销", milestones[2].Description);
         Assert.DoesNotContain(projection.Points, point => point.Month == "2043-07");
         Assert.Equal("2036-11-01", milestones[3].Date);
+        Assert.Equal("可提取金额覆盖全部刚性支出", milestones[3].Description);
     }
 
     [Fact]

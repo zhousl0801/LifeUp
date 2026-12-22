@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from 'vue'
 import type {
   CapitalEffectiveInputs,
   CapitalGoalSettings,
@@ -61,15 +61,21 @@ const leanCategories = shallowRef<string[] | null>(null)
 const excludedCategories = shallowRef<string[]>([])
 const swrPresets = [3, 3.5, 4, 5]
 const coastOffsets = [20, 25, 30]
+const targetGroupId = useId()
+const cashflowGroupId = useId()
+const growthGroupId = useId()
 const currentYear = computed(() => props.currentYear ?? Number(todayInBusinessTimeZone().slice(0, 4)))
 const firePreview = computed(() => props.preview?.fire ?? props.fire)
 const categories = computed(() => firePreview.value?.categories ?? [])
 const activeFire = computed(() => firePreview.value?.[firePreview.value.activeMode])
 const swrHint = computed(() => {
   const rate = parseSafeWithdrawalRate(fields.safeWithdrawalRatePercent)
-  if (rate === null) return '默认 4.0%，相当于 25 倍年支出'
+  if (rate === null) return '安全提取率默认 4.0%，相当于 25 倍年支出'
   return `相当于 ${Number((100 / rate).toFixed(2))} 倍年支出`
 })
+const monthlyExpenseHint = computed(() => goalMode.value === 'fire'
+  ? '用于推演每月净存入；无完整账单且未单独设置时，也用作标准退休月支出。'
+  : '用于推演每月净存入。')
 const hasHiddenErrors = computed(() => goalMode.value === 'fire'
   ? Boolean(errors.targetAmount)
   : Boolean(errors.safeWithdrawalRatePercent || errors.coastTargetYear
@@ -326,281 +332,303 @@ function clearTargetGoal(): void {
         <button type="button" :aria-pressed="goalMode === 'custom'" @click="goalMode = 'custom'">自定义目标</button>
       </div>
 
-      <template v-if="goalMode === 'fire'">
-        <div class="field">
-          <label class="field-control">
-            <span>安全提取率 (SWR)</span>
-            <span class="input-unit">
-              <input
-                v-model="fields.safeWithdrawalRatePercent"
-                aria-label="安全提取率"
-                :aria-invalid="Boolean(errors.safeWithdrawalRatePercent)"
-                inputmode="decimal" placeholder="4.0" autocomplete="off"
-              />
-              <i class="unit">%</i>
-            </span>
-          </label>
-          <div class="presets fire-presets">
-            <button
-              v-for="rate in swrPresets" :key="rate" type="button" class="preset"
-              :aria-pressed="(parseSafeWithdrawalRate(fields.safeWithdrawalRatePercent) ?? 4) === rate"
-              @click="fields.safeWithdrawalRatePercent = String(rate)"
-            >{{ rate }}%</button>
+      <section class="form-group" :aria-labelledby="targetGroupId">
+        <h3 :id="targetGroupId" class="group-title">{{ goalMode === 'fire' ? '退休目标' : '目标设定' }}</h3>
+
+        <template v-if="goalMode === 'fire'">
+          <div class="group-fields">
+            <div class="field">
+              <label class="field-control">
+                <span>年提取率</span>
+                <span class="input-unit">
+                  <input
+                    v-model="fields.safeWithdrawalRatePercent"
+                    aria-label="年提取率"
+                    :aria-invalid="Boolean(errors.safeWithdrawalRatePercent)"
+                    inputmode="decimal" placeholder="4.0" autocomplete="off"
+                  />
+                  <i class="unit">%</i>
+                </span>
+              </label>
+              <div class="presets fire-presets">
+                <button
+                  v-for="rate in swrPresets" :key="rate" type="button" class="preset"
+                  :aria-pressed="(parseSafeWithdrawalRate(fields.safeWithdrawalRatePercent) ?? 4) === rate"
+                  @click="fields.safeWithdrawalRatePercent = String(rate)"
+                >{{ rate }}%</button>
+              </div>
+              <small v-if="errors.safeWithdrawalRatePercent" class="field-error">{{ errors.safeWithdrawalRatePercent }}</small>
+              <small v-else class="hint">{{ swrHint }}</small>
+            </div>
+
+            <div class="field">
+              <label class="field-control">
+                <span>Coast 目标年份</span>
+                <span class="input-unit">
+                  <input
+                    v-model="fields.coastTargetYear"
+                    aria-label="Coast 目标年份"
+                    :aria-invalid="Boolean(errors.coastTargetYear)"
+                    inputmode="numeric" :placeholder="String(currentYear + 25)" autocomplete="off"
+                  />
+                  <i class="unit">年</i>
+                </span>
+              </label>
+              <div class="presets fire-presets">
+                <button
+                  v-for="offset in coastOffsets" :key="offset" type="button" class="preset"
+                  :aria-pressed="(Number(fields.coastTargetYear) || currentYear + 25) === currentYear + offset"
+                  @click="fields.coastTargetYear = String(currentYear + offset)"
+                >{{ offset }} 年后</button>
+              </div>
+              <small v-if="errors.coastTargetYear" class="field-error">{{ errors.coastTargetYear }}</small>
+            </div>
           </div>
-          <small v-if="errors.safeWithdrawalRatePercent" class="field-error">{{ errors.safeWithdrawalRatePercent }}</small>
-          <small v-else class="hint">{{ swrHint }}</small>
-        </div>
-        <div class="field">
-          <label class="field-control">
-            <span>Coast 目标年份</span>
-            <span class="input-unit">
-              <input
-                v-model="fields.coastTargetYear"
-                aria-label="Coast 目标年份"
-                :aria-invalid="Boolean(errors.coastTargetYear)"
-                inputmode="numeric" :placeholder="String(currentYear + 25)" autocomplete="off"
-              />
-              <i class="unit">年</i>
-            </span>
-          </label>
-          <div class="presets fire-presets">
+
+          <FireExpenseCalibration
+            :key="sessionKey"
+            v-model:standard-override="fields.fireMonthlyExpenseOverride"
+            v-model:lean-override="fields.leanMonthlyExpenseOverride"
+            :fire="firePreview"
+            :categories="categories"
+            :excluded-categories="excludedCategories"
+            :lean-categories="leanCategories"
+            :amounts-masked="Boolean(amountsMasked)"
+            :standard-error="errors.fireMonthlyExpenseOverride"
+            :lean-error="errors.leanMonthlyExpenseOverride"
+            @cycle="cycleCategory"
+            @reset="resetCategories"
+          />
+        </template>
+
+        <div v-else class="group-fields">
+          <div class="field full">
+            <label class="field-control">
+              <span>目标金额（万元）</span>
+              <span class="input-unit">
+                <input
+                  v-model="fields.targetAmount" :class="{ 'private-amount': amountsMasked }"
+                  aria-label="目标金额"
+                  inputmode="decimal"
+                  placeholder="例如 100"
+                  autocomplete="off"
+                />
+                <i class="unit">万元</i>
+              </span>
+            </label>
+            <small v-if="errors.targetAmount" class="field-error">{{ errors.targetAmount }}</small>
+            <small v-else class="hint">例如 100 表示 100 万。</small>
             <button
-              v-for="offset in coastOffsets" :key="offset" type="button" class="preset"
-              :aria-pressed="(Number(fields.coastTargetYear) || currentYear + 25) === currentYear + offset"
-              @click="fields.coastTargetYear = String(currentYear + offset)"
-            >{{ offset }} 年后</button>
+              v-if="settings.targetAmount !== null"
+              type="button"
+              class="clear-goal-link"
+              :disabled="saving"
+              @click="confirmClearGoal = true"
+            >取消当前目标</button>
           </div>
-          <small v-if="errors.coastTargetYear" class="field-error">{{ errors.coastTargetYear }}</small>
         </div>
+      </section>
 
-        <FireExpenseCalibration
-          :key="sessionKey"
-          v-model:standard-override="fields.fireMonthlyExpenseOverride"
-          v-model:lean-override="fields.leanMonthlyExpenseOverride"
-          :fire="firePreview"
-          :categories="categories"
-          :excluded-categories="excludedCategories"
-          :lean-categories="leanCategories"
-          :amounts-masked="Boolean(amountsMasked)"
-          :standard-error="errors.fireMonthlyExpenseOverride"
-          :lean-error="errors.leanMonthlyExpenseOverride"
-          @cycle="cycleCategory"
-          @reset="resetCategories"
-        />
-      </template>
+      <section class="form-group" :aria-labelledby="cashflowGroupId">
+        <h3 :id="cashflowGroupId" class="group-title">当前收支</h3>
 
-      <div v-else class="field full">
-        <label class="field-control">
-          <span>目标金额（万元）</span>
-          <span class="input-unit">
-            <input
-              v-model="fields.targetAmount" :class="{ 'private-amount': amountsMasked }"
-              aria-label="目标金额"
-              inputmode="decimal"
-              placeholder="例如 100"
-              autocomplete="off"
-            />
-            <i class="unit">万元</i>
-          </span>
-        </label>
-        <small v-if="errors.targetAmount" class="field-error">{{ errors.targetAmount }}</small>
-        <small v-else class="hint">例如 100 表示 100 万。</small>
-        <button
-          v-if="settings.targetAmount !== null"
-          type="button"
-          class="clear-goal-link"
-          :disabled="saving"
-          @click="confirmClearGoal = true"
-        >取消当前目标</button>
-      </div>
-
-      <div v-if="hasSalaryProfile" class="follow-banner">
-        <div>
-          <b>{{ followProfile ? '跟随工资档案' : '手动覆盖' }}</b>
-          <small>{{ followProfile ? '月收入、公积金和年终奖来自工资档案。' : '当前使用手填值，工资档案变化不会覆盖。' }}</small>
-        </div>
-        <button
-          type="button"
-          class="quick-fill"
-          @click.prevent="followProfile ? switchToManual() : switchToFollow()"
-        >{{ followProfile ? '改为手动' : '改用工资档案' }}</button>
-      </div>
-      <div v-else-if="settings.useSalaryProfile" class="follow-banner warning">
-        <div>
-          <b>工资档案已停用</b>
-          <small>请改为手动，或到「我的 → 个人信息」重新建立工资档案。</small>
-        </div>
-      </div>
-
-      <div v-if="followProfile" class="field">
-        <div class="field-control readonly-control">
-          <span>月收入</span>
-          <b>{{ money(effective.monthlyIncome.value) }}</b>
-          <small class="source-badge">工资档案</small>
-        </div>
-      </div>
-      <div v-else class="field">
-        <label class="field-control">
-          <span>月收入</span>
-          <input v-model="fields.monthlyIncome" :class="{ 'private-amount': amountsMasked }" aria-label="月收入" inputmode="decimal" placeholder="现金到账" autocomplete="off" />
-        </label>
-        <small v-if="errors.monthlyIncome" class="field-error">{{ errors.monthlyIncome }}</small>
-        <small v-else-if="!fields.monthlyIncome" class="hint">{{ amountHint(effective.monthlyIncome, amountsMasked) }}</small>
-        <button
-          v-if="suggestions.income !== null"
-          type="button"
-          class="quick-fill"
-          @click.prevent="applySuggestion('monthlyIncome', suggestions.income)"
-        >
-          用计划收入 {{ amountsMasked ? '••••' : formatMoney(suggestions.income) }}
-        </button>
-      </div>
-
-      <div class="field">
-        <label class="field-control">
-          <span>月支出</span>
-          <input v-model="fields.monthlyExpense" :class="{ 'private-amount': amountsMasked }" aria-label="月支出" inputmode="decimal" placeholder="日常支出" autocomplete="off" />
-        </label>
-        <small v-if="errors.monthlyExpense" class="field-error">{{ errors.monthlyExpense }}</small>
-        <small v-else-if="!fields.monthlyExpense" class="hint">{{ amountHint(effective.monthlyExpense, amountsMasked) }}</small>
-        <button
-          v-if="suggestions.expense !== null"
-          type="button"
-          class="quick-fill"
-          @click.prevent="applySuggestion('monthlyExpense', suggestions.expense)"
-        >
-          用账单预设 {{ amountsMasked ? '••••' : formatMoney(suggestions.expense) }}
-        </button>
-      </div>
-
-      <div v-if="followProfile" class="field">
-        <div class="field-control readonly-control">
-          <span>公积金月缴存</span>
-          <b>{{ money(effective.monthlyProvidentDeposit.value) }}</b>
-          <small class="source-badge">工资档案</small>
-        </div>
-      </div>
-      <div v-else class="field">
-        <label class="field-control">
-          <span>公积金月缴存</span>
-          <input
-            v-model="fields.monthlyProvidentDeposit" :class="{ 'private-amount': amountsMasked }"
-            aria-label="公积金月缴存"
-            inputmode="decimal"
-            placeholder="0"
-            autocomplete="off"
-          />
-        </label>
-        <small v-if="errors.monthlyProvidentDeposit" class="field-error">{{ errors.monthlyProvidentDeposit }}</small>
-        <small v-else-if="!fields.monthlyProvidentDeposit" class="hint">{{ amountHint(effective.monthlyProvidentDeposit, amountsMasked) }}</small>
-        <button
-          v-if="suggestions.providentDeposit !== null"
-          type="button"
-          class="quick-fill"
-          @click.prevent="applySuggestion('monthlyProvidentDeposit', suggestions.providentDeposit)"
-        >
-          用缴存设置 {{ amountsMasked ? '••••' : formatMoney(suggestions.providentDeposit) }}
-        </button>
-      </div>
-
-      <div v-if="followProfile" class="field">
-        <div class="field-control readonly-control">
-          <span>年终奖（到手）</span>
-          <b>{{ (effective.annualBonus?.value ?? 0) > 0 ? money(effective.annualBonus?.value ?? 0) : '未设置' }}</b>
-          <small class="source-badge">{{ effective.bonusPayoutMonth?.value ?? 1 }} 月到账</small>
-        </div>
-      </div>
-      <template v-else>
-        <div class="field">
-          <label class="field-control">
-            <span>年终奖（到手）</span>
-            <input v-model="fields.annualBonus" :class="{ 'private-amount': amountsMasked }" aria-label="年终奖到手" inputmode="decimal" placeholder="0" autocomplete="off" />
-          </label>
-          <small v-if="errors.annualBonus" class="field-error">{{ errors.annualBonus }}</small>
-          <small v-else class="hint">预测和年度表按发放月计入，不计入月净积累。</small>
-        </div>
-        <div class="field">
-          <label class="field-control">
-            <span>年终奖发放月</span>
-            <select v-model="fields.bonusPayoutMonth" aria-label="年终奖发放月">
-              <option v-for="month in 12" :key="month" :value="String(month)">{{ month }} 月</option>
-            </select>
-          </label>
-          <small v-if="errors.bonusPayoutMonth" class="field-error">{{ errors.bonusPayoutMonth }}</small>
-        </div>
-      </template>
-
-      <div class="field">
-        <label class="field-control">
-          <span>公积金年化</span>
-          <input
-            v-model="fields.providentAnnualReturnPercent"
-            aria-label="公积金年化"
-            inputmode="decimal"
-            placeholder="1.5"
-            autocomplete="off"
-          />
-        </label>
-        <small v-if="errors.providentAnnualReturnPercent" class="field-error">{{ errors.providentAnnualReturnPercent }}</small>
-        <small v-else-if="!fields.providentAnnualReturnPercent" class="hint">{{ percentHint(effective.providentAnnualReturnPercent) }}</small>
-      </div>
-
-      <div class="field">
-        <label class="field-control">
-          <span>收入年增长</span>
-          <input
-            v-model="fields.incomeGrowthPercent"
-            aria-label="收入年增长"
-            inputmode="decimal"
-            placeholder="0"
-            autocomplete="off"
-          />
-        </label>
-        <small v-if="errors.incomeGrowthPercent" class="field-error">{{ errors.incomeGrowthPercent }}</small>
-        <small v-else-if="!fields.incomeGrowthPercent" class="hint">{{ percentHint(effective.incomeGrowthPercent) }}</small>
-      </div>
-
-      <div class="field">
-        <label class="field-control">
-          <span>支出年增长</span>
-          <input
-            v-model="fields.expenseGrowthPercent"
-            aria-label="支出年增长"
-            inputmode="decimal"
-            placeholder="0"
-            autocomplete="off"
-          />
-        </label>
-        <small v-if="errors.expenseGrowthPercent" class="field-error">{{ errors.expenseGrowthPercent }}</small>
-        <small v-else-if="!fields.expenseGrowthPercent" class="hint">{{ percentHint(effective.expenseGrowthPercent) }}</small>
-      </div>
-
-      <div class="field full">
-        <label class="field-control">
-          <span>投资年化</span>
-          <input
-            v-model="fields.investmentAnnualReturnPercent"
-            aria-label="投资年化"
-            inputmode="decimal"
-            placeholder="例如 4.5"
-            autocomplete="off"
-          />
-        </label>
-        <small v-if="errors.investmentAnnualReturnPercent" class="field-error">{{ errors.investmentAnnualReturnPercent }}</small>
-        <small v-else-if="!fields.investmentAnnualReturnPercent" class="hint">{{ percentHint(effective.investmentAnnualReturnPercent) }}</small>
-        <div class="presets">
+        <div v-if="hasSalaryProfile" class="follow-banner">
+          <div>
+            <b>{{ followProfile ? '跟随工资档案' : '手动覆盖' }}</b>
+            <small>{{ followProfile ? '月收入、公积金和年终奖来自工资档案。' : '当前使用手填值，工资档案变化不会覆盖。' }}</small>
+          </div>
           <button
-            v-for="preset in investmentPresets"
-            :key="preset.value"
             type="button"
-            class="preset"
-            @click.prevent="applyPreset(preset.value)"
-          >
-            {{ preset.label }}
-          </button>
+            class="quick-fill"
+            @click.prevent="followProfile ? switchToManual() : switchToFollow()"
+          >{{ followProfile ? '改为手动' : '改用工资档案' }}</button>
         </div>
-        <small class="hint">历史年化参考，不代表未来收益；可手动修改</small>
-      </div>
+        <div v-else-if="settings.useSalaryProfile" class="follow-banner warning">
+          <div>
+            <b>工资档案已停用</b>
+            <small>请改为手动，或到「我的 → 个人信息」重新建立工资档案。</small>
+          </div>
+        </div>
+
+        <div class="group-fields">
+          <div v-if="followProfile" class="field">
+            <div class="field-control readonly-control">
+              <span>月收入</span>
+              <b>{{ money(effective.monthlyIncome.value) }}</b>
+              <small class="source-badge">工资档案</small>
+            </div>
+          </div>
+          <div v-else class="field">
+            <label class="field-control">
+              <span>月收入</span>
+              <input v-model="fields.monthlyIncome" :class="{ 'private-amount': amountsMasked }" aria-label="月收入" inputmode="decimal" placeholder="现金到账" autocomplete="off" />
+            </label>
+            <small v-if="errors.monthlyIncome" class="field-error">{{ errors.monthlyIncome }}</small>
+            <small v-else-if="!fields.monthlyIncome" class="hint">{{ amountHint(effective.monthlyIncome, amountsMasked) }}</small>
+            <button
+              v-if="suggestions.income !== null"
+              type="button"
+              class="quick-fill"
+              @click.prevent="applySuggestion('monthlyIncome', suggestions.income)"
+            >
+              用计划收入 {{ amountsMasked ? '••••' : formatMoney(suggestions.income) }}
+            </button>
+          </div>
+
+          <div class="field">
+            <label class="field-control">
+              <span>日常月支出</span>
+              <input v-model="fields.monthlyExpense" :class="{ 'private-amount': amountsMasked }" aria-label="日常月支出" inputmode="decimal" placeholder="用于推演净存入" autocomplete="off" />
+            </label>
+            <small v-if="errors.monthlyExpense" class="field-error">{{ errors.monthlyExpense }}</small>
+            <small v-else-if="!fields.monthlyExpense" class="hint">{{ amountHint(effective.monthlyExpense, amountsMasked) }}；{{ monthlyExpenseHint }}</small>
+            <small v-else class="hint">{{ monthlyExpenseHint }}</small>
+            <button
+              v-if="suggestions.expense !== null"
+              type="button"
+              class="quick-fill"
+              @click.prevent="applySuggestion('monthlyExpense', suggestions.expense)"
+            >
+              用账单预设 {{ amountsMasked ? '••••' : formatMoney(suggestions.expense) }}
+            </button>
+          </div>
+
+          <div v-if="followProfile" class="field">
+            <div class="field-control readonly-control">
+              <span>公积金月缴存</span>
+              <b>{{ money(effective.monthlyProvidentDeposit.value) }}</b>
+              <small class="source-badge">工资档案</small>
+            </div>
+          </div>
+          <div v-else class="field">
+            <label class="field-control">
+              <span>公积金月缴存</span>
+              <input
+                v-model="fields.monthlyProvidentDeposit" :class="{ 'private-amount': amountsMasked }"
+                aria-label="公积金月缴存"
+                inputmode="decimal"
+                placeholder="0"
+                autocomplete="off"
+              />
+            </label>
+            <small v-if="errors.monthlyProvidentDeposit" class="field-error">{{ errors.monthlyProvidentDeposit }}</small>
+            <small v-else-if="!fields.monthlyProvidentDeposit" class="hint">{{ amountHint(effective.monthlyProvidentDeposit, amountsMasked) }}</small>
+            <button
+              v-if="suggestions.providentDeposit !== null"
+              type="button"
+              class="quick-fill"
+              @click.prevent="applySuggestion('monthlyProvidentDeposit', suggestions.providentDeposit)"
+            >
+              用缴存设置 {{ amountsMasked ? '••••' : formatMoney(suggestions.providentDeposit) }}
+            </button>
+          </div>
+
+          <div v-if="followProfile" class="field">
+            <div class="field-control readonly-control">
+              <span>年终奖（到手）</span>
+              <b>{{ (effective.annualBonus?.value ?? 0) > 0 ? money(effective.annualBonus?.value ?? 0) : '未设置' }}</b>
+              <small class="source-badge">{{ effective.bonusPayoutMonth?.value ?? 1 }} 月到账</small>
+            </div>
+          </div>
+          <template v-else>
+            <div class="field">
+              <label class="field-control">
+                <span>年终奖（到手）</span>
+                <input v-model="fields.annualBonus" :class="{ 'private-amount': amountsMasked }" aria-label="年终奖到手" inputmode="decimal" placeholder="0" autocomplete="off" />
+              </label>
+              <small v-if="errors.annualBonus" class="field-error">{{ errors.annualBonus }}</small>
+              <small v-else class="hint">预测和年度表按发放月计入，不计入月净积累。</small>
+            </div>
+            <div class="field">
+              <label class="field-control">
+                <span>年终奖发放月</span>
+                <select v-model="fields.bonusPayoutMonth" aria-label="年终奖发放月">
+                  <option v-for="month in 12" :key="month" :value="String(month)">{{ month }} 月</option>
+                </select>
+              </label>
+              <small v-if="errors.bonusPayoutMonth" class="field-error">{{ errors.bonusPayoutMonth }}</small>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <section class="form-group" :aria-labelledby="growthGroupId">
+        <h3 :id="growthGroupId" class="group-title">增长与回报</h3>
+
+        <div class="group-fields">
+          <div class="field">
+            <label class="field-control">
+              <span>收入年增长率</span>
+              <input
+                v-model="fields.incomeGrowthPercent"
+                aria-label="收入年增长率"
+                inputmode="decimal"
+                placeholder="0"
+                autocomplete="off"
+              />
+            </label>
+            <small v-if="errors.incomeGrowthPercent" class="field-error">{{ errors.incomeGrowthPercent }}</small>
+            <small v-else-if="!fields.incomeGrowthPercent" class="hint">{{ percentHint(effective.incomeGrowthPercent) }}</small>
+          </div>
+
+          <div class="field">
+            <label class="field-control">
+              <span>支出年增长率</span>
+              <input
+                v-model="fields.expenseGrowthPercent"
+                aria-label="支出年增长率"
+                inputmode="decimal"
+                placeholder="0"
+                autocomplete="off"
+              />
+            </label>
+            <small v-if="errors.expenseGrowthPercent" class="field-error">{{ errors.expenseGrowthPercent }}</small>
+            <small v-else-if="!fields.expenseGrowthPercent" class="hint">{{ percentHint(effective.expenseGrowthPercent) }}</small>
+          </div>
+
+          <div class="field full">
+            <label class="field-control">
+              <span>投资年化收益率</span>
+              <input
+                v-model="fields.investmentAnnualReturnPercent"
+                aria-label="投资年化收益率"
+                inputmode="decimal"
+                placeholder="例如 4.5"
+                autocomplete="off"
+              />
+            </label>
+            <small v-if="errors.investmentAnnualReturnPercent" class="field-error">{{ errors.investmentAnnualReturnPercent }}</small>
+            <small v-else-if="!fields.investmentAnnualReturnPercent" class="hint">{{ percentHint(effective.investmentAnnualReturnPercent) }}</small>
+            <div class="presets">
+              <button
+                v-for="preset in investmentPresets"
+                :key="preset.value"
+                type="button"
+                class="preset"
+                @click.prevent="applyPreset(preset.value)"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+            <small class="hint">历史年化参考，不代表未来收益；可手动修改</small>
+          </div>
+
+          <div class="field">
+            <label class="field-control">
+              <span>公积金年化收益率</span>
+              <input
+                v-model="fields.providentAnnualReturnPercent"
+                aria-label="公积金年化收益率"
+                inputmode="decimal"
+                placeholder="1.5"
+                autocomplete="off"
+              />
+            </label>
+            <small v-if="errors.providentAnnualReturnPercent" class="field-error">{{ errors.providentAnnualReturnPercent }}</small>
+            <small v-else-if="!fields.providentAnnualReturnPercent" class="hint">{{ percentHint(effective.providentAnnualReturnPercent) }}</small>
+          </div>
+        </div>
+      </section>
 
       <div class="derived" :class="{ 'is-fire': goalMode === 'fire' }">
         <div v-if="goalMode === 'fire'">
@@ -674,8 +702,25 @@ function clearTargetGoal(): void {
   margin-top: var(--space-3);
 }
 
-.form > .field + .field {
-  margin-top: 0;
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.group-title {
+  margin: 4px 4px 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.group-fields {
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  background: var(--color-bg-surface);
 }
 
 .goal-mode {
@@ -719,14 +764,7 @@ function clearTargetGoal(): void {
   background: color-mix(in srgb, var(--color-brand) 4%, var(--color-bg-surface));
 }
 
-.form > .field:not(.field + *) {
-  border-top-left-radius: var(--radius-sheet);
-  border-top-right-radius: var(--radius-sheet);
-}
-
-.form > .field:not(:has(+ .field)) {
-  border-bottom-left-radius: var(--radius-sheet);
-  border-bottom-right-radius: var(--radius-sheet);
+.group-fields > .field:last-child {
   border-bottom: 0;
 }
 

@@ -125,7 +125,7 @@ describe('CapitalAssumptionsSheet', () => {
     const text = await bodySnapshot()
 
     expect(input('目标金额').value).toBe('100')
-    expect(input('投资年化').value).toBe('5')
+    expect(input('投资年化收益率').value).toBe('5')
     expect(text).toContain('最近均值 10,000.00')
   })
 
@@ -160,7 +160,7 @@ describe('CapitalAssumptionsSheet', () => {
     mountSheet()
     await bodySnapshot()
 
-    await setInput('投资年化', '101')
+    await setInput('投资年化收益率', '101')
     expect(await bodySnapshot()).toContain('百分比必须在 -100 到 100 之间')
   })
 
@@ -189,9 +189,13 @@ describe('CapitalAssumptionsSheet', () => {
     expect(emitted.monthlyIncome).toBeNull()
   })
 
-  it('groups related fields and defaults the target unit to 万元', async () => {
+  it('groups related fields into three expanded sections and adapts target section for custom mode', async () => {
     mountSheet()
     await bodySnapshot()
+
+    const titles = [...document.querySelectorAll('.group-title')]
+      .map((element) => element.textContent?.trim())
+    expect(titles).toEqual(['目标设定', '当前收支', '增长与回报'])
 
     const labels = [...document.querySelectorAll('.field-control > span:not(.input-unit)')]
       .map((element) => element.textContent?.trim())
@@ -199,14 +203,14 @@ describe('CapitalAssumptionsSheet', () => {
     expect(labels).toEqual([
       '目标金额（万元）',
       '月收入',
-      '月支出',
+      '日常月支出',
       '公积金月缴存',
       '年终奖（到手）',
       '年终奖发放月',
-      '公积金年化',
-      '收入年增长',
-      '支出年增长',
-      '投资年化'
+      '收入年增长率',
+      '支出年增长率',
+      '投资年化收益率',
+      '公积金年化收益率'
     ])
   })
 
@@ -300,7 +304,7 @@ describe('CapitalAssumptionsSheet', () => {
     await nextTick()
 
     expect(input('月收入').value).toBe('12000')
-    expect(input('月支出').value).toBe('7200')
+    expect(input('日常月支出').value).toBe('7200')
     expect(input('公积金月缴存').value).toBe('2000')
   })
 
@@ -323,11 +327,11 @@ describe('CapitalAssumptionsSheet', () => {
 
     findButton('纳指100').click()
     await nextTick()
-    expect(input('投资年化').value).toBe('13')
+    expect(input('投资年化收益率').value).toBe('13')
 
     findButton('标普500').click()
     await nextTick()
-    expect(input('投资年化').value).toBe('10')
+    expect(input('投资年化收益率').value).toBe('10')
   })
 
   it('does not emit a preview after the sheet closes', async () => {
@@ -395,8 +399,11 @@ describe('CapitalAssumptionsSheet', () => {
 it('cycles FIRE categories and preserves custom fields in the saved payload', async () => {
   const wrapper = mountSheet({ settings: { ...settings, goalMode: 'fire' }, fire: fireFixture })
   await bodySnapshot()
+  const titles = [...document.querySelectorAll('.group-title')]
+    .map((element) => element.textContent?.trim())
+  expect(titles).toEqual(['退休目标', '当前收支', '增长与回报'])
   expect(document.querySelector('[aria-label="标准退休月支出"]')).toBeNull()
-  findButton('支出分类校准').click()
+  findButton('退休月支出分类校准').click()
   await nextTick()
   findButton('房租').click()
   await nextTick()
@@ -420,18 +427,18 @@ it('validates FIRE inputs and preserves both drafts when previewing a mode switc
   })
   await bodySnapshot()
 
-  await setInput('安全提取率', '3.555')
+  await setInput('年提取率', '3.555')
   await setInput('Coast 目标年份', '2201')
-  findButton('支出分类校准').click()
+  findButton('退休月支出分类校准').click()
   await nextTick()
   await setInput('Lean 退休月支出', '-1')
   vi.advanceTimersByTime(300)
   expect(wrapper.emitted('preview')).toBeUndefined()
-  expect(await bodySnapshot()).toContain('安全提取率须为 1% 至 15%')
+  expect(await bodySnapshot()).toContain('年提取率须为 1% 至 15%')
   expect(await bodySnapshot()).toContain('Coast 目标年份须为 2025 至 2200 的整数')
   expect(await bodySnapshot()).toContain('Lean 退休月支出：金额必须不小于零')
 
-  await setInput('安全提取率', '1')
+  await setInput('年提取率', '1')
   await setInput('Coast 目标年份', '2200')
   await setInput('Lean 退休月支出', '0')
   findButton('自定义目标').click()
@@ -444,7 +451,34 @@ it('validates FIRE inputs and preserves both drafts when previewing a mode switc
   })
   findButton('FIRE 模式').click()
   await nextTick()
-  expect(input('安全提取率').value).toBe('1')
+  expect(input('年提取率').value).toBe('1')
   document.querySelector<HTMLButtonElement>('.sheet-close')!.click()
   expect(await bodySnapshot()).toContain('放弃修改？')
+})
+
+it('describes monthly expense usage accurately for custom and FIRE modes', async () => {
+  mountSheet({
+    settings: { ...settings, goalMode: 'custom', monthlyExpense: null },
+    effective: { ...effective, monthlyExpense: { value: 0, source: 'default' } }
+  })
+  const customEmptyText = await bodySnapshot()
+  expect(customEmptyText).toContain('暂无历史，按 0；用于推演每月净存入。')
+  expect(customEmptyText).not.toContain('仅用于推演每月净存入')
+  expect(customEmptyText).not.toContain('退休')
+
+  await setInput('日常月支出', '3200')
+  const customFilledText = await bodySnapshot()
+  expect(customFilledText).toContain('用于推演每月净存入。')
+  expect(customFilledText).not.toContain('仅用于推演每月净存入')
+  expect(customFilledText).not.toContain('退休')
+
+  findButton('FIRE 模式').click()
+  const fireFilledText = await bodySnapshot()
+  expect(fireFilledText).toContain('用于推演每月净存入；无完整账单且未单独设置时，也用作标准退休月支出。')
+  expect(fireFilledText).not.toContain('仅用于推演每月净存入')
+
+  await setInput('日常月支出', '')
+  const fireEmptyText = await bodySnapshot()
+  expect(fireEmptyText).toContain('暂无历史，按 0；用于推演每月净存入；无完整账单且未单独设置时，也用作标准退休月支出。')
+  expect(fireEmptyText).not.toContain('仅用于推演每月净存入')
 })

@@ -94,7 +94,7 @@ function signed(value: number): string {
               <span>公积金缴存 <b>{{ amount(row.providentDeposit) }}</b></span>
               <span>投资收益 <b>{{ amount(row.return) }}</b></span>
               <template v-if="isFireMode && row.passiveMonthlyCashflow != null">
-                <span>年末被动月薪 <b>{{ amountsMasked ? '••••' : `¥${formatMoney(row.passiveMonthlyCashflow)}/月` }}</b></span>
+                <span>年末每月可提取 <b>{{ amountsMasked ? '••••' : `¥${formatMoney(row.passiveMonthlyCashflow)}/月` }}</b></span>
                 <span v-if="row.freedomPercent != null">自由度 <b>{{ row.freedomPercent.toFixed(1) }}%</b></span>
               </template>
               <span class="detail-note">净储蓄含年终奖</span>

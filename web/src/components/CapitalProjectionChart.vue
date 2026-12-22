@@ -36,7 +36,7 @@ const view = computed(() => {
   return requested === undefined || (requested === 'cashflow' && !fireMode.value) ? defaultView.value : requested
 })
 const tabs = computed<{ value: CapitalChartView; label: string }[]>(() => [
-  ...(fireMode.value ? [{ value: 'cashflow' as const, label: '现金流' }] : []),
+  ...(fireMode.value ? [{ value: 'cashflow' as const, label: '可提取金额' }] : []),
   { value: 'capital', label: fireMode.value ? '资产曲线' : '资本曲线' },
   { value: 'monthly', label: '每月积累' }
 ])
@@ -50,7 +50,7 @@ const { ready: chipPillReady, animated: chipPillAnimated, indicatorStyle: chipPi
 )
 const summary = computed(() => monthlySummary(props.points))
 const labels: Record<CapitalChartView, string> = {
-  cashflow: 'FIRE 现金流预测图，比较被动年现金流和预期年支出',
+  cashflow: 'FIRE 可提取金额预测图，比较每年可提取和预期年支出',
   capital: '资本积累预测图，展示净积累、投资收益和目标线',
   monthly: '每月积累预测图，展示净积累和投资收益'
 }
@@ -132,7 +132,7 @@ const { failed, retry } = useEChart(container, buildOption, {
 
     <div class="legend">
       <template v-if="view === 'cashflow'">
-        <span><i class="passive"></i>被动年现金流</span>
+        <span><i class="passive"></i>每年可提取</span>
         <span><i class="expense"></i>预期年支出</span>
       </template>
       <template v-else>
@@ -315,13 +315,13 @@ const { failed, retry } = useEChart(container, buildOption, {
   width: 16px;
   height: 0;
   border: 0;
-  border-top: 2px solid var(--color-tint-emerald-fg);
+  border-top: 2px solid var(--color-hero-line);
   border-radius: 0;
   background: transparent;
 }
 
 .legend i.expense {
-  border-top: 2px dashed var(--color-tint-amber-fg);
+  border-top: 2px dashed var(--color-chart-receivable);
 }
 
 .capital-card,

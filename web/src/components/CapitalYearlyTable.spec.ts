@@ -85,7 +85,7 @@ test('shows FIRE cashflow and freedom in expanded years and masks only the amoun
   })
   await view.get('.table-toggle').trigger('click')
   await view.get('.row-main').trigger('click')
-  expect(view.get('.details').text()).toContain('年末被动月薪 ••••')
+  expect(view.get('.details').text()).toContain('年末每月可提取 ••••')
   expect(view.get('.details').text()).toContain('38.3%')
   expect(view.text()).not.toContain('2,300.00')
 })

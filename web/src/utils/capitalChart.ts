@@ -183,12 +183,12 @@ export function buildCashflowChartOption(
           ? `${(annualCashflow / annualExpense * 100).toFixed(1)}%`
           : '—'
 
-        return `${formatMonthLabel(month)}<br/>被动年现金流 ${frequency(annualCashflow)}<br/>预期年支出 ${frequency(annualExpense)}<br/>自由度 ${freedom}`
+        return `${formatMonthLabel(month)}<br/>每年可提取 ${frequency(annualCashflow)}<br/>预期年支出 ${frequency(annualExpense)}<br/>自由度 ${freedom}`
       }
     },
     series: [
       {
-        name: '被动年现金流',
+        name: '每年可提取',
         type: 'line',
         smooth: true,
         symbol: 'none',

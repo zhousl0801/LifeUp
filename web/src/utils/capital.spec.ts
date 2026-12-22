@@ -117,5 +117,11 @@ describe('maskInsightAmounts', () => {
     const text = '餐饮 ¥1,234.56，目标 ¥15 万，年化 4%，2034 年 3 月达成。'
     expect(maskInsightAmounts(text, true)).toBe('餐饮 ••••，目标 ••••，年化 4%，2034 年 3 月达成。')
     expect(maskInsightAmounts(text, false)).toBe(text)
+
+    const trial = '若当前月支出减至 ¥0（少 ¥200）且退休目标月支出减少 ¥500，目标本金减少 ¥5,000 元，预计可提前 8 个月实现财务自由。'
+    expect(maskInsightAmounts(trial, true)).toBe('若当前月支出减至 ••••（少 ••••）且退休目标月支出减少 ••••，目标本金减少 ••••，预计可提前 8 个月实现财务自由。')
+
+    const lean = '若按 Lean 支出假设（¥2,000/月），预计 2031 年 1 月达成。'
+    expect(maskInsightAmounts(lean, true)).toBe('若按 Lean 支出假设（••••/月），预计 2031 年 1 月达成。')
   })
 })

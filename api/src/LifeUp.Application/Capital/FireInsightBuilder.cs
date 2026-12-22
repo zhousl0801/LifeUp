@@ -24,22 +24,36 @@ public static class FireInsightBuilder
             return new FireInsightsDto("待设定", "补充月支出或记账满 1 个完整月后，即可为你测算专属 FIRE 路线。", [], []);
         }
 
-        var progress = active.ProgressPercent;
-        var covered = progress is >= 25m and < 80m
+        var isReached = active.Status == CapitalProjectionStatus.Reached;
+        var exactProgress = active.TargetCapital > 0m
+            ? current.Total / active.TargetCapital * 100m
+            : 0m;
+        var covered = !isReached && exactProgress is >= 25m and < 80m
             ? MatchCategories(categories, passiveMonthlyCashflow)
             : [];
-        var coverage = covered.Count > 0 ? $"，已覆盖「{string.Join(" + ", covered)}」开销" : string.Empty;
         var barista = milestones.FirstOrDefault(item => item.Key == "barista");
-        var (stage, headline) = progress switch
+        var withdrawalRate = input.SafeWithdrawalRatePercent ?? DefaultSafeWithdrawalRatePercent;
+        var dailyWithdrawal = Round(current.Total * withdrawalRate / 100m / 365m);
+        string stage;
+        string headline;
+        if (isReached)
         {
-            < 10m => ("起步期", $"当前资产可支撑 {Round1(current.Total / active.MonthlyExpense).ToString("F1", CultureInfo.InvariantCulture)} 个月的应急生活支出。"),
-            < 25m => ("筑基期", $"每天的被动收入约 {Money(Round(current.Total * (input.SafeWithdrawalRatePercent ?? DefaultSafeWithdrawalRatePercent) / 100m / 365m))}，积累的本金正开始产生复利。"),
-            < 50m => ("加速期", $"当前每月被动现金流约 {Money(passiveMonthlyCashflow)}{coverage}。{DescribeBarista(input.AsOfDate, barista)}"),
-            < 80m => ("半自由期", $"你已跨过半退休线，被动现金流可覆盖 {progress.ToString("0.#", CultureInfo.InvariantCulture)}% 的目标开销{coverage}。"),
-            < 100m => ("冲刺期", $"{DescribeRemaining(active.MonthsRemaining)}留意资产回撤，保持积累节奏。"),
-            _ => ("已自由", "恭喜达成 FIRE！你的被动现金流已能覆盖全部目标开销。")
-        };
-        var suggestions = BuildSuggestions(calculator, input, activeMode, active, standard, lean, coast, savingsRatePercent)
+            stage = "已自由";
+            headline = "按当前提取率估算已覆盖全部目标开销，建议定期复核支出变化与提取率假设。";
+        }
+        else
+        {
+            (stage, headline) = exactProgress switch
+            {
+                < 10m => ("起步期", $"当前资产可支撑 {Round1(current.Total / active.MonthlyExpense).ToString("F1", CultureInfo.InvariantCulture)} 个月的目标生活支出。"),
+                < 25m => ("筑基期", $"按当前提取率估算，每日约可提取 {Money(dailyWithdrawal)}（非实际收益）。"),
+                < 50m => ("加速期", DescribeBarista(input.AsOfDate, barista)),
+                50m => ("半自由期", "已达到半退休线，按当前提取率估算已覆盖半数目标开销。"),
+                < 80m => ("半自由期", "已跨过半退休线，按当前提取率估算已超过半数目标开销。"),
+                _ => ("冲刺期", "已进入冲刺阶段，留意资产回撤与支出波动，保持积累节奏。")
+            };
+        }
+        var suggestions = BuildSuggestions(calculator, input, activeMode, active, standard, lean, coast)
             .Take(3).ToList();
         return new FireInsightsDto(stage, headline, covered, suggestions);
     }
@@ -79,71 +93,147 @@ public static class FireInsightBuilder
         FireModeDto active,
         FireModeDto standard,
         FireModeDto lean,
-        CoastFireDto coast,
-        decimal savingsRatePercent)
+        CoastFireDto coast)
     {
-        var reached = active.Status == CapitalProjectionStatus.Reached;
-        var delta = active.MonthlyExpense < 2_000m ? 200m : 500m;
-        if (!reached && active.MonthlyExpense > delta)
+        if (active.Status == CapitalProjectionStatus.Reached)
         {
-            var reduced = calculator.CalculateFire(input with
-            {
-                MonthlyExpense = Math.Max(0m, input.MonthlyExpense - delta),
-                FireMonthlyExpense = active.MonthlyExpense - delta
-            });
-            var targetReduction = active.TargetCapital - (reduced.TargetAmount ?? 0m);
-            var saved = active.MonthsRemaining - reduced.MonthsRemaining;
-            if (saved is >= 1 || targetReduction > 0m)
-            {
-                var timing = saved is >= 1 ? $"，自由时间提前 {Duration(saved.Value)}" : string.Empty;
-                yield return new FireSuggestionDto("支出杠杆",
-                    $"月支出减少 {Money(delta)}，FIRE 目标本金减少 ¥{CapitalMilestoneBuilder.FormatThreshold(targetReduction)}{timing}。");
-            }
+            yield break;
+        }
+
+        var expenseSuggestion = BuildExpenseSuggestion(calculator, input, active);
+        if (expenseSuggestion is not null)
+        {
+            yield return expenseSuggestion;
         }
 
         var leanSavings = standard.MonthsRemaining - lean.MonthsRemaining;
-        if (activeMode == "standard" && lean.Status == CapitalProjectionStatus.OnTrack
+        if (activeMode == "standard"
+            && lean.Status == CapitalProjectionStatus.OnTrack
+            && lean.EtaMonth is not null
             && (standard.MonthsRemaining is null || leanSavings is >= 1))
         {
-            var timing = leanSavings is >= 1 ? $"，可提前 {Duration(leanSavings.Value)}" : string.Empty;
-            yield return new FireSuggestionDto("阶段捷径",
-                $"可先以 Lean FIRE（{Money(lean.MonthlyExpense)}/月）为阶段目标，预计 {FormatMonth(lean.EtaMonth)}达成{timing}。");
+            var timing = standard.MonthsRemaining is not null && leanSavings is >= 1
+                ? $"，较标准路线提前 {Duration(leanSavings.Value)}"
+                : string.Empty;
+            yield return new FireSuggestionDto(
+                "Lean 假设",
+                $"若按 Lean 支出假设（{Money(lean.MonthlyExpense)}/月），预计 {FormatMonth(lean.EtaMonth)}达成{timing}。");
         }
 
-        if (coast.Achievable && !coast.Reached && coast.EtaMonth is not null
+        if (coast.Achievable
+            && !coast.Reached
+            && coast.EtaMonth is not null
             && (active.MonthsRemaining is null || active.MonthsRemaining - coast.MonthsRemaining is >= 6))
         {
-            yield return new FireSuggestionDto("Coast 捷径",
-                $"预计 {FormatMonth(coast.EtaMonth)}达成 Coast FIRE，届时停止额外储蓄也能在 {coast.TargetYear} 年自然自由。");
+            yield return new FireSuggestionDto(
+                "Coast 假设",
+                $"按当前收益率与支出假设，预计 {FormatMonth(coast.EtaMonth)}达成 Coast FIRE，届时若停止追加储蓄，预计可在 {coast.TargetYear} 年达成。");
         }
 
-        if (!reached)
+        var returnSuggestion = BuildReturnSuggestion(calculator, input, active);
+        if (returnSuggestion is not null)
         {
-            var hypotheticalFourPercent = input.Investment <= 0m || input.InvestmentAnnualReturnPercent == 0m;
-            var trial = input.Investment <= 0m
-                ? calculator.CalculateFireWithPortfolioReturn(input, 4m)
-                : calculator.CalculateFire(input with
-                {
-                    InvestmentAnnualReturnPercent = hypotheticalFourPercent ? 4m : input.InvestmentAnnualReturnPercent + 1m
-                });
-            var saved = active.MonthsRemaining - trial.MonthsRemaining;
-            if (saved is >= 1)
+            yield return returnSuggestion;
+        }
+    }
+
+    private static FireSuggestionDto? BuildExpenseSuggestion(
+        CapitalProjectionCalculator calculator,
+        CapitalProjectionInput input,
+        FireModeDto active)
+    {
+        var delta = active.MonthlyExpense < 2_000m ? 200m : 500m;
+
+        if (active.MonthlyExpense <= delta)
+        {
+            return null;
+        }
+
+        // 日常月支出扣减受 0 下限约束，与退休目标支出降幅不一致时须显式说明前提。
+        var reducedMonthlyExpense = Math.Max(0m, input.MonthlyExpense - delta);
+        var actualDailyReduction = input.MonthlyExpense - reducedMonthlyExpense;
+        var reduced = calculator.CalculateFire(input with
+        {
+            MonthlyExpense = reducedMonthlyExpense,
+            FireMonthlyExpense = active.MonthlyExpense - delta
+        });
+        var targetReduction = active.TargetCapital - (reduced.TargetAmount ?? 0m);
+        var saved = active.MonthsRemaining - reduced.MonthsRemaining;
+        var newlyReachable = active.MonthsRemaining is null
+            && (reduced.Status == CapitalProjectionStatus.Reached
+                || (reduced.Status == CapitalProjectionStatus.OnTrack && reduced.EtaMonth is not null));
+
+        if (saved is not >= 1 && !newlyReachable && targetReduction <= 0m)
+        {
+            return null;
+        }
+
+        string premise;
+        if (actualDailyReduction == delta)
+        {
+            premise = $"若每月少支出 {Money(delta)}（同时调低当前和退休目标支出）";
+        }
+        else if (actualDailyReduction > 0m)
+        {
+            premise = $"若当前月支出减至 ¥0（少 {Money(actualDailyReduction)}）且退休目标月支出减少 {Money(delta)}";
+        }
+        else
+        {
+            premise = $"若当前月支出保持 ¥0 且退休目标月支出减少 {Money(delta)}";
+        }
+        var targetClause = targetReduction > 0m
+            ? $"，目标本金减少 ¥{CapitalMilestoneBuilder.FormatThreshold(targetReduction)}"
+            : string.Empty;
+
+        if (saved is >= 1)
+        {
+            return new FireSuggestionDto("支出试算", $"{premise}{targetClause}，预计可提前 {Duration(saved.Value)}实现财务自由。");
+        }
+
+        if (newlyReachable)
+        {
+            var reachableClause = reduced.Status == CapitalProjectionStatus.Reached
+                ? "，按当前假设可直接覆盖目标支出"
+                : $"，按当前假设预计 {FormatMonth(reduced.EtaMonth)}达成财务自由";
+            return new FireSuggestionDto("支出试算", $"{premise}{targetClause}{reachableClause}。");
+        }
+
+        return new FireSuggestionDto("支出试算", $"{premise}{targetClause}。");
+    }
+
+    private static FireSuggestionDto? BuildReturnSuggestion(
+        CapitalProjectionCalculator calculator,
+        CapitalProjectionInput input,
+        FireModeDto active)
+    {
+        var hypotheticalFourPercent = input.Investment <= 0m || input.InvestmentAnnualReturnPercent == 0m;
+        var trial = input.Investment <= 0m
+            ? calculator.CalculateFireWithPortfolioReturn(input, 4m)
+            : calculator.CalculateFire(input with
             {
-                var assumption = hypotheticalFourPercent ? "投资年化按 4% 试算" : "投资年化提高 1 个百分点试算";
-                if (input.Investment <= 0m)
-                {
-                    assumption = "组合年化按 4% 试算";
-                }
+                InvestmentAnnualReturnPercent = hypotheticalFourPercent ? 4m : input.InvestmentAnnualReturnPercent + 1m
+            });
+        var assumption = input.Investment <= 0m
+            ? "若组合年化按 4% 假设试算"
+            : hypotheticalFourPercent
+                ? "若投资年化按 4% 假设试算"
+                : $"若投资年化按 {FormatRate(input.InvestmentAnnualReturnPercent + 1m)} 假设试算（较当前 +1 个百分点）";
 
-                yield return new FireSuggestionDto("收益试算", $"{assumption}，自由时间可提前 {Duration(saved.Value)}。");
-            }
-        }
-
-        if (savingsRatePercent >= 50m)
+        if (active.MonthsRemaining is int baseMonths
+            && trial.MonthsRemaining is int trialMonths
+            && baseMonths - trialMonths >= 1)
         {
-            yield return new FireSuggestionDto("高储蓄率",
-                $"你的综合储蓄率已达 {savingsRatePercent.ToString("0.#", CultureInfo.InvariantCulture)}%，持续积累正在缩小现金流缺口。");
+            return new FireSuggestionDto("收益试算", $"{assumption}，预计可提前 {Duration(baseMonths - trialMonths)}实现财务自由。");
         }
+
+        if (active.MonthsRemaining is null
+            && trial.Status == CapitalProjectionStatus.OnTrack
+            && trial.EtaMonth is not null)
+        {
+            return new FireSuggestionDto("收益试算", $"{assumption}，预计 {FormatMonth(trial.EtaMonth)}达成财务自由。");
+        }
+
+        return null;
     }
 
     private static string DescribeBarista(DateOnly today, FireMilestoneDto? milestone)
@@ -152,15 +242,18 @@ public static class FireInsightBuilder
             && DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
         {
             var remaining = (month.Year - today.Year) * 12 + month.Month - today.Month;
-            return $"预计再过 {Duration(remaining)}达到半退休。";
+            if (remaining > 0)
+            {
+                return $"按当前假设，预计再过 {Duration(remaining)}达到半退休。";
+            }
         }
 
-        return string.Empty;
+        return "已跨过筑基线，按当前假设暂无法估算半退休时间。";
     }
 
-    private static string DescribeRemaining(int? months)
+    private static string FormatRate(decimal value)
     {
-        return months is > 0 ? $"距离财务自由预计还有 {Duration(months.Value)}。" : "你已接近财务自由。";
+        return $"{value.ToString("0.##", CultureInfo.InvariantCulture)}%";
     }
 
     private static string Duration(int months)

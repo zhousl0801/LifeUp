@@ -49,9 +49,12 @@ function money(value: number): string {
       :aria-controls="bodyId"
       @click="open = !open"
     >
-      <span>支出分类校准</span>
+      <span>退休月支出分类校准</span>
       <span v-if="manualOverride" class="summary badge">手动覆写</span>
-      <span v-else-if="fire" class="summary">标准 {{ money(fire.standard.monthlyExpense) }}/月 · Lean {{ money(fire.lean.monthlyExpense) }}/月</span>
+      <span v-else-if="fire" class="summary">
+        <span class="summary-part">标准 {{ money(fire.standard.monthlyExpense) }}/月</span>
+        <span class="summary-part">Lean {{ money(fire.lean.monthlyExpense) }}/月</span>
+      </span>
       <svg class="chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
         <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
       </svg>
@@ -126,11 +129,19 @@ function money(value: number): string {
 }
 
 .summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 8px;
   justify-self: end;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
   font-weight: 400;
   text-align: right;
+}
+
+.summary-part {
+  white-space: nowrap;
 }
 
 .summary.badge {

@@ -449,7 +449,7 @@ function signedLabel(value: number | null | undefined): string {
         <template v-if="fire && activeFire">
           <h2>已达成 {{ fire.activeMode === 'lean' ? 'Lean FIRE' : '标准 FIRE' }}</h2>
           <p>
-            当前被动月薪 {{ moneyLabel(fire.currentPassiveMonthlyCashflow) }}，已完全覆盖
+            当前每月可提取 {{ moneyLabel(fire.currentPassiveMonthlyCashflow) }}，已完全覆盖
             {{ moneyLabel(activeFire.monthlyExpense) }}/月 的目标开销。
           </p>
           <CapitalForecastParams

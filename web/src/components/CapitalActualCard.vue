@@ -3,7 +3,8 @@ import Decimal from 'decimal.js'
 import MonthlyReviewSheet from './MonthlyReviewSheet.vue'
 import { computed } from 'vue'
 import type { CapitalActualMonth } from '../types/capital'
-import { amountTone, MaskedMoney, formatMoney, formatSignedMoney, subtractAmounts } from '../utils/format'
+import { maskInsightAmounts } from '../utils/capital'
+import { amountTone, MaskedMoney, formatMoney, formatSignedMoney } from '../utils/format'
 
 const props = defineProps<{
   actual: CapitalActualMonth
@@ -16,37 +17,24 @@ const emit = defineEmits<{
   'open-change': []
 }>()
 
-const difference = computed(() => {
-  if (props.actual.comparableChange === null) {
-    return null
-  }
-
-  return subtractAmounts(props.actual.comparableChange, props.actual.expectedNetDeposit)
-})
-
 const actualText = computed(() => {
-  if (props.actual.comparableChange === null) {
+  if (props.actual.netDeposit === null) {
     return '—'
   }
 
   return props.amountsMasked
     ? MaskedMoney
-    : formatSignedMoney(props.actual.comparableChange)
+    : formatSignedMoney(props.actual.netDeposit)
 })
 
 const expectedText = computed(() => props.amountsMasked
   ? MaskedMoney
   : formatSignedMoney(props.actual.expectedNetDeposit))
 
-const diffText = computed(() => {
-  if (difference.value === null) {
-    return props.actual.note ?? '本月行情或资产依据不足'
-  }
-
-  const direction = difference.value >= 0 ? '多' : '少'
-  const amount = props.amountsMasked ? '••••' : formatMoney(Math.abs(difference.value))
-
-  return `比假设${direction} ${amount}${props.actual.note ? '，' + props.actual.note : ''}`
+const noteText = computed(() => {
+  const raw = props.actual.note?.trim()
+  if (raw) return maskInsightAmounts(raw, props.amountsMasked)
+  return props.actual.netDeposit === null ? '本月暂无法计算净存入' : ''
 })
 const fireExpense = computed(() => {
   const expense = props.actual.actualExpense
@@ -88,14 +76,14 @@ const fireExpense = computed(() => {
 
     <div class="actual">
       <div>
-        <span class="k">同口径资产变化</span>
-        <b class="v" :class="amountsMasked ? '' : amountTone(actual.comparableChange)">{{ actualText }}</b>
+        <span class="k">本月至今净存入</span>
+        <b class="v" :class="amountsMasked ? '' : amountTone(actual.netDeposit)">{{ actualText }}</b>
       </div>
       <div>
-        <span class="k">按假设应净积累</span>
+        <span class="k">全月预计净存入</span>
         <b class="v flat">{{ expectedText }}</b>
       </div>
-      <p class="diff">{{ diffText }}</p>
+      <p v-if="noteText" class="diff">{{ noteText }}</p>
       <div v-if="fireExpense" class="fire-expense" :class="{ 'is-above': !amountsMasked && fireExpense.above }">
         <div class="fire-expense-head">
           <span>本月支出</span>
