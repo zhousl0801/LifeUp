@@ -146,7 +146,8 @@ test('stock activity row shows action, cost, time, amount and status', async () 
 
   const row = view.find('.activity-row')
   expect(row.text()).toContain('买入')
-  expect(row.text()).toContain('股票 | 贵州茅台')
+  expect(row.get('.activity-main strong').text()).toBe('贵州茅台')
+  expect(row.text()).not.toContain('股票 | ')
   expect(row.text()).toContain('100 股')
   expect(row.text()).toContain('成本 10.00/股')
   expect(row.text()).toContain('已成交')
@@ -160,6 +161,8 @@ test('shows stock positions and today profit', async () => {
   await flushPromises()
 
   expect(view.text()).toContain('股票资产')
+  expect(view.get('.stock-hero').text()).not.toContain('沪深北')
+  expect(view.get('.stock-hero').find('.hero-meta').exists()).toBe(false)
   expect(view.text()).toContain('贵州茅台')
   expect(view.text()).toContain('今日盈亏')
   expect(view.text()).toContain('+50.00')
@@ -347,7 +350,7 @@ test('closed positions are hidden from the main page while the PnL entry stays i
   const view = mount(StocksView, { attachTo: document.body })
   await flushPromises()
 
-  expect(view.text()).toContain('持有 1 只')
+  expect(view.get('.stock-hero').text()).not.toContain('持有 1 只')
   expect(view.find('.closed-block').exists()).toBe(false)
   expect(view.text()).not.toContain('平安银行')
   const pnlEntry = view.get('.pnl-entry-button')
@@ -384,7 +387,7 @@ test('shows a minimal empty holdings notice when all positions are closed', asyn
   const view = mount(StocksView, { attachTo: document.body })
   await flushPromises()
 
-  expect(view.text()).toContain('持有 0 只')
+  expect(view.get('.stock-hero').text()).not.toContain('持有 0 只')
   expect(view.get('.empty-holdings').text()).toContain('暂无当前持仓')
   expect(view.find('.empty-stock').exists()).toBe(false)
   expect(view.find('.closed-block').exists()).toBe(false)
@@ -501,6 +504,20 @@ test('asks before discarding an edited stock trade and keeps fields when continu
   action('放弃修改')!.click()
   await flushPromises()
   expect(shares.isConnected).toBe(false)
+  view.unmount()
+})
+
+test('shows estimated today profit warning when today profit is incomplete', async () => {
+  mocks.overview.mockResolvedValue({
+    ...structuredClone(overview),
+    todayProfitComplete: false
+  })
+  const view = mount(StocksView)
+  await flushPromises()
+
+  expect(view.get('.stock-hero .hero-meta').text()).toBe('今日盈亏为估算')
+  expect(view.get('.stock-hero').text()).not.toContain('持有 1 只')
+  expect(view.get('.stock-hero').text()).not.toContain('行情 ')
   view.unmount()
 })
 

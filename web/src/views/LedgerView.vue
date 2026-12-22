@@ -550,9 +550,6 @@ function openEntry(entryId?: string): void {
 
     <section v-else class="ledger-calendar-card">
       <header class="calendar-heading">
-        <strong><AppIcon :name="view === 'list' ? 'list' : 'calendar'" />
-          {{ view === 'list' ? '账单列表' : '收支日历' }}
-        </strong>
         <div class="toolbar-views" role="group" aria-label="账单视图">
           <button type="button" class="view-pill" aria-label="收支日历" :aria-pressed="view === 'calendar'" @click="switchView('calendar')"><AppIcon name="calendar" /><span>日历</span></button>
           <button type="button" class="view-pill" aria-label="账单列表" :aria-pressed="view === 'list'" @click="switchView('list')"><AppIcon name="list" /><span>列表</span></button>
@@ -748,7 +745,7 @@ function openEntry(entryId?: string): void {
   border-radius: var(--radius-pill); background: var(--color-bg-surface); color: var(--color-text-primary);
   text-decoration: none; font-weight: 650;
 }
-.round-tool .app-icon, .calendar-heading strong .app-icon { width: 17px; height: 17px; }
+.round-tool .app-icon { width: 17px; height: 17px; }
 .ledger-settings { background: color-mix(in srgb, var(--color-bg-surface) 68%, transparent); }
 .ledger-hero, .ledger-calendar-card, .chart-toolbar-card { background: var(--color-bg-surface); border-radius: 24px; padding: 16px; }
 .ledger-hero { margin-bottom: 12px; }
@@ -782,12 +779,10 @@ function openEntry(entryId?: string): void {
   background: color-mix(in srgb, var(--ledger-accent) 15%, var(--color-bg-surface));
   color: var(--ledger-accent);
 }
-.calendar-heading { margin-bottom: 8px; }
-.calendar-heading strong { display: flex; gap: 6px; align-items: center; margin-right: auto; }
+.calendar-heading { justify-content: flex-end; margin-bottom: 8px; }
 @media (max-width: 365px) {
   .view-pill .app-icon { display: none; }
   .view-pill { justify-content: center; min-width: var(--touch-target); padding-inline: 6px; }
-  .calendar-heading strong { font-size: var(--text-subhead); }
 }
 
 .calendar-heading .round-tool { background: var(--color-bg-subtle); }

@@ -334,7 +334,6 @@ function goBack(): void {
       <section class="gold-hero investment-hero">
         <p class="hero-label">
           贵金属资产
-          <span class="hero-tag">积存金 · 人民币</span>
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance">
@@ -353,7 +352,7 @@ function goBack(): void {
           :total-rate="totalRate"
           :total-unavailable="quote ? undefined : '行情待补'"
         />
-        <p class="hero-foot"><template v-if="hasHolding">持有 {{ gramsText(overview.grams) }} · </template>可用现金 {{ maskMoney(overview.cashBalance) }}</p>
+        <p class="hero-foot">可用现金 {{ maskMoney(overview.cashBalance) }}</p>
       </section>
 
       <div v-if="overview.isConfigured" class="gold-actions" :class="{ 'has-holding': hasHolding }">
@@ -400,7 +399,6 @@ function goBack(): void {
       <section v-if="hasHolding" class="market-group">
         <div class="section-head">
           <h2>积存金持仓</h2>
-          <span class="meta">持有 {{ gramsText(overview.grams) }}</span>
         </div>
         <div class="position-list">
           <button type="button" class="position-row" @click="openDetail">

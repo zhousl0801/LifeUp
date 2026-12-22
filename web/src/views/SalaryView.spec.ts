@@ -67,6 +67,8 @@ test('renders the salary card masked by default', async () => {
   await flushPromises()
 
   expect(view.text()).toContain('工资档案')
+  expect(view.get('.page-intro').text()).not.toContain('工资、公积金和年终奖的汇总，金额默认隐藏。')
+  expect(view.get('.page-intro').text()).toContain('保存后会同步工资、公积金和年终奖三个自动计划，只影响未发生的期次。')
   expect(view.find('.salary-card').text()).toContain('••••')
   expect(view.text()).not.toContain('12,000.00')
 

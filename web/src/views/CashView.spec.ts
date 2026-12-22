@@ -79,6 +79,7 @@ test('hero separates daily net from asset transfers and opens flow breakdown she
   const heroLabels = view.findAll('.hero-metrics span').map((node) => node.text())
   const heroValues = view.findAll('.hero-metrics b').map((node) => node.text())
   expect(heroLabels).toEqual(['生活结余', '投资净划转', '余额净变动'])
+  expect(view.get('.cash-hero').text()).not.toContain('统一余额')
   expect(heroValues).toEqual(['+5,600.00', '−3,600.00', '+1,950.00'])
 
   await view.find('.hero-detail-link').trigger('click')
@@ -351,6 +352,10 @@ test('opens adjustment detail sheet and renders semantic marks per activity type
   expect(marks[1]!.classes()).toContain('mark-expense')
   expect(marks[2]!.classes()).toContain('mark-transfer')
   expect(marks[3]!.classes()).toContain('mark-adjustment')
+  const rows = view.findAll('.activity-row')
+  expect(rows[0]!.find('.activity-copy small').exists()).toBe(false)
+  expect(rows[0]!.text()).not.toContain('日常收支')
+  expect(rows[1]!.get('.activity-copy small').text()).toBe('午饭')
 
   await view.findAll('.activity-row')[3]!.trigger('click')
   await flushPromises()

@@ -76,6 +76,10 @@ test('export actions show progress on the active button until the download compl
   mocks.downloadDetails.mockImplementationOnce(() => new Promise<void>(resolve => { finishDownload = resolve }))
   mocks.downloadBackup.mockImplementationOnce(() => new Promise<void>(resolve => { finishDownload = resolve }))
   const view = mount(BackupView)
+  expect(view.text()).not.toContain('完整备份用于')
+  expect(view.text()).not.toContain('只读取，不改变账本')
+  expect(view.text()).toContain('校验通过前不会写入任何数据')
+  expect(view.text()).toContain('恢复是替换而不是追加')
   const [backup, details] = view.findAll('.backup-actions button')
 
   await details!.trigger('click')

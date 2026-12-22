@@ -1530,7 +1530,7 @@ function goBack(): void {
       <section class="funds-hero investment-hero">
         <p class="hero-label">
           总资产
-          <span class="hero-tag">{{ scope.historyConfirmed ? '已确认持仓' : '持仓日期待确认' }}</span>
+          <span v-if="!scope.historyConfirmed" class="hero-tag">持仓日期待确认</span>
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance">
@@ -1560,11 +1560,6 @@ function goBack(): void {
             <UpdateRing :value="todayProfit.covered" :total="todayProfit.total" :profit-tone="quoteProfitTone" />
             <span>{{ todayProfitStatus || '净值已更新' }}</span>
           </small>
-          <p class="hero-foot">
-            {{ scopedFunds.length }} 只基金 · 持仓成本 <MoneyAmount :value="scope.cost" />
-            <template v-if="scope.pendingBuyAmount > 0"> · 含待确认 <MoneyAmount :value="scope.pendingBuyAmount" /></template>
-            <template v-if="scope.pendingArrivalAmount > 0"> · 含待到账 <MoneyAmount :value="scope.pendingArrivalAmount" /></template>
-          </p>
         </div>
       </section>
 
@@ -1655,8 +1650,7 @@ function goBack(): void {
           <span class="pending-reminder-action">去处理 <AppIcon name="chevron" /></span>
         </button>
 
-        <div class="section-head">
-          <h2>持仓明细</h2>
+        <div class="section-head positions-cash-head">
           <span class="meta">可用现金 {{ maskMoney(overview.cashBalance) }}</span>
         </div>
 
@@ -1689,9 +1683,7 @@ function goBack(): void {
               <div class="fund-heading">
                 <div class="fund-title">
                   <strong>{{ fund.name }}</strong>
-                  <small>
-                    {{ fund.groupName ?? '未分组' }} · {{ fund.classes.length }} 个类别
-                  </small>
+                  <small>{{ fund.groupName ?? '未分组' }}</small>
                 </div>
                 <AppIcon class="expand-mark" :class="{ expanded: expandedFund === fund.key }" name="chevron" />
               </div>
@@ -1796,7 +1788,6 @@ function goBack(): void {
 
       <template v-else-if="activeView === 'activities'">
         <div class="activity-toolbar">
-          <h2>交易记录</h2>
           <select v-model="activityStatusFilter" class="activity-status-filter" aria-label="交易状态">
             <option value="all">全部</option>
             <option value="pending">进行中</option>
@@ -1829,7 +1820,6 @@ function goBack(): void {
       <template v-else>
         <div class="section-head">
           <h2>定投计划</h2>
-          <span class="meta">与自动记账共用同一计划</span>
         </div>
 
         <LoadingState v-if="plansLoading" variant="list" :rows="3" compact label="正在读取定投计划" />
@@ -3035,6 +3025,11 @@ function goBack(): void {
   letter-spacing: -0.3px;
 }
 
+.positions-cash-head {
+  justify-content: flex-end;
+  margin: 0 0 10px;
+}
+
 .meta {
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
@@ -3042,15 +3037,10 @@ function goBack(): void {
 
 .activity-toolbar {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   margin-bottom: 4px;
-}
-
-.activity-toolbar h2 {
-  margin: 0 auto 0 0;
-  font-size: 0.9375rem;
-  font-weight: 600;
 }
 
 .activity-status-filter,

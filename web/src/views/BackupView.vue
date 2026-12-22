@@ -279,10 +279,6 @@ function technicalSummaryItems(summary: BackupSummary): { label: string; value: 
       <AmountVisibilityButton class="backup-visibility" />
     </header>
 
-    <p class="page-intro">
-      完整备份用于换设备或误操作后还原全部数据；明细表用于导出到表格软件核对收支与交易。
-    </p>
-
     <section class="backup-card">
       <header>
         <h2>完整备份</h2>
@@ -304,7 +300,6 @@ function technicalSummaryItems(summary: BackupSummary): { label: string; value: 
     <section class="backup-card">
       <header>
         <h2>导出明细表</h2>
-        <small>只读取，不改变账本</small>
       </header>
       <details class="date-filter-details">
         <summary>按日期范围导出（默认导出全部）</summary>
@@ -479,13 +474,6 @@ function technicalSummaryItems(summary: BackupSummary): { label: string; value: 
   font-size: 1.125rem;
   font-weight: 600;
   letter-spacing: -0.4px;
-}
-
-.page-intro {
-  margin: 14px 0 18px;
-  color: var(--color-text-secondary);
-  font-size: var(--text-footnote);
-  line-height: 1.8;
 }
 
 .backup-card {

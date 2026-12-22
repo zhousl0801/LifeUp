@@ -346,6 +346,7 @@ test('saving outside the current ledger filters keeps the list and shows a conci
   try {
     await flushPromises()
     expect(view.get('.period-nav strong').text()).toContain('10月')
+    expect(view.get('.calendar-heading').find('strong').exists()).toBe(false)
     expect(view.get('[aria-label="账单列表"]').attributes('aria-pressed')).toBe('true')
     expect(view.get<HTMLInputElement>('input[type="search"]').element.value).toBe('午餐')
     expect(scrollTo).toHaveBeenCalledWith({ top: 126 })

@@ -128,7 +128,7 @@ export function toStockActivityRow(
     key: activity.id,
     label: activityLabel(activity),
     labelTone: activity.type === 'buy' ? 'buy' : 'neutral',
-    title: `股票 | ${activity.positionName}`,
+    title: activity.positionName,
     meta: activityMeta(activity, amountsMasked),
     time: activityTime(activity),
     amount: amountsMasked ? MaskedMoney : activityAmount(activity),

@@ -33,9 +33,14 @@ import { createRequestId } from '../utils/request'
 
 type CashFilter = 'all' | CashActivityType
 
+interface ActivityRowItem {
+  activity: CashActivity
+  note: string
+}
+
 interface ActivityGroup {
   date: string
-  activities: CashActivity[]
+  activities: ActivityRowItem[]
 }
 
 const route = useRoute()
@@ -183,11 +188,11 @@ const filteredActivities = computed(() => {
 })
 
 const groupedActivities = computed<ActivityGroup[]>(() => {
-  const groups = new Map<string, CashActivity[]>()
+  const groups = new Map<string, ActivityRowItem[]>()
 
   for (const activity of filteredActivities.value) {
     const activities = groups.get(activity.businessDate) ?? []
-    activities.push(activity)
+    activities.push({ activity, note: activityNote(activity) })
     groups.set(activity.businessDate, activities)
   }
 
@@ -342,9 +347,10 @@ function activityMarkClass(activity: CashActivity): string {
 
 function activityNote(activity: CashActivity): string {
   const parts: string[] = []
+  const note = activity.note?.trim()
 
-  if (activity.note) {
-    parts.push(activity.note)
+  if (note) {
+    parts.push(note)
   }
 
   if (activity.source === 'automatic') {
@@ -356,7 +362,7 @@ function activityNote(activity: CashActivity): string {
       return '余额核对调整'
     }
 
-    return activity.type === 'daily' ? '日常收支' : '资产流转'
+    return activity.type === 'daily' ? '' : '资产流转'
   }
 
   return parts.join(' · ')
@@ -488,7 +494,6 @@ async function submitReconcile(): Promise<void> {
       <section class="cash-hero investment-hero">
         <p class="hero-label">
           可用现金
-          <span class="hero-tag">统一余额</span>
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance"><span class="hero-currency">¥</span><MoneyAmount :value="overview.balance" prefix="" /></h2>
@@ -587,19 +592,19 @@ async function submitReconcile(): Promise<void> {
         </header>
         <div class="day-card">
           <button
-            v-for="activity in group.activities"
-            :key="activity.id"
+            v-for="item in group.activities"
+            :key="item.activity.id"
             type="button"
             class="activity-row clickable"
-            @click="openActivity(activity)"
+            @click="openActivity(item.activity)"
           >
-            <span class="activity-mark" :class="activityMarkClass(activity)">{{ activityMark(activity) }}</span>
+            <span class="activity-mark" :class="activityMarkClass(item.activity)">{{ activityMark(item.activity) }}</span>
             <span class="activity-copy">
-              <strong>{{ activity.title }}</strong>
-              <small>{{ activityNote(activity) }}</small>
+              <strong>{{ item.activity.title }}</strong>
+              <small v-if="item.note">{{ item.note }}</small>
             </span>
-            <b class="activity-value" :class="amountsMasked ? '' : activityAmountClass(activity)">
-              {{ maskSignedMoney(activity.amount) }}
+            <b class="activity-value" :class="amountsMasked ? '' : activityAmountClass(item.activity)">
+              {{ maskSignedMoney(item.activity.amount) }}
             </b>
           </button>
         </div>

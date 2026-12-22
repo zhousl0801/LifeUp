@@ -151,7 +151,7 @@ function positionAverageCostText(position: StockPosition): string {
 
 function positionBreakdownText(position: StockPosition): string {
   if (position.shares <= 0) {
-    return `${position.code} · 已实现收益`
+    return position.code
   }
 
   if (amountsMasked.value) {
@@ -222,12 +222,9 @@ function goBack(): void {
         <h2 class="hero-balance" :class="privateTone(totalProfit)">
           {{ amountsMasked && totalProfit !== null ? maskedValue : maskSignedMoney(totalProfit) }}
         </h2>
-        <p class="hero-meta">
-          共 {{ pnlSummary.totalCount }} 只标的
-          <template v-if="!amountsMasked && pnlSummary.totalCount > 0">
-            · 盈 {{ pnlSummary.winCount }} / 亏 {{ pnlSummary.lossCount }}
-            <template v-if="pnlSummary.winRate !== null"> · 胜率 {{ pnlSummary.winRate.toFixed(1) }}%</template>
-          </template>
+        <p v-if="!amountsMasked && pnlSummary.totalCount > 0" class="hero-meta">
+          盈 {{ pnlSummary.winCount }} / 亏 {{ pnlSummary.lossCount }}
+          <template v-if="pnlSummary.winRate !== null"> · 胜率 {{ pnlSummary.winRate.toFixed(1) }}%</template>
         </p>
         <div class="pnl-split" role="group" aria-label="收益构成">
           <div>

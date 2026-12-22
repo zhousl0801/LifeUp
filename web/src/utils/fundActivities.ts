@@ -138,7 +138,7 @@ function toRow(base: Omit<ActivityRow, 'title' | 'time' | 'amount' | 'status' | 
   return {
     ...base,
     typeClass: `type-${base.kind}`,
-    title: `基金 | ${base.fundName}`,
+    title: base.fundName,
     time: base.timestamp,
     amount: base.amountText,
     status: base.statusText,

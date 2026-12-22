@@ -125,7 +125,7 @@ async function disableSalary(): Promise<void> {
     </header>
 
     <p class="page-intro">
-      工资、公积金和年终奖的汇总，金额默认隐藏。保存后会同步工资、公积金和年终奖三个自动计划，只影响未发生的期次。
+      保存后会同步工资、公积金和年终奖三个自动计划，只影响未发生的期次。
     </p>
 
     <LoadingState v-if="loading" variant="card" label="正在读取工资档案" />

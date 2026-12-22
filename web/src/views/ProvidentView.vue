@@ -45,7 +45,15 @@ const filters: { type: ActivityFilter; label: string }[] = [
 ]
 const activityFilter = ref<ActivityFilter>('all')
 const visibleActivities = computed(() => (overview.value?.activities ?? [])
-  .filter((activity) => activityFilter.value === 'all' || activity.type === activityFilter.value))
+  .filter((activity) => activityFilter.value === 'all' || activity.type === activityFilter.value)
+  .map((activity) => ({
+    activity,
+    meta: [
+      activity.businessDate ? formatBusinessDate(activity.businessDate) : '',
+      activityNote(activity),
+      `余额 ${maskMoney(activity.balanceAfter, '')}`
+    ].filter(Boolean).join(' · ')
+  })))
 const historyMonth = computed(() => selectedMonth.value !== undefined)
 const readyMonth = computed(() => overview.value !== null && selectedMonth.value === loadedMonth.value)
 const monthLabel = computed(() => {
@@ -175,7 +183,7 @@ function activityValue(activity: ProvidentActivity): number {
 }
 
 function activityNote(activity: ProvidentActivity): string {
-  return (!amountsMasked.value && activity.note) || providentActivities[activity.type].note
+  return (!amountsMasked.value && activity.note?.trim()) || providentActivities[activity.type].note
 }
 
 function goBack(): void {
@@ -202,7 +210,6 @@ function goBack(): void {
       <section class="provident-hero investment-hero">
         <p class="hero-label">
           公积金余额
-          <span class="hero-tag">个人＋单位</span>
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance"><span v-if="!amountsMasked" class="hero-currency">¥</span>{{ maskMoney(overview.balance, '') }}</h2>
@@ -235,7 +242,6 @@ function goBack(): void {
         <button v-if="canSetOpening && !openingNeedsAttention" type="button" class="action-secondary" @click="openSheet('opening')">录入余额</button>
         <button v-if="openingNeedsAttention" type="button" class="action-secondary" @click="openSheet('opening')">查看起始余额登记</button>
       </div>
-      <p v-if="overview.hasOpening" class="hint">已录入起始余额，可在历史核对中更正。</p>
 
       <section v-if="hasYearTotals && !monthError" class="provident-summary year-summary">
         <h2>{{ overview.periodFrom.slice(0, 4) }}年累计</h2>
@@ -286,17 +292,13 @@ function goBack(): void {
           >{{ filter.label }}</button>
         </div>
         <section v-if="visibleActivities.length" class="activity-card">
-          <div v-for="activity in visibleActivities" :key="activity.id" class="activity-row">
-            <span class="activity-mark">{{ providentActivities[activity.type].mark }}</span>
+          <div v-for="item in visibleActivities" :key="item.activity.id" class="activity-row">
             <span class="activity-copy">
-              <strong>{{ providentActivities[activity.type].title }}</strong>
-              <small>
-                <template v-if="activity.businessDate">{{ formatBusinessDate(activity.businessDate) }} · </template>
-                {{ activityNote(activity) }} · 余额 {{ maskMoney(activity.balanceAfter, '') }}
-              </small>
+              <strong>{{ providentActivities[item.activity.type].title }}</strong>
+              <small>{{ item.meta }}</small>
             </span>
-            <b class="activity-value" :class="amountsMasked ? '' : (activity.type === 'opening' ? 'transfer' : amountTone(activityValue(activity)))">
-              {{ activity.type === 'opening' ? maskMoney(activity.amount, '') : maskSignedMoney(activityValue(activity)) }}
+            <b class="activity-value" :class="amountsMasked ? '' : (item.activity.type === 'opening' ? 'transfer' : amountTone(activityValue(item.activity)))">
+              {{ item.activity.type === 'opening' ? maskMoney(item.activity.amount, '') : maskSignedMoney(activityValue(item.activity)) }}
             </b>
           </div>
         </section>
@@ -685,20 +687,6 @@ function goBack(): void {
 
 .activity-row:last-child {
   border-bottom: 0;
-}
-
-.activity-mark {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  flex: 0 0 auto;
-  width: 33px;
-  height: 33px;
-  border-radius: 50%;
-  background: var(--color-tint-violet-bg);
-  color: var(--color-tint-violet-fg);
-  font-size: 0.75rem;
-  font-weight: 500;
 }
 
 .activity-copy {

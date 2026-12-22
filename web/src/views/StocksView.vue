@@ -930,7 +930,6 @@ function goBack(): void {
       <section class="stock-hero investment-hero">
         <p class="hero-label">
           股票资产
-          <span class="hero-tag">沪深北 · 含场内基金</span>
           <AmountVisibilityButton />
         </p>
         <h2 class="hero-balance"><span class="hero-currency">¥</span><MoneyAmount :value="overview.totalValue" prefix="" /></h2>
@@ -940,10 +939,8 @@ function goBack(): void {
           :total-profit="totalProfit"
           :total-rate="totalRate"
         />
-        <p class="hero-meta">
-          持有 {{ activePositions.length }} 只
-          <template v-if="latestQuoteDate"> · 行情 {{ formatBusinessDate(latestQuoteDate) }}</template>
-          <template v-if="overview.todayProfit !== null && !overview.todayProfitComplete"> · 今日盈亏为估算</template>
+        <p v-if="overview.todayProfit !== null && !overview.todayProfitComplete" class="hero-meta">
+          今日盈亏为估算
         </p>
         <p v-if="quoteSummary.partialQuotes" class="hero-foot">
           {{ latestQuoteDate ? '今日盈亏仅统计最新行情日，含部分行情' : '暂缺可汇总的今日盈亏行情' }}

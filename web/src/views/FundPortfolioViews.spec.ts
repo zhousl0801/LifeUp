@@ -819,6 +819,7 @@ test('fund recurring view reads plans and filters them to the active group', asy
   await view.findAll('.view-tabs button').find((button) => button.text() === '我的定投')!.trigger('click')
   await flushPromises()
   expect(mocks.plans).toHaveBeenCalledTimes(1)
+  expect(view.text()).not.toContain('与自动记账共用同一计划')
   expect(view.findAll('.fund-plan-row')).toHaveLength(2)
 
   await view.findAll('.group-pill').find((pill) => pill.text() === '纳斯达克指数')!.trigger('click')
@@ -839,6 +840,29 @@ test('checks quote status only once when no refresh is running', async () => {
   } finally {
     view.unmount()
     vi.useRealTimers()
+  }
+})
+
+test('removes redundant fund hero/tab copy while keeping unconfirmed date warning, cash and group name', async () => {
+  const unconfirmed = structuredClone(overview)
+  unconfirmed.funds[0]!.historyConfirmed = false
+  mocks.overview.mockResolvedValue(unconfirmed)
+  const view = mount(FundsView, { attachTo: document.body })
+  try {
+    await flushPromises()
+    expect(view.get('.funds-hero .hero-label').text()).toContain('持仓日期待确认')
+    expect(view.find('.funds-metrics .hero-foot').exists()).toBe(false)
+    expect(view.find('.funds-pending-reminder').exists()).toBe(true)
+    expect(view.findAll('h2').map((node) => node.text())).not.toContain('持仓明细')
+    expect(view.get('.positions-cash-head .meta').text()).toContain('可用现金')
+    expect(view.findAll('.fund-title small').map((node) => node.text())).toEqual(['纳斯达克指数', '未分组'])
+    expect(view.text()).not.toContain('个类别')
+
+    await view.findAll('.view-tabs button').find((button) => button.text().includes('交易记录'))!.trigger('click')
+    await flushPromises()
+    expect(view.findAll('.activity-toolbar h2')).toHaveLength(0)
+  } finally {
+    view.unmount()
   }
 })
 

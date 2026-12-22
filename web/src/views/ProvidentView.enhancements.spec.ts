@@ -455,6 +455,28 @@ test('a plan read failure allows a record and masks anchor loading errors', asyn
   expect(api.save).not.toHaveBeenCalled()
 })
 
+test('uses simplified deposit and withdrawal copy, removes opening hint and hero tag, and keeps real notes and balances', async () => {
+  api.overview.mockResolvedValue(month('2026-10', {
+    hasOpening: true,
+    activities: [
+      { id: 'd-real', type: 'deposit', businessDate: '2026-10-18', createdAt: '2026-10-18T01:00:00Z', amount: 22.11, balanceAfter: 123.45, note: '私人缴存备注' },
+      { id: 'd-empty', type: 'deposit', businessDate: '2026-10-17', createdAt: '2026-10-17T01:00:00Z', amount: 10, balanceAfter: 101.34, note: null },
+      { id: 'w-empty', type: 'withdrawal', businessDate: '2026-10-16', createdAt: '2026-10-16T01:00:00Z', amount: 5, balanceAfter: 91.34, note: null }
+    ]
+  }))
+  await render()
+  expect(view.get('.provident-hero .hero-label').text()).not.toContain('个人＋单位')
+  expect(view.text()).not.toContain('已录入起始余额')
+  expect(view.find('.activity-mark').exists()).toBe(false)
+
+  const rows = view.findAll('.activity-row')
+  expect(rows.map((row) => row.get('strong').text())).toEqual(['缴存', '缴存', '提取'])
+  expect(rows[0]!.get('small').text()).toBe('2026年10月18日 · 私人缴存备注 · 余额 123.45')
+  expect(rows[1]!.get('small').text()).toBe('2026年10月17日 · 余额 101.34')
+  expect(rows[1]!.text()).not.toContain('个人＋单位合计')
+  expect(rows[2]!.get('small').text()).toBe('2026年10月16日 · 公积金转入现金 · 余额 91.34')
+})
+
 test('a malformed write response remains uncertain and is retried without changing the captured request', async () => {
   api.deposit.mockResolvedValueOnce({})
   await render()

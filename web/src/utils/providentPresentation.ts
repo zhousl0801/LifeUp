@@ -11,8 +11,8 @@ export function exceedsProvidentBalance(withdrawal: number, balance: number, pen
   return new Decimal(withdrawal).greaterThan(new Decimal(balance).plus(pendingDeposit))
 }
 
-export const providentActivities: Record<ProvidentActivity['type'], { title: string; mark: string; note: string }> = {
-  opening: { title: '起始公积金', mark: '始', note: '已有余额' },
-  deposit: { title: '公积金缴存', mark: '存', note: '个人＋单位合计' },
-  withdrawal: { title: '公积金提取', mark: '提', note: '公积金转入现金' }
+export const providentActivities: Record<ProvidentActivity['type'], { title: string; note: string }> = {
+  opening: { title: '起始公积金', note: '已有余额' },
+  deposit: { title: '缴存', note: '' },
+  withdrawal: { title: '提取', note: '公积金转入现金' }
 }

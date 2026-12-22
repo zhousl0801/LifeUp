@@ -139,7 +139,7 @@ test('renders total PnL breakdown, highlights, filtering, sorting, and detail sh
   expect(view.get('h1').text()).toBe('股票盈亏')
   expect(view.get('.hero-balance').text()).toContain('+10,410.00')
   expect(view.get('.hero-balance').classes()).toContain('amount-gain')
-  expect(view.get('.hero-meta').text()).toContain('共 3 只标的')
+  expect(view.get('.hero-meta').text()).not.toContain('共 3 只标的')
   expect(view.get('.hero-meta').text()).toContain('盈 2 / 亏 1')
   expect(view.get('.hero-meta').text()).toContain('胜率 66.7%')
 
@@ -173,13 +173,18 @@ test('renders total PnL breakdown, highlights, filtering, sorting, and detail sh
     '药明康德',
     '宁德时代'
   ])
+  const closedWinnerRow = view.findAll('.pnl-row')[1]!
+  expect(closedWinnerRow.get('.pnl-sub').text()).toBe('300750')
+  expect(closedWinnerRow.get('.pnl-side small').text()).toBe('已实现收益')
 
   // Click closed stock to inspect its detail and activity history
-  await view.findAll('.pnl-row')[1]!.trigger('click')
+  await closedWinnerRow.trigger('click')
   await flushPromises()
   const sheetText = document.body.textContent ?? ''
   expect(sheetText).toContain('该股票记录')
-  expect(sheetText).toContain('卖出股票 | 宁德时代')
+  expect(sheetText).toContain('卖出')
+  expect(sheetText).toContain('宁德时代')
+  expect(sheetText).not.toContain('股票 | ')
   expect(sheetText).toContain('+52,400.00元')
 })
 
@@ -210,8 +215,9 @@ test('masks amounts, hides direction classes, hides highlights and bars, and sor
   expect(view.find('.amount-gain, .amount-loss').exists()).toBe(false)
   expect(view.find('.pnl-highlights').exists()).toBe(false)
   expect(view.find('.bar-track').exists()).toBe(false)
-  expect(view.get('.hero-meta').text()).toContain('共 3 只标的')
-  expect(view.get('.hero-meta').text()).not.toContain('胜率')
+  expect(view.find('.hero-meta').exists()).toBe(false)
+  expect(view.text()).not.toContain('共 3 只标的')
+  expect(view.text()).not.toContain('胜率')
 
   // 按股票代码排序：000001 -> 300750 -> 600519
   expect(view.findAll('.pnl-row .pnl-name strong').map((el) => el.text())).toEqual([
