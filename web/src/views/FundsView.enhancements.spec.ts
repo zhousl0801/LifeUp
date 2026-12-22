@@ -425,10 +425,13 @@ test('masks duplicate holding summaries and the default share correction input',
   expect([...duplicate.querySelectorAll('.sheet-summary b')].every((item) => item.textContent?.includes('••••'))).toBe(true)
 })
 
-test('updates calendar, chart, and open day details immediately when privacy is toggled', async () => {
+test('updates hero cash, calendar, chart, and open day details immediately when privacy is toggled', async () => {
   await mountView()
+  expect(view.get('.funds-hero > .hero-foot').text()).toBe('可用现金 ¥4,987.61')
+  expect(view.find('.positions-cash-head').exists()).toBe(false)
   await tab('收益日历')
   const summary = view.get('.return-summary')
+  expect(summary.findAll(':scope > div > span').map((item) => item.text())).toEqual(['区间盈亏', '区间收益率'])
   expect(summary.get('.amount-gain').text()).toBe('+234.56')
   const cell = view.findAll('.calendar-day').find((button) => button.text().startsWith('20'))!
   expect(cell.classes('loss')).toBe(true)
@@ -438,10 +441,14 @@ test('updates calendar, chart, and open day details immediately when privacy is 
 
   await cell.trigger('click')
   await flushPromises()
+  expect(sheet().querySelector('.sheet-head p')).toBeNull()
   expect(sheet().querySelector('.day-summary .amount-loss')!.textContent).toContain('65.44')
+  expect(sheet().querySelector('.day-summary p')).toBeNull()
+  expect(sheet().querySelector('.day-position-value')!.textContent).toBe('−65.44')
   preferences.amountsMasked = true
   await nextTick()
-  expect(summary.findAll('b').map((item) => item.text())).toEqual(['••••', '••••', '••••'])
+  expect(view.get('.funds-hero > .hero-foot').text()).toBe('可用现金 ¥••••')
+  expect(summary.findAll('b').map((item) => item.text())).toEqual(['••••', '••••'])
   expect(summary.find('.amount-gain, .amount-loss').exists()).toBe(false)
   expect(cell.classes('loss')).toBe(false)
   expect(cell.get('small').attributes('title')).toBeUndefined()
@@ -451,12 +458,13 @@ test('updates calendar, chart, and open day details immediately when privacy is 
   expect(mocks.chartOption.mock.lastCall?.[0]).toMatchObject({ tooltip: { show: false }, series: [] })
 
   expect(sheet().querySelector('.day-summary b')!.textContent!.trim()).toBe('••••')
-  expect(sheet().querySelector('.day-position-value')!.textContent).toContain('估值 ¥••••')
-  expect(sheet().querySelector('.day-position-value')!.textContent).toContain('净值 12.125')
+  expect(sheet().querySelector('.day-position-value')!.textContent).toBe('••••')
+  expect(sheet().textContent).not.toMatch(/估值|净值|已披露|1\/1|12\.125/)
   expect(sheet().querySelector('.amount-loss')).toBeNull()
   expect(sheet().textContent).not.toMatch(/65\.44|1,234\.56/)
   preferences.amountsMasked = false
   await nextTick()
+  expect(view.get('.funds-hero > .hero-foot').text()).toBe('可用现金 ¥4,987.61')
   expect(cell.classes('loss')).toBe(true)
   expect(view.get('.fund-return-chart').isVisible()).toBe(true)
   expect(mocks.chartOption.mock.lastCall?.[0].series).toHaveLength(2)

@@ -63,6 +63,7 @@ const chartPeriodOptions: Array<{ value: EntryPeriod; label: string }> = [
   { value: 'month', label: '月' },
   { value: 'year', label: '年' }
 ]
+const activePeriodOptions = computed(() => view.value === 'chart' ? chartPeriodOptions : periodOptions)
 
 const initialView = savedContext?.view ?? 'calendar'
 const period = ref<EntryPeriod>(
@@ -74,15 +75,9 @@ const anchor = ref(savedContext?.anchor ?? ledgerDate(route.query.date) ?? today
 const view = ref<'calendar' | 'list' | 'chart'>(initialView)
 const periodDirection = shallowRef<-1 | 0 | 1>(0)
 const selectedDate = ref(savedContext?.selectedDate ?? anchor.value)
-const chartPeriodTrackRef = useTemplateRef<HTMLElement>('chartPeriodTrack')
-const listPeriodTrackRef = useTemplateRef<HTMLElement>('listPeriodTrack')
-const { ready: chartPeriodPillReady, animated: chartPeriodPillAnimated, indicatorStyle: chartPeriodPillStyle } = useSlidingIndicator(
-  chartPeriodTrackRef,
-  period,
-  { watchExtra: view }
-)
-const { ready: listPeriodPillReady, animated: listPeriodPillAnimated, indicatorStyle: listPeriodPillStyle } = useSlidingIndicator(
-  listPeriodTrackRef,
+const periodTrackRef = useTemplateRef<HTMLElement>('periodTrack')
+const { ready: periodPillReady, animated: periodPillAnimated, indicatorStyle: periodPillStyle } = useSlidingIndicator(
+  periodTrackRef,
   period,
   { watchExtra: view }
 )
@@ -529,49 +524,42 @@ function openEntry(entryId?: string): void {
       </div>
     </section>
 
-    <section v-if="view === 'chart'" class="chart-toolbar-card">
-      <div ref="chartPeriodTrack" class="period-tabs" :class="{ 'has-pill': chartPeriodPillReady }" role="group" aria-label="图表周期">
+    <section v-if="view !== 'calendar'" class="chart-toolbar-card">
+      <div
+        ref="periodTrack"
+        class="period-tabs"
+        :class="{ 'has-pill': periodPillReady }"
+        role="group"
+        :aria-label="view === 'chart' ? '图表周期' : '账本周期'"
+      >
         <span
-          v-if="chartPeriodPillReady"
+          v-if="periodPillReady"
           class="period-pill"
-          :class="{ 'is-animated': chartPeriodPillAnimated }"
-          :style="chartPeriodPillStyle"
+          :class="{ 'is-animated': periodPillAnimated }"
+          :style="periodPillStyle"
           aria-hidden="true"
         />
-        <button v-for="item in chartPeriodOptions" :key="item.value" type="button"
+        <button v-for="item in activePeriodOptions" :key="item.value" type="button"
           :class="{ active: period === item.value }" @click="setPeriod(item.value)">{{ item.label }}</button>
       </div>
       <div class="toolbar-views" role="group" aria-label="账单视图">
         <button type="button" class="view-pill" aria-label="收支日历" :aria-pressed="false" @click="switchView('calendar')"><AppIcon name="calendar" /><span>日历</span></button>
-        <button type="button" class="view-pill" aria-label="账单列表" :aria-pressed="false" @click="switchView('list')"><AppIcon name="list" /><span>列表</span></button>
-        <button type="button" class="view-pill" aria-label="收支图表" :aria-pressed="true" @click="switchView('chart')"><AppIcon name="chart" /><span>图表</span></button>
+        <button type="button" class="view-pill" aria-label="账单列表" :aria-pressed="view === 'list'" @click="switchView('list')"><AppIcon name="list" /><span>列表</span></button>
+        <button type="button" class="view-pill" aria-label="收支图表" :aria-pressed="view === 'chart'" @click="switchView('chart')"><AppIcon name="chart" /><span>图表</span></button>
       </div>
     </section>
 
     <section v-else class="ledger-calendar-card">
       <header class="calendar-heading">
         <div class="toolbar-views" role="group" aria-label="账单视图">
-          <button type="button" class="view-pill" aria-label="收支日历" :aria-pressed="view === 'calendar'" @click="switchView('calendar')"><AppIcon name="calendar" /><span>日历</span></button>
-          <button type="button" class="view-pill" aria-label="账单列表" :aria-pressed="view === 'list'" @click="switchView('list')"><AppIcon name="list" /><span>列表</span></button>
+          <button type="button" class="view-pill" aria-label="收支日历" :aria-pressed="true" @click="switchView('calendar')"><AppIcon name="calendar" /><span>日历</span></button>
+          <button type="button" class="view-pill" aria-label="账单列表" :aria-pressed="false" @click="switchView('list')"><AppIcon name="list" /><span>列表</span></button>
           <button type="button" class="view-pill" aria-label="收支图表" :aria-pressed="false" @click="switchView('chart')"><AppIcon name="chart" /><span>图表</span></button>
         </div>
       </header>
-      <template v-if="view === 'calendar'">
-        <p v-if="statsError" class="state-inline">{{ statsError }} <button type="button" @click="loadStats()">重试</button></p>
-        <LedgerCalendar :month="anchor" :selected="selectedDate" :today="today" :direction="periodDirection"
-          :points="stats?.points ?? []" @select="selectedDate = $event" />
-      </template>
-      <div v-else ref="listPeriodTrack" class="period-tabs" :class="{ 'has-pill': listPeriodPillReady }" role="group" aria-label="账本周期">
-        <span
-          v-if="listPeriodPillReady"
-          class="period-pill"
-          :class="{ 'is-animated': listPeriodPillAnimated }"
-          :style="listPeriodPillStyle"
-          aria-hidden="true"
-        />
-        <button v-for="item in periodOptions" :key="item.value" type="button"
-          :class="{ active: period === item.value }" @click="setPeriod(item.value)">{{ item.label }}</button>
-      </div>
+      <p v-if="statsError" class="state-inline">{{ statsError }} <button type="button" @click="loadStats()">重试</button></p>
+      <LedgerCalendar :month="anchor" :selected="selectedDate" :today="today" :direction="periodDirection"
+        :points="stats?.points ?? []" @select="selectedDate = $event" />
     </section>
 
     <template v-if="view !== 'chart'">
@@ -754,15 +742,16 @@ function openEntry(entryId?: string): void {
 .ledger-hero-label { font-weight: 650; }
 .ledger-calendar-card { padding: 12px; margin-bottom: 16px; }
 .chart-toolbar-card {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 10px 12px;
   margin-bottom: 14px;
   box-shadow: var(--shadow-card);
 }
-.toolbar-views { display: flex; align-items: center; gap: 4px; }
+.toolbar-views { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
 .view-pill {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-height: var(--touch-target); padding: 0 10px; border: 0; border-radius: var(--radius-pill);
@@ -781,8 +770,9 @@ function openEntry(entryId?: string): void {
 }
 .calendar-heading { justify-content: flex-end; margin-bottom: 8px; }
 @media (max-width: 365px) {
-  .view-pill .app-icon { display: none; }
-  .view-pill { justify-content: center; min-width: var(--touch-target); padding-inline: 6px; }
+  .chart-toolbar-card { gap: 6px; padding-inline: 10px; }
+  .calendar-heading .view-pill .app-icon { display: none; }
+  .calendar-heading .view-pill { min-width: var(--touch-target); padding-inline: 6px; }
 }
 
 .calendar-heading .round-tool { background: var(--color-bg-subtle); }
@@ -908,6 +898,17 @@ function openEntry(entryId?: string): void {
 .period-tabs.has-pill button.active {
   background: transparent;
   box-shadow: none;
+}
+
+@container (max-width: 348px) {
+  .period-tabs button { padding-inline: 10px; }
+  .view-pill { gap: 3px; padding-inline: 8px; }
+}
+
+@container (max-width: 300px) {
+  .view-pill .app-icon { display: none; }
+  .view-pill { min-width: var(--touch-target); padding-inline: 6px; }
+  .period-tabs button { padding-inline: 9px; }
 }
 
 .period-nav {

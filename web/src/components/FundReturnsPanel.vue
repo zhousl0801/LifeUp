@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { fetchFundReturnDay, fetchFundReturns } from '../api/funds'
 import { getApiErrorMessage } from '../api/client'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
@@ -11,7 +11,7 @@ import LoadingState from './LoadingState.vue'
 import LoadingButton from './LoadingButton.vue'
 import { amountTone, formatBusinessDate, formatSignedMoney, todayInBusinessTimeZone } from '../utils/format'
 import type { TrendRange } from '../types/trend'
-import type { FundReturn, FundReturnDay, FundReturnPoint } from '../types/fundReturn'
+import type { FundReturn, FundReturnDay, FundReturnDayRow, FundReturnPoint } from '../types/fundReturn'
 
 const props = defineProps<{
   groupId: string | null
@@ -24,8 +24,14 @@ const rangeOptions: { key: TrendRange; label: string }[] = [
   { key: 'year', label: '今年' },
   { key: 'all', label: '全部' }
 ]
-const { amountsMasked, maskMoney } = useAmountPrivacy()
+const routineReturnNotes = new Set([
+  '未披露净值的日期不计当日收益，累计收益沿用上一个有效值。',
+  '未披露净值的日期不计当日收益。'
+])
+const { amountsMasked } = useAmountPrivacy()
 const today = todayInBusinessTimeZone()
+const infoPanelId = useId()
+const infoOpen = shallowRef(false)
 const range = ref<TrendRange>('month')
 const rangeTrackRef = useTemplateRef<HTMLElement>('rangeTrack')
 const monthDirection = shallowRef<-1 | 0 | 1>(0)
@@ -55,6 +61,39 @@ const pointByDate = computed(() => new Map((data.value?.points ?? []).map((point
 const calendarCells = computed(() => buildCalendar(calendarMonth.value))
 const canGoPrev = computed(() => calendarMonth.value > minMonth.value)
 const canGoNext = computed(() => calendarMonth.value < maxMonth.value)
+const visibleReturnNotes = computed(() => {
+  const current = data.value
+  if (!current) return []
+
+  const filtered = current.notes.filter((note) => !routineReturnNotes.has(note))
+  if (
+    current.intervalFrom
+    && current.intervalFrom !== current.from
+    && !filtered.some((note) => note.includes(current.intervalFrom))
+  ) {
+    return [`区间盈亏自 ${formatBusinessDate(current.intervalFrom)} 起算。`, ...filtered]
+  }
+  return filtered
+})
+const daySummaryNote = computed(() => {
+  const current = day.value
+  if (!current || current.status === 'complete') return ''
+  if (current.status === 'notDisclosed') return '未披露'
+  if (
+    current.status === 'partial'
+    || (current.totalPositions > 0 && current.coveredPositions < current.totalPositions)
+  ) {
+    return `${statusLabel(current.status)} · ${current.coveredPositions}/${current.totalPositions} 个持仓可计算`
+  }
+  return statusLabel(current.status)
+})
+const visibleDayNotes = computed(() => {
+  const current = day.value
+  if (!current) return []
+  return current.notes.filter((note) =>
+    !(current.status === 'notDisclosed' && note === '该日没有基金披露净值。')
+  )
+})
 
 onMounted(load)
 
@@ -213,6 +252,13 @@ function statusLabel(status: string): string {
   }
 }
 
+function rowStatusNote(row: FundReturnDayRow): string {
+  const note = row.note?.trim() ?? ''
+  if (row.status === 'complete') return note
+  const detail = row.status === 'notDisclosed' && note === '该日未披露净值。' ? '' : note
+  return [statusLabel(row.status), detail].filter(Boolean).join(' · ')
+}
+
 function rowTitle(shareClass: string | null, platform: string | null): string {
   return [shareClass ? `${shareClass} 类` : null, platform].filter(Boolean).join(' · ')
 }
@@ -220,31 +266,25 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
 
 <template>
   <section class="return-panel">
-    <div class="return-head">
-      <div>
-        <h2>投资收益走势</h2>
-        <p>按净值披露日归属，未披露日期不计收益</p>
-      </div>
-      <div ref="rangeTrack" class="range-tabs" :class="{ 'has-pill': rangePillReady }" role="tablist" aria-label="收益区间">
-        <span
-          v-if="rangePillReady"
-          class="range-pill"
-          :class="{ 'is-animated': rangePillAnimated }"
-          :style="rangePillStyle"
-          aria-hidden="true"
-        />
-        <button
-          v-for="option in rangeOptions"
-          :key="option.key"
-          type="button"
-          :class="{ active: range === option.key }"
-          role="tab"
-          :aria-selected="range === option.key"
-          @click="range = option.key"
-        >
-          {{ option.label }}
-        </button>
-      </div>
+    <div ref="rangeTrack" class="range-tabs" :class="{ 'has-pill': rangePillReady }" role="tablist" aria-label="收益区间">
+      <span
+        v-if="rangePillReady"
+        class="range-pill"
+        :class="{ 'is-animated': rangePillAnimated }"
+        :style="rangePillStyle"
+        aria-hidden="true"
+      />
+      <button
+        v-for="option in rangeOptions"
+        :key="option.key"
+        type="button"
+        :class="{ active: range === option.key }"
+        role="tab"
+        :aria-selected="range === option.key"
+        @click="range = option.key"
+      >
+        {{ option.label }}
+      </button>
     </div>
 
     <LoadingState v-if="isLoading && !data" variant="chart" compact label="正在读取投资收益" />
@@ -261,36 +301,43 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
             <MoneyAmount v-if="data.intervalProfit !== null" :value="data.intervalProfit" signed />
             <template v-else>—</template>
           </b>
-          <small>自 {{ formatBusinessDate(data.intervalFrom) }} 起，含在途</small>
-        </div>
-        <div>
-          <span>持有收益</span>
-          <b :class="amountsMasked ? '' : amountTone(data.holdingProfit)">
-            <MoneyAmount v-if="data.holdingProfit !== null" :value="data.holdingProfit" signed />
-            <template v-else>—</template>
-          </b>
-          <small>当前已确认持仓估值 − 成本</small>
         </div>
         <div>
           <span>区间收益率</span>
           <b :class="amountsMasked ? '' : amountTone(data.intervalRate)">
             {{ data.intervalRate === null ? '—' : amountsMasked ? '••••' : `${formatSignedMoney(data.intervalRate)}%` }}
           </b>
-          <small>以区间起始资产为分母，非年化</small>
         </div>
       </div>
 
-      <p class="return-meta">
-        {{ data.points.length }} 天 · 净值披露 {{ data.disclosureDays }} 天 · 区间
-        {{ formatBusinessDate(data.from) }} — {{ formatBusinessDate(data.to) }}
-      </p>
-
       <div class="calendar-card">
         <header class="calendar-head">
-          <button type="button" :disabled="!canGoPrev" aria-label="上个月" @click="shiftMonth(-1)">‹</button>
-          <strong>{{ monthLabel }}</strong>
-          <button type="button" :disabled="!canGoNext" aria-label="下个月" @click="shiftMonth(1)">›</button>
+          <button type="button" class="calendar-nav" :disabled="!canGoPrev" aria-label="上个月" @click="shiftMonth(-1)">‹</button>
+          <div class="calendar-title">
+            <strong>{{ monthLabel }}</strong>
+            <button
+              type="button"
+              class="info-button"
+              aria-label="收益口径说明"
+              :aria-expanded="infoOpen"
+              :aria-controls="infoPanelId"
+              @click="infoOpen = !infoOpen"
+            >
+              <span aria-hidden="true">ⓘ</span>
+            </button>
+          </div>
+          <button type="button" class="calendar-nav" :disabled="!canGoNext" aria-label="下个月" @click="shiftMonth(1)">›</button>
         </header>
+        <Transition name="collapse-reveal">
+          <div v-if="infoOpen" :id="infoPanelId" class="calendar-info-panel" role="region" aria-label="收益口径说明">
+            <ul class="calendar-info-list">
+              <li>按净值披露日归属；未披露日期不计当日收益，累计收益沿用上一有效值。</li>
+              <li>区间盈亏含在途资金；区间收益率以区间起始资产为分母，非年化。</li>
+              <li>“—”表示当天没有新净值披露或依据不足，不代表收益为 0。</li>
+              <li>盈亏不足 1 万元时按元取整，达到 1 万元时以“万”为单位显示。点击日期可查看精确明细。</li>
+            </ul>
+          </div>
+        </Transition>
         <div class="calendar-weekdays" aria-hidden="true">
           <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
         </div>
@@ -313,23 +360,20 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
             </template>
           </button>
         </div>
-        <p class="calendar-note">“—”表示当天没有新净值披露或依据不足，不代表收益为 0；日历金额按元取整，点击日期查看精确明细。</p>
       </div>
 
       <div v-if="data.points.length" class="chart-card">
         <FundReturnChart :points="data.points" :range="data.range" />
-        <p v-if="!amountsMasked" class="chart-color-note">红涨绿跌；柱形在零线上下表示当日盈亏，折线为累计收益。</p>
       </div>
 
-      <ul v-if="data.notes.length" class="return-notes">
-        <li v-for="note in data.notes" :key="note">{{ note }}</li>
+      <ul v-if="visibleReturnNotes.length" class="return-notes">
+        <li v-for="note in visibleReturnNotes" :key="note">{{ note }}</li>
       </ul>
     </template>
 
     <BottomSheet
       :open="daySheetOpen"
       :title="selectedDate ? `${formatBusinessDate(selectedDate)}收益` : '当日收益'"
-      subtitle="按净值披露日归属"
       @close="daySheetOpen = false"
     >
       <LoadingState v-if="dayLoading" variant="list" :rows="3" compact label="正在读取当日收益" />
@@ -344,12 +388,12 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
               {{ day.totalProfit === null ? '—' : amountsMasked ? '••••' : formatSignedMoney(day.totalProfit) }}
             </b>
           </div>
-          <p>{{ statusLabel(day.status) }} · {{ day.coveredPositions }}/{{ day.totalPositions }} 个持仓可计算</p>
+          <p v-if="daySummaryNote">{{ daySummaryNote }}</p>
         </div>
 
         <section v-if="day.positions.length" class="day-position-list">
           <article v-for="row in day.positions" :key="row.positionId" class="day-position">
-            <div>
+            <div class="day-position-copy">
               <strong>{{ row.name }}</strong>
               <small>{{ rowTitle(row.shareClass, row.platform) || '未标类别' }}</small>
             </div>
@@ -357,17 +401,13 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
               <b :class="amountsMasked ? '' : amountTone(row.dailyProfit)">
                 {{ row.dailyProfit === null ? '—' : amountsMasked ? '••••' : formatSignedMoney(row.dailyProfit) }}
               </b>
-              <small>
-                估值 {{ maskMoney(row.value) }}
-                · 净值 {{ row.netValue === null ? '—' : row.netValue }}
-              </small>
-              <small>{{ statusLabel(row.status) }}<template v-if="row.note"> · {{ row.note }}</template></small>
             </div>
+            <small v-if="rowStatusNote(row)" class="day-position-note">{{ rowStatusNote(row) }}</small>
           </article>
         </section>
 
-        <ul v-if="day.notes.length" class="return-notes">
-          <li v-for="note in day.notes" :key="note">{{ note }}</li>
+        <ul v-if="visibleDayNotes.length" class="return-notes">
+          <li v-for="note in visibleDayNotes" :key="note">{{ note }}</li>
         </ul>
       </template>
     </BottomSheet>
@@ -379,29 +419,10 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
   margin-top: 18px;
 }
 
-.return-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.return-head h2 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.return-head p {
-  margin: 4px 0 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-}
-
 .range-tabs {
   position: relative;
-  display: flex;
-  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   border-radius: var(--radius-control);
@@ -449,20 +470,20 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
 
 .return-summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 12px;
 }
 
 .return-summary > div {
   min-width: 0;
-  padding: 11px 9px;
+  padding: 11px 12px;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
 }
 
-.return-summary span {
+.return-summary > div > span {
   display: block;
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
@@ -472,25 +493,11 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
   display: block;
   margin-top: 5px;
   overflow: hidden;
-  font-size: 0.8125rem;
-  font-weight: 500;
+  font-size: 0.9375rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.return-summary small {
-  display: block;
-  margin-top: 4px;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.45;
-}
-
-.return-meta {
-  margin: 9px 0 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
 }
 
 .chart-card {
@@ -510,18 +517,27 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
 }
 
 .calendar-head {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: var(--touch-target) minmax(0, 1fr) var(--touch-target);
   align-items: center;
 }
 
-.calendar-head strong {
-  font-size: 0.75rem;
-  font-weight: 600;
+.calendar-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
 }
 
-.calendar-head button {
-  width: 30px;
+.calendar-head strong {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.calendar-nav {
+  width: var(--touch-target);
   min-height: var(--touch-target);
   border: 0;
   border-radius: var(--radius-tag);
@@ -530,8 +546,48 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
   font-size: 1rem;
 }
 
-.calendar-head button:disabled {
+.calendar-nav:disabled {
   color: var(--color-text-disabled);
+}
+
+.info-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: var(--touch-target);
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-footnote);
+  line-height: 1;
+  transition: color var(--motion-feedback) var(--ease-move);
+}
+
+.info-button[aria-expanded='true'],
+.info-button:hover {
+  color: var(--color-brand);
+}
+
+.calendar-info-panel {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.6;
+}
+
+.calendar-info-list {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.calendar-info-list li + li {
+  margin-top: 3px;
 }
 
 .calendar-weekdays,
@@ -656,13 +712,6 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
   }
 }
 
-.calendar-note {
-  margin: 9px 0 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.6;
-}
-
 .return-notes {
   margin: 10px 0 0;
   padding-left: 16px;
@@ -709,18 +758,24 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
 }
 
 .day-position {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 10px;
   padding: 10px;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
+}
+
+.day-position-copy {
+  min-width: 0;
 }
 
 .day-position strong {
   display: block;
   font-size: var(--text-footnote);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .day-position small {
@@ -731,21 +786,20 @@ function rowTitle(shareClass: string | null, platform: string | null): string {
   line-height: 1.5;
 }
 
+.day-position-note {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+
 .day-position-value {
   flex: 0 0 auto;
   text-align: right;
+  white-space: nowrap;
 }
 
 .day-position-value b {
   font-size: 0.75rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-}
-.chart-color-note {
-  margin: 6px 2px 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.5;
-  text-align: center;
 }
 </style>

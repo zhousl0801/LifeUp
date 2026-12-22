@@ -852,9 +852,11 @@ test('removes redundant fund hero/tab copy while keeping unconfirmed date warnin
     await flushPromises()
     expect(view.get('.funds-hero .hero-label').text()).toContain('持仓日期待确认')
     expect(view.find('.funds-metrics .hero-foot').exists()).toBe(false)
+    expect(view.find('.positions-cash-head').exists()).toBe(false)
+    expect(view.get('.funds-hero > .hero-foot').text()).toContain('可用现金')
+    expect(view.get('.funds-hero > .funds-metrics + .hero-foot').text()).toContain('可用现金')
     expect(view.find('.funds-pending-reminder').exists()).toBe(true)
     expect(view.findAll('h2').map((node) => node.text())).not.toContain('持仓明细')
-    expect(view.get('.positions-cash-head .meta').text()).toContain('可用现金')
     expect(view.findAll('.fund-title small').map((node) => node.text())).toEqual(['纳斯达克指数', '未分组'])
     expect(view.text()).not.toContain('个类别')
 

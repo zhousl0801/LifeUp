@@ -341,17 +341,35 @@ test('saving outside the current ledger filters keeps the list and shows a conci
   }, '')
   returnToLedger({ action: 'create', entry })
   mocks.entries.mockResolvedValue({ page: 1, totalCount: 0, entries: [] })
-  mocks.stats.mockResolvedValue({ expense: 300, points: [] })
+  mocks.stats.mockResolvedValue({
+    from: '2026-10-01', to: '2026-10-31', income: 0, expense: 300, coveredDays: 1,
+    incomeDailyAverage: 0, expenseDailyAverage: 10, incomeCategories: [], expenseCategories: [], points: []
+  })
   const view = mount(LedgerView)
   try {
     await flushPromises()
     expect(view.get('.period-nav strong').text()).toContain('10月')
-    expect(view.get('.calendar-heading').find('strong').exists()).toBe(false)
+    expect(view.find('.calendar-heading').exists()).toBe(false)
+    const toolbar = view.get('.chart-toolbar-card')
+    expect(toolbar.find('strong').exists()).toBe(false)
+    expect(toolbar.findAll('[aria-label="账本周期"] button').map(button => button.text())).toEqual(['日', '月', '年'])
+    expect(toolbar.find('[aria-label="账单视图"]').exists()).toBe(true)
     expect(view.get('[aria-label="账单列表"]').attributes('aria-pressed')).toBe('true')
     expect(view.get<HTMLInputElement>('input[type="search"]').element.value).toBe('午餐')
     expect(scrollTo).toHaveBeenCalledWith({ top: 126 })
     expect(messages.value.at(-1)?.text).toBe('已保存')
     expect(mocks.push).not.toHaveBeenCalled()
+
+    await view.get('[aria-label="收支图表"]').trigger('click')
+    await flushPromises()
+    expect(view.findAll('.chart-toolbar-card [aria-label="图表周期"] button').map(button => button.text())).toEqual(['月', '年'])
+    expect(view.get('[aria-label="收支图表"]').attributes('aria-pressed')).toBe('true')
+
+    await view.get('[aria-label="收支日历"]').trigger('click')
+    await flushPromises()
+    expect(view.find('.chart-toolbar-card').exists()).toBe(false)
+    expect(view.find('.calendar-heading').exists()).toBe(true)
+    expect(view.find('.calendar-grid').exists()).toBe(true)
   } finally {
     view.unmount()
     window.history.replaceState(previous, '')

@@ -1561,6 +1561,7 @@ function goBack(): void {
             <span>{{ todayProfitStatus || '净值已更新' }}</span>
           </small>
         </div>
+        <p class="hero-foot">可用现金 {{ maskMoney(overview.cashBalance) }}</p>
       </section>
 
       <InlineRetry v-if="overviewStale && !isLoading" @retry="loadOverview(true)">持仓未更新，显示上次记录</InlineRetry>
@@ -1649,10 +1650,6 @@ function goBack(): void {
           </span>
           <span class="pending-reminder-action">去处理 <AppIcon name="chevron" /></span>
         </button>
-
-        <div class="section-head positions-cash-head">
-          <span class="meta">可用现金 {{ maskMoney(overview.cashBalance) }}</span>
-        </div>
 
         <div v-if="scopedFunds.length > 1" class="fund-sort" role="group" aria-label="持仓排序">
           <button
@@ -3023,11 +3020,6 @@ function goBack(): void {
   font-size: 1.125rem;
   font-weight: 700;
   letter-spacing: -0.3px;
-}
-
-.positions-cash-head {
-  justify-content: flex-end;
-  margin: 0 0 10px;
 }
 
 .meta {

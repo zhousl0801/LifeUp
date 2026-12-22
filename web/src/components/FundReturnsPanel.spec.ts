@@ -72,22 +72,74 @@ beforeEach(() => {
   document.body.innerHTML = ''
 })
 
-test('separates interval profit from holding profit and labels coverage', async () => {
+test('shows streamlined summary, removes permanent copy, and reveals methodology on demand', async () => {
   const view = mount(FundReturnsPanel, {
     props: { groupId: null, ungrouped: false },
     global: { stubs: { FundReturnChart: true } }
   })
   await flushPromises()
 
-  const summary = view.find('.return-summary').text()
-  expect(summary).toContain('区间盈亏')
-  expect(summary).toContain('+150.00')
-  expect(summary).toContain('持有收益')
-  expect(summary).toContain('+300.00')
-  expect(summary).toContain('区间收益率')
-  expect(view.find('.return-meta').text()).toContain('净值披露 2 天')
-  expect(view.find('.calendar-note').text()).toContain('不代表收益为 0')
+  expect(view.find('h2').exists()).toBe(false)
+  expect(view.find('.return-meta').exists()).toBe(false)
+  expect(view.find('.calendar-note').exists()).toBe(false)
+  expect(view.find('.chart-color-note').exists()).toBe(false)
+  expect(view.element.firstElementChild?.classList.contains('range-tabs')).toBe(true)
+
+  const summary = view.find('.return-summary')
+  expect(summary.findAll(':scope > div > span').map((item) => item.text())).toEqual(['区间盈亏', '区间收益率'])
+  expect(summary.text()).toContain('+150.00')
+  expect(summary.text()).toContain('+5.00%')
+  expect(summary.text()).not.toContain('持有收益')
+  expect(summary.findAll('small')).toHaveLength(0)
+
+  const notesText = view.find('.return-notes').text()
+  expect(notesText).toContain('区间盈亏自 2026年10月10日 起算。')
+  expect(notesText).not.toContain('未披露净值的日期不计当日收益')
+
+  const infoButton = view.get('button[aria-label="收益口径说明"]')
+  expect(infoButton.attributes('aria-expanded')).toBe('false')
+  expect(view.find('.calendar-info-panel').exists()).toBe(false)
+
+  await infoButton.trigger('click')
+  expect(infoButton.attributes('aria-expanded')).toBe('true')
+  const panelId = infoButton.attributes('aria-controls')!
+  const panel = view.get(`#${CSS.escape(panelId)}`)
+  expect(panel.text()).toContain('按净值披露日归属')
+  expect(panel.text()).toContain('含在途')
+  expect(panel.text()).toContain('分母')
+  expect(panel.text()).toContain('非年化')
+  expect(panel.text()).toContain('不代表收益为 0')
+  expect(panel.text()).toContain('取整')
+  expect(panel.text()).toContain('达到 1 万元时以“万”为单位显示')
+  expect(panel.text()).toContain('点击日期')
+
+  await infoButton.trigger('click')
+  expect(infoButton.attributes('aria-expanded')).toBe('false')
+  expect(view.find('.calendar-info-panel').exists()).toBe(false)
   expect(mocks.returns).toHaveBeenCalledWith('month', null, false)
+  view.unmount()
+})
+
+test('preserves backend anomaly notes without duplicating start-date deviation', async () => {
+  const custom = structuredClone(returns)
+  custom.notes = [
+    '区间盈亏自 2026-10-10 起算，此前部分基金尚无持仓依据。',
+    '部分持仓核对缺少当日行情，区间盈亏不计算。',
+    '未披露净值的日期不计当日收益，累计收益沿用上一个有效值。'
+  ]
+  mocks.returns.mockResolvedValue(custom)
+
+  const view = mount(FundReturnsPanel, {
+    props: { groupId: null, ungrouped: false },
+    global: { stubs: { FundReturnChart: true } }
+  })
+  await flushPromises()
+
+  const items = view.findAll('.return-notes li').map((item) => item.text())
+  expect(items).toEqual([
+    '区间盈亏自 2026-10-10 起算，此前部分基金尚无持仓依据。',
+    '部分持仓核对缺少当日行情，区间盈亏不计算。'
+  ])
   view.unmount()
 })
 
@@ -105,7 +157,7 @@ test('changing range refetches and keeps the selected month', async () => {
   view.unmount()
 })
 
-test('calendar day shows undisclosed rows with a dash instead of zero', async () => {
+test('calendar day shows undisclosed rows cleanly without subtitle, valuation or duplicate reasons', async () => {
   const view = mount(FundReturnsPanel, {
     props: { groupId: null, ungrouped: false },
     global: { stubs: { FundReturnChart: true } }
@@ -119,10 +171,58 @@ test('calendar day shows undisclosed rows with a dash instead of zero', async ()
 
   expect(mocks.day).toHaveBeenCalledWith('2026-10-12', null, false)
   const sheet = document.querySelector('.sheet')!
+  expect(sheet.querySelector('.sheet-head p')).toBeNull()
   expect(sheet.textContent).toContain('当日合计')
-  expect(sheet.textContent).toContain('未披露')
+  expect(sheet.querySelector('.day-summary p')?.textContent).toBe('未披露')
   expect(sheet.textContent).toContain('纳指基金')
+  expect(sheet.textContent).toContain('A 类 · 平台一')
   expect(sheet.textContent).toContain('—')
+  expect(sheet.textContent).not.toMatch(/估值|净值 12|该日未披露净值|该日没有基金披露净值/)
+  view.unmount()
+})
+
+test('calendar day keeps partial disclosure counts and anomaly reasons while hiding normal rows', async () => {
+  mocks.day.mockResolvedValue({
+    date: '2026-10-12',
+    totalProfit: -20.56,
+    disclosedFunds: 1,
+    totalFunds: 2,
+    coveredPositions: 1,
+    totalPositions: 2,
+    isComplete: false,
+    status: 'partial',
+    positions: [
+      {
+        positionId: 'p1', name: '基金甲', shareClass: 'A', platform: '平台一',
+        value: 1200, dailyProfit: -20.56, netValue: 1.23, netValueDate: '2026-10-12',
+        hasDisclosure: true, isComplete: true, status: 'complete', note: null
+      },
+      {
+        positionId: 'p2', name: '基金乙', shareClass: 'C', platform: '平台二',
+        value: 800, dailyProfit: null, netValue: 0.98, netValueDate: '2026-10-10',
+        hasDisclosure: true, isComplete: false, status: 'insufficient', note: '缺少前一净值日，无法计算当日收益。'
+      }
+    ],
+    notes: ['该日仅有部分基金或份额类别披露，合计只包含已披露项目。']
+  })
+
+  const view = mount(FundReturnsPanel, {
+    props: { groupId: null, ungrouped: false },
+    global: { stubs: { FundReturnChart: true } }
+  })
+  await flushPromises()
+
+  await view.findAll('.calendar-day').find((button) => button.text().startsWith('12'))!.trigger('click')
+  await flushPromises()
+
+  const sheet = document.querySelector('.sheet')!
+  expect(sheet.querySelector('.day-summary p')?.textContent).toBe('部分披露 · 1/2 个持仓可计算')
+  const rows = [...sheet.querySelectorAll('.day-position')]
+  expect(rows[0]!.textContent).toContain('−20.56')
+  expect(rows[0]!.textContent).not.toMatch(/已披露|估值|净值/)
+  expect(rows[1]!.textContent).toContain('依据不足 · 缺少前一净值日，无法计算当日收益。')
+  expect(rows[1]!.textContent).not.toMatch(/估值|净值 0\.98/)
+  expect(sheet.querySelector('.return-notes')?.textContent).toContain('该日仅有部分基金或份额类别披露')
   view.unmount()
 })
 
