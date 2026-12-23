@@ -257,7 +257,7 @@ function clearErrors(): void {
   border-radius: 0;
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: right;

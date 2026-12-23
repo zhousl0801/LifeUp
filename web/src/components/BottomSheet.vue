@@ -38,8 +38,9 @@ function lockPageScroll(): () => void {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef as localShallowRef, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef as localShallowRef, toRef, useId, watch } from 'vue'
 import { isReducedMotion } from '../composables/useReducedMotion'
+import { useKeyboardAvoidance } from '../composables/useKeyboardAvoidance'
 
 const props = defineProps<{
   open: boolean
@@ -57,8 +58,7 @@ const sheetId = useId()
 const sheet = localShallowRef<HTMLElement | null>(null)
 const dragY = localShallowRef(0)
 const dragging = localShallowRef(false)
-const keyboardInset = localShallowRef(0)
-const viewportHeight = localShallowRef<number | null>(null)
+const { keyboardInset, viewportHeight } = useKeyboardAvoidance(sheet, toRef(props, 'open'))
 const registration: OpenSheet = { element: () => sheet.value, previousFocus: null }
 
 interface DragSample {
@@ -74,7 +74,6 @@ let dragBaseOffset = 0
 let dragSheetHeight = 360
 let dragSamples: DragSample[] = []
 let wasOpen = false
-let viewportBound = false
 let keyboardResizing = false
 let keyboardResizeTimer: number | undefined
 const lastStackIndex = shallowRef(0)
@@ -120,80 +119,15 @@ function readVisualTranslateY(): number {
   return 0
 }
 
-function scrollFocusedControlIntoView(): void {
-  const active = document.activeElement
-  if (!(active instanceof HTMLElement) || !sheet.value?.contains(active)) return
-  if (!active.matches('input, textarea, select')) return
-  const viewport = window.visualViewport
-  if (viewport) {
-    const rect = active.getBoundingClientRect()
-    const visibleTop = viewport.offsetTop + 8
-    const visibleBottom = viewport.offsetTop + viewport.height - 8
-    if (rect.top >= visibleTop && rect.bottom <= visibleBottom) {
-      return
-    }
-  }
-  active.scrollIntoView?.({ block: 'nearest' })
-}
-
-function syncVisualViewport(): void {
-  const viewport = window.visualViewport
-  if (!viewport) {
-    keyboardInset.value = 0
-    viewportHeight.value = null
-    return
-  }
-
-  const layoutHeight = window.innerHeight || document.documentElement.clientHeight
-  const occluded = Math.max(0, Math.round(layoutHeight - viewport.height - viewport.offsetTop))
-  const nextInset = occluded > 80 ? occluded : 0
-  if (nextInset !== keyboardInset.value) {
-    keyboardResizing = true
-    if (dragging.value) {
-      resetDrag()
-    }
-    window.clearTimeout(keyboardResizeTimer)
-    keyboardResizeTimer = window.setTimeout(() => {
-      keyboardResizing = false
-    }, 180)
-  }
-
-  if (nextInset > 0) {
-    keyboardInset.value = nextInset
-    viewportHeight.value = Math.max(200, Math.floor(viewport.height))
-    void nextTick(scrollFocusedControlIntoView)
-  } else {
-    keyboardInset.value = 0
-    viewportHeight.value = null
-  }
-}
-
-function bindVisualViewport(): void {
-  if (viewportBound || !window.visualViewport) return
-  viewportBound = true
-  window.visualViewport.addEventListener('resize', syncVisualViewport)
-  window.visualViewport.addEventListener('scroll', syncVisualViewport)
-  syncVisualViewport()
-}
-
-function unbindVisualViewport(): void {
-  if (viewportBound && window.visualViewport) {
-    window.visualViewport.removeEventListener('resize', syncVisualViewport)
-    window.visualViewport.removeEventListener('scroll', syncVisualViewport)
-  }
-  viewportBound = false
-  keyboardResizing = false
+watch(keyboardInset, (nextInset, previousInset) => {
+  if (nextInset === previousInset) return
+  keyboardResizing = true
+  if (dragging.value) resetDrag()
   window.clearTimeout(keyboardResizeTimer)
-  keyboardInset.value = 0
-  viewportHeight.value = null
-}
-
-function handleFocusIn(event: FocusEvent): void {
-  const target = event.target
-  if (!(target instanceof HTMLElement) || !target.matches('input, textarea, select')) return
-  syncVisualViewport()
-  void nextTick(scrollFocusedControlIntoView)
-}
+  keyboardResizeTimer = window.setTimeout(() => {
+    keyboardResizing = false
+  }, 180)
+})
 
 watch(
   () => props.closeDisabled,
@@ -218,13 +152,11 @@ watch(
       syncSheetCount()
       registration.previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       resetDrag()
-      bindVisualViewport()
       await nextTick()
       // 不自动聚焦输入框，避免打开 sheet 就弹出键盘；先把焦点放在对话框本身。
       if (openSheets.value.at(-1) === registration) sheet.value?.focus({ preventScroll: true })
     } else if (wasOpen) {
       wasOpen = false
-      unbindVisualViewport()
       unregisterSheet()
     }
   },
@@ -237,7 +169,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleKeydown)
-  unbindVisualViewport()
+  window.clearTimeout(keyboardResizeTimer)
   resetDrag()
   unregisterSheet()
 })
@@ -530,7 +462,7 @@ async function endDrag(event: PointerEvent): Promise<void> {
         <section
           ref="sheet"
           class="sheet"
-          :class="{ dragging, 'keyboard-open': keyboardInset > 0, 'is-recessed': isRecessed }"
+          :class="{ dragging, 'keyboard-open': keyboardInset > 0, 'is-recessed': isRecessed, 'has-footer': Boolean($slots.footer) }"
           :style="{
             '--sheet-drag-y': `${dragY}px`,
             ...(viewportHeight !== null ? { '--sheet-max-height': `${Math.max(200, viewportHeight - 16)}px` } : {})
@@ -540,7 +472,6 @@ async function endDrag(event: PointerEvent): Promise<void> {
           :aria-labelledby="sheetId"
           :inert="isRecessed || undefined"
           tabindex="-1"
-          @focusin="handleFocusIn"
         >
           <div
             class="sheet-grabber"
@@ -576,6 +507,9 @@ async function endDrag(event: PointerEvent): Promise<void> {
           </header>
           <div class="sheet-body">
             <slot />
+          </div>
+          <div v-if="$slots.footer" class="sheet-footer">
+            <slot name="footer" />
           </div>
         </section>
       </div>
@@ -679,6 +613,7 @@ async function endDrag(event: PointerEvent): Promise<void> {
 }
 
 .sheet-grabber {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   height: 44px;
@@ -701,6 +636,7 @@ async function endDrag(event: PointerEvent): Promise<void> {
 }
 
 .sheet-head {
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -765,6 +701,27 @@ async function endDrag(event: PointerEvent): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.sheet.has-footer {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.has-footer .sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.sheet-footer {
+  flex-shrink: 0;
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-page);
 }
 
 @media (min-width: 600px) {

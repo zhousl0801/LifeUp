@@ -229,6 +229,7 @@ function money(value: number): string {
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
+  font-size: 1rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }

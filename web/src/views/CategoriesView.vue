@@ -668,7 +668,7 @@ onBeforeUnmount(() => {
 .category-form input:not([type='checkbox']), .category-form select {
   appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; min-height: 30px; padding: 2px 0;
   border: 0; border-radius: 0; background: transparent; color: var(--color-text-primary);
-  font-size: 0.9375rem; font-weight: 500; text-align: right; text-align-last: right;
+  font-size: 1rem; font-weight: 500; text-align: right; text-align-last: right;
 }
 .category-form select {
   padding-right: 16px;

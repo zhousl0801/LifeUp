@@ -73,6 +73,24 @@ test('keeps the page locked until the final stacked sheet closes', async () => {
   }
 })
 
+test('keeps footer actions outside the independently scrollable form body', async () => {
+  const view = mount(BottomSheet, {
+    props: { open: true, title: '调整预测' },
+    slots: {
+      default: '<form id="long-form"><input type="text" /></form>',
+      footer: '<button type="submit" form="long-form">保存</button>'
+    },
+    global: { stubs: { teleport: true } }
+  })
+
+  await nextTick()
+  expect(view.get('.sheet').classes()).toContain('has-footer')
+  expect(view.find('.sheet-body form#long-form').exists()).toBe(true)
+  expect(view.get('.sheet-footer button').text()).toBe('保存')
+  expect(view.find('.sheet-body button').exists()).toBe(false)
+  view.unmount()
+})
+
 test('lifts the sheet above the virtual keyboard when visualViewport shrinks', async () => {
   const listeners = new Map<string, Set<EventListener>>()
   const visualViewport = {

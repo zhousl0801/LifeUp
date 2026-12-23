@@ -1029,7 +1029,7 @@ function openEntry(entryId?: string): void {
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
-  font-size: var(--text-subhead);
+  font-size: 1rem;
 }
 
 .filter-row input:focus-visible,

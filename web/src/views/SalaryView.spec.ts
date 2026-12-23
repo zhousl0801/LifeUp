@@ -153,7 +153,7 @@ test('creates a profile from existing plan prefill and saves it', async () => {
   api.salary.mockResolvedValue({ profile: { ...salaryProfile, bonusMonths: 0, bonusNetAmount: 0 } })
   api.save.mockResolvedValue({ profile: { ...salaryProfile, bonusMonths: 0, bonusNetAmount: 0 } })
 
-  document.querySelector<HTMLButtonElement>('.salary-form button[type="submit"]')!.click()
+  document.querySelector<HTMLButtonElement>('button[form="salary-profile-form"]')!.click()
   await flushPromises()
 
   expect(api.save).toHaveBeenCalledTimes(1)

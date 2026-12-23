@@ -30,6 +30,7 @@ import BottomSheet from './BottomSheet.vue'
 import ConfirmSheet from './ConfirmSheet.vue'
 import FireExpenseCalibration from './FireExpenseCalibration.vue'
 import LoadingButton from './LoadingButton.vue'
+import SignedDecimalInput from './SignedDecimalInput.vue'
 
 const props = defineProps<{
   open: boolean
@@ -64,6 +65,12 @@ const coastOffsets = [20, 25, 30]
 const targetGroupId = useId()
 const cashflowGroupId = useId()
 const growthGroupId = useId()
+const formId = useId()
+const incomeGrowthId = useId()
+const expenseGrowthId = useId()
+const investmentReturnId = useId()
+const providentReturnId = useId()
+const assumptionsResetKey = ref(0)
 const currentYear = computed(() => props.currentYear ?? Number(todayInBusinessTimeZone().slice(0, 4)))
 const firePreview = computed(() => props.preview?.fire ?? props.fire)
 const categories = computed(() => firePreview.value?.categories ?? [])
@@ -270,6 +277,7 @@ function save(): void {
 
 function resetAssumptions(): void {
   clearPreviewTimer()
+  assumptionsResetKey.value++
   assignFieldsSilently({
     monthlyIncome: '',
     monthlyExpense: '',
@@ -326,7 +334,7 @@ function clearTargetGoal(): void {
     :close-disabled="saving"
     @close="requestClose"
   >
-    <form class="form" @submit.prevent="save">
+    <form :id="formId" class="form" @submit.prevent="save">
       <div class="goal-mode" role="group" aria-label="目标模式">
         <button type="button" :aria-pressed="goalMode === 'fire'" @click="goalMode = 'fire'">FIRE 模式</button>
         <button type="button" :aria-pressed="goalMode === 'custom'" @click="goalMode = 'custom'">自定义目标</button>
@@ -557,46 +565,47 @@ function clearTargetGoal(): void {
 
         <div class="group-fields">
           <div class="field">
-            <label class="field-control">
-              <span>收入年增长率</span>
-              <input
+            <div class="field-control">
+              <label :for="incomeGrowthId">收入年增长率</label>
+              <SignedDecimalInput
+                :id="incomeGrowthId"
+                :key="`income-growth-${sessionKey}-${assumptionsResetKey}`"
                 v-model="fields.incomeGrowthPercent"
-                aria-label="收入年增长率"
-                inputmode="decimal"
-                placeholder="0"
-                autocomplete="off"
+                label="收入年增长率"
+                :invalid="Boolean(errors.incomeGrowthPercent)"
               />
-            </label>
+            </div>
             <small v-if="errors.incomeGrowthPercent" class="field-error">{{ errors.incomeGrowthPercent }}</small>
             <small v-else-if="!fields.incomeGrowthPercent" class="hint">{{ percentHint(effective.incomeGrowthPercent) }}</small>
           </div>
 
           <div class="field">
-            <label class="field-control">
-              <span>支出年增长率</span>
-              <input
+            <div class="field-control">
+              <label :for="expenseGrowthId">支出年增长率</label>
+              <SignedDecimalInput
+                :id="expenseGrowthId"
+                :key="`expense-growth-${sessionKey}-${assumptionsResetKey}`"
                 v-model="fields.expenseGrowthPercent"
-                aria-label="支出年增长率"
-                inputmode="decimal"
-                placeholder="0"
-                autocomplete="off"
+                label="支出年增长率"
+                :invalid="Boolean(errors.expenseGrowthPercent)"
               />
-            </label>
+            </div>
             <small v-if="errors.expenseGrowthPercent" class="field-error">{{ errors.expenseGrowthPercent }}</small>
             <small v-else-if="!fields.expenseGrowthPercent" class="hint">{{ percentHint(effective.expenseGrowthPercent) }}</small>
           </div>
 
           <div class="field full">
-            <label class="field-control">
-              <span>投资年化收益率</span>
-              <input
+            <div class="field-control">
+              <label :for="investmentReturnId">投资年化收益率</label>
+              <SignedDecimalInput
+                :id="investmentReturnId"
+                :key="`investment-return-${sessionKey}-${assumptionsResetKey}`"
                 v-model="fields.investmentAnnualReturnPercent"
-                aria-label="投资年化收益率"
-                inputmode="decimal"
+                label="投资年化收益率"
                 placeholder="例如 4.5"
-                autocomplete="off"
+                :invalid="Boolean(errors.investmentAnnualReturnPercent)"
               />
-            </label>
+            </div>
             <small v-if="errors.investmentAnnualReturnPercent" class="field-error">{{ errors.investmentAnnualReturnPercent }}</small>
             <small v-else-if="!fields.investmentAnnualReturnPercent" class="hint">{{ percentHint(effective.investmentAnnualReturnPercent) }}</small>
             <div class="presets">
@@ -614,16 +623,18 @@ function clearTargetGoal(): void {
           </div>
 
           <div class="field">
-            <label class="field-control">
-              <span>公积金年化收益率</span>
-              <input
+            <div class="field-control">
+              <label :for="providentReturnId">公积金年化收益率</label>
+              <SignedDecimalInput
+                :id="providentReturnId"
+                :key="`provident-return-${sessionKey}-${assumptionsResetKey}`"
                 v-model="fields.providentAnnualReturnPercent"
-                aria-label="公积金年化收益率"
-                inputmode="decimal"
+                label="公积金年化收益率"
                 placeholder="1.5"
-                autocomplete="off"
+                enterkeyhint="done"
+                :invalid="Boolean(errors.providentAnnualReturnPercent)"
               />
-            </label>
+            </div>
             <small v-if="errors.providentAnnualReturnPercent" class="field-error">{{ errors.providentAnnualReturnPercent }}</small>
             <small v-else-if="!fields.providentAnnualReturnPercent" class="hint">{{ percentHint(effective.providentAnnualReturnPercent) }}</small>
           </div>
@@ -658,14 +669,16 @@ function clearTargetGoal(): void {
       </p>
 
       <p v-if="serverError" class="form-error">{{ serverError }}</p>
+    </form>
 
+    <template #footer>
       <div class="actions">
         <button type="button" class="ghost" :disabled="saving" @click="resetAssumptions">恢复假设默认</button>
-        <LoadingButton class="primary" :loading="saving" loading-label="保存中…" @click="save">
+        <LoadingButton class="primary" type="submit" :form="formId" :loading="saving" loading-label="保存中…">
           保存并重新计算
         </LoadingButton>
       </div>
-    </form>
+    </template>
   </BottomSheet>
 
   <ConfirmSheet
@@ -779,7 +792,8 @@ function clearTargetGoal(): void {
   gap: 14px;
 }
 
-.field-control > span:not(.input-unit) {
+.field-control > span:not(.input-unit):not(.signed-decimal-input),
+.field-control > label {
   margin: 0;
   color: var(--color-text-primary);
   font-size: 0.875rem;
@@ -787,7 +801,8 @@ function clearTargetGoal(): void {
 }
 
 .field input,
-.field select {
+.field select,
+.field :deep(.signed-decimal-input input) {
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
@@ -801,7 +816,7 @@ function clearTargetGoal(): void {
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -969,7 +984,6 @@ function clearTargetGoal(): void {
   display: grid;
   grid-template-columns: 1fr 1.4fr;
   gap: 10px;
-  margin-top: var(--space-4);
 }
 
 .ghost,
@@ -1039,7 +1053,7 @@ function clearTargetGoal(): void {
 
 .readonly-control b {
   margin-left: auto;
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }

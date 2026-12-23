@@ -304,3 +304,29 @@ test('entry privacy toggles the calculation without changing the draft', async (
     view.unmount()
   }
 })
+
+test('note input blurs on Enter and delays keypad restoration on blur so save stays steady', async () => {
+  vi.useFakeTimers()
+  const view = mount(EntryView, { attachTo: document.body })
+  try {
+    await flushPromises()
+    const note = view.get<HTMLInputElement>('input[aria-label="备注"]')
+    expect(view.find('.keypad').exists()).toBe(true)
+
+    note.element.focus()
+    await note.trigger('focus')
+    expect(view.find('.keypad').exists()).toBe(false)
+
+    await note.trigger('keydown', { key: 'Enter' })
+    expect(document.activeElement).not.toBe(note.element)
+
+    await note.trigger('blur')
+    expect(view.find('.keypad').exists()).toBe(false)
+
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    expect(view.find('.keypad').exists()).toBe(true)
+  } finally {
+    view.unmount()
+  }
+})

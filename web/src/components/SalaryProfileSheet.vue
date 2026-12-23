@@ -181,7 +181,7 @@ function confirmDisableProfile(): void {
     :close-disabled="saving"
     @close="requestClose"
   >
-    <form class="salary-form" @submit.prevent="submit">
+    <form id="salary-profile-form" class="salary-form" @submit.prevent="submit">
       <div class="salary-field">
         <label>
           <span>税前 Base（元/月）</span>
@@ -262,19 +262,29 @@ function confirmDisableProfile(): void {
       </div>
 
       <p v-if="serverError" class="form-error" role="alert">{{ serverError }}</p>
-
-      <LoadingButton class="primary-button salary-save" type="submit" :loading="saving" loading-label="保存中…">
-        保存工资档案
-      </LoadingButton>
-
-      <button
-        v-if="profile"
-        type="button"
-        class="salary-disable"
-        :disabled="saving"
-        @click="confirmDisable = true"
-      >停用工资档案</button>
     </form>
+
+    <template #footer>
+      <div class="salary-actions">
+        <LoadingButton
+          class="primary-button salary-save"
+          type="submit"
+          form="salary-profile-form"
+          :loading="saving"
+          loading-label="保存中…"
+        >
+          保存工资档案
+        </LoadingButton>
+
+        <button
+          v-if="profile"
+          type="button"
+          class="salary-disable"
+          :disabled="saving"
+          @click="confirmDisable = true"
+        >停用工资档案</button>
+      </div>
+    </template>
 
     <ConfirmSheet
       :open="confirmDisable"
@@ -353,7 +363,7 @@ function confirmDisableProfile(): void {
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -444,10 +454,14 @@ function confirmDisableProfile(): void {
   font-weight: 600;
 }
 
+.salary-actions {
+  display: flex;
+  flex-direction: column;
+}
+
 .salary-save {
   width: 100%;
   min-height: 52px;
-  margin-top: var(--space-4);
 }
 
 .salary-form > .form-error {

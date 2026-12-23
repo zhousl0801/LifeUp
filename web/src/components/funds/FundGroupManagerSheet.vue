@@ -261,7 +261,7 @@ function displayMoney(value: number): string {
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
-  font-size: var(--text-footnote);
+  font-size: 1rem;
 }
 
 .group-summary {

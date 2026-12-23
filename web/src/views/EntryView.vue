@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import { useKeyboardAvoidance } from '../composables/useKeyboardAvoidance'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
@@ -43,6 +44,8 @@ const entryStatus = ref<EntryStatus>('active')
 const entrySource = ref<LedgerEntry['source']>('manual')
 const dateInput = ref<HTMLInputElement | null>(null)
 const entryContent = ref<HTMLElement | null>(null)
+const entryRoot = useTemplateRef<HTMLElement>('entryRoot')
+const { keyboardOpen, viewportHeight } = useKeyboardAvoidance(entryRoot)
 const kindTrackRef = useTemplateRef<HTMLElement>('kindTrack')
 const requestId = ref(createRequestId())
 const form = reactive({
@@ -213,9 +216,37 @@ function categoryExists(kind: EntryKind, name: string): boolean {
   return active.length ? active.some(category => category.name === name) : categoriesFor(kind).includes(name)
 }
 
+let noteBlurTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearNoteBlurTimer(): void {
+  if (noteBlurTimer !== undefined) {
+    clearTimeout(noteBlurTimer)
+    noteBlurTimer = undefined
+  }
+}
+
+function handleNoteFocus(): void {
+  clearNoteBlurTimer()
+  editingNote.value = true
+}
+
+function handleNoteBlur(): void {
+  clearNoteBlurTimer()
+  // 延迟恢复数字键盘，避免备注聚焦态直接点保存时按钮在 click 前位移。
+  noteBlurTimer = setTimeout(() => {
+    noteBlurTimer = undefined
+    editingNote.value = false
+  }, 120)
+}
+
+function handleNoteEnter(event: KeyboardEvent): void {
+  ;(event.target as HTMLInputElement | null)?.blur()
+}
+
 onBeforeUnmount(() => {
   clearLongPressTimer()
   clearDragArmTimer()
+  clearNoteBlurTimer()
 
   if (suppressClickTimer !== undefined) {
     clearTimeout(suppressClickTimer)
@@ -789,7 +820,13 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
 </script>
 
 <template>
-  <main class="entry-screen" :aria-label="isEditing ? '编辑账单' : '记一笔'">
+  <main
+    ref="entryRoot"
+    class="entry-screen"
+    :class="{ 'keyboard-open': keyboardOpen }"
+    :aria-label="isEditing ? '编辑账单' : '记一笔'"
+    :style="viewportHeight !== null ? { height: `${viewportHeight}px` } : undefined"
+  >
     <header class="entry-header">
       <BackButton v-if="!categoryEditMode" @back="goBack" />
       <button v-else type="button" class="header-action" @click="exitCategoryEdit">完成</button>
@@ -963,8 +1000,8 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
             </label>
             <label class="note-bar">
               <input v-model="form.note" type="text" maxlength="200" placeholder="备注（选填）"
-                :disabled="!canEdit || isSaving" aria-label="备注"
-                @focus="editingNote = true" @blur="editingNote = false" />
+                :disabled="!canEdit || isSaving" aria-label="备注" autocomplete="off" enterkeyhint="done"
+                @focus="handleNoteFocus" @blur="handleNoteBlur" @keydown.enter.prevent="handleNoteEnter" />
             </label>
           </div>
         </div>
@@ -1407,7 +1444,7 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
   border: 0;
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: 1rem;
   text-align: right;
 }
 
@@ -1473,6 +1510,10 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
   padding: 6px 12px max(8px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--color-border-subtle);
   background: transparent;
+}
+
+.entry-screen.keyboard-open .entry-footer {
+  padding-bottom: 8px;
 }
 
 .entry-save-actions {

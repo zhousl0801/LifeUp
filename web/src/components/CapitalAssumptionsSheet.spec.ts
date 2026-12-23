@@ -197,7 +197,7 @@ describe('CapitalAssumptionsSheet', () => {
       .map((element) => element.textContent?.trim())
     expect(titles).toEqual(['目标设定', '当前收支', '增长与回报'])
 
-    const labels = [...document.querySelectorAll('.field-control > span:not(.input-unit)')]
+    const labels = [...document.querySelectorAll('.field-control > :first-child')]
       .map((element) => element.textContent?.trim())
 
     expect(labels).toEqual([
@@ -212,6 +212,49 @@ describe('CapitalAssumptionsSheet', () => {
       '投资年化收益率',
       '公积金年化收益率'
     ])
+  })
+
+  it('keeps the decimal keyboard while allowing signed input in both orders and keeps label separate from toggle', async () => {
+    mountSheet()
+    await bodySnapshot()
+
+    expect(document.querySelectorAll('.signed-decimal-input')).toHaveLength(4)
+    const growth = input('收入年增长率')
+    expect(growth.type).toBe('text')
+    expect(growth.inputMode).toBe('decimal')
+
+    const growthLabel = [...document.querySelectorAll<HTMLLabelElement>('.field-control > label')]
+      .find((label) => label.textContent?.trim() === '收入年增长率')
+    expect(growthLabel?.control).toBe(growth)
+
+    // Clicking the field label must not flip the sign toggle
+    growthLabel!.click()
+    await nextTick()
+    const toggle = growth.parentElement!.querySelector<HTMLButtonElement>('button.sign-toggle')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+
+    // Toggling to negative before typing keeps the negative sign
+    toggle.click()
+    await nextTick()
+    await setInput('收入年增长率', '2.5')
+    expect(growth.value).toBe('2.5')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+
+    // Editing an existing negative value keeps the negative sign
+    await setInput('收入年增长率', '3.25')
+    expect(growth.value).toBe('3.25')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+
+    findButton('保存并重新计算').click()
+    await nextTick()
+    expect(view!.emitted('save')?.[0]?.[0]).toMatchObject({ incomeGrowthPercent: -3.25 })
+
+    // Resetting assumptions clears an empty toggled negative sign as well
+    await setInput('收入年增长率', '')
+    findButton('恢复假设默认').click()
+    await nextTick()
+    const resetToggle = input('收入年增长率').parentElement!.querySelector<HTMLButtonElement>('button.sign-toggle')!
+    expect(resetToggle.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('follows the salary profile and switches to manual with effective values', async () => {
