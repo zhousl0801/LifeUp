@@ -1650,8 +1650,7 @@ function goBack(): void {
         </button>
       </div>
       <template v-if="activeView === 'exposure'">
-        <p v-if="amountsMasked" class="meta" role="status">金额已隐藏，开启金额显示后可查看持仓穿透。</p>
-        <FundExposurePanel v-else :position-ids="scopedPositionIds" />
+        <FundExposurePanel :position-ids="scopedPositionIds" />
       </template>
       <template v-else-if="activeView === 'returns'">
         <FundReturnsPanel

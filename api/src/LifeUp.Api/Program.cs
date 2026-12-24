@@ -97,6 +97,12 @@ builder.Services.AddHttpClient<FullFundReports>(client =>
     client.DefaultRequestHeaders.UserAgent.ParseAdd("LifeUp/1.0");
 });
 builder.Services.AddHttpClient<IFundDisclosureProvider, EastmoneyDisclosureProvider>(client => client.Timeout = TimeSpan.FromSeconds(6));
+builder.Services.AddHttpClient<IFundAllocationProvider, EastmoneyAllocationProvider>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(8);
+    client.DefaultRequestHeaders.Referrer = new Uri("https://fundf10.eastmoney.com/");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("LifeUp/1.0");
+});
 builder.Services.AddScoped<FundGroupService>();
 builder.Services.AddScoped<FundReturnService>();
 builder.Services.AddScoped<BackupService>();

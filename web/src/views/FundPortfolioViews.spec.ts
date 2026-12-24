@@ -1,10 +1,12 @@
 import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import { beforeEach, expect, test, vi } from 'vitest'
 import FundsView from './FundsView.vue'
 import { ApiError } from '../api/client'
 import { resetQuoteRefreshVersionTracking } from '../composables/quoteRefresh'
 import { provideStartup } from '../composables/useStartup'
+import { useHomePreferencesStore } from '../stores/homePreferences'
 import { todayInBusinessTimeZone } from '../utils/format'
 
 const mocks = vi.hoisted(() => ({
@@ -19,12 +21,16 @@ const mocks = vi.hoisted(() => ({
   confirmBuy: vi.fn(),
   correctShares: vi.fn(),
   quoteStatus: vi.fn(),
-  refresh: vi.fn()
+  refresh: vi.fn(),
+  exposure: vi.fn(),
+  allocation: vi.fn()
 }))
 
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn(), useRoute: () => ({ params: {}, path: '/funds' }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock('../api/funds', () => ({
   fetchFundOverview: mocks.overview,
+  fetchFundExposure: mocks.exposure,
+  fetchFundAllocation: mocks.allocation,
   buyFund: vi.fn(),
   confirmFundBuy: mocks.confirmBuy,
   createFundPosition: mocks.createPosition,
@@ -965,5 +971,66 @@ test('reloads holdings and shows follow-up error when startup 409 confirms fund 
     expect(view.findAll('.fund-class')[0]!.text()).toContain('125.0000 份')
   } finally {
     view.unmount()
+  }
+})
+
+test('mounts exposure panel in privacy mode instead of hiding it', async () => {
+  const pinia = createPinia()
+  const preferences = useHomePreferencesStore(pinia)
+  preferences.amountsMasked = true
+  mocks.exposure.mockResolvedValue({
+    mode: 'full',
+    reports: [],
+    total: 1000,
+    uncovered: 800,
+    warnings: [],
+    items: [],
+    metrics: {
+      coveredPercent: 20,
+      top10Amount: 200,
+      top10Percent: 20,
+      maxItem: null,
+      overlapAmount: 0,
+      overlapPercent: 0,
+      overlapItemCount: 0
+    },
+    markets: [],
+    overlaps: []
+  })
+  mocks.allocation.mockResolvedValue({
+    total: 1000,
+    hasLeverage: false,
+    totalExposurePercent: 100,
+    assets: [],
+    industries: {
+      disclosedFundCount: 0,
+      disclosedAmount: 0,
+      disclosedPercent: 0,
+      indexExcludedAmount: 0,
+      indexExcludedPercent: 0,
+      csrc: [],
+      gics: []
+    },
+    warnings: []
+  })
+
+  vi.useFakeTimers()
+  const view = mount(FundsView, {
+    global: { plugins: [pinia] },
+    attachTo: document.body
+  })
+  try {
+    await flushPromises()
+    await view.findAll('.view-tabs button').find((button) => button.text().includes('持仓穿透'))!.trigger('click')
+    await vi.advanceTimersByTimeAsync(210)
+    await flushPromises()
+
+    expect(view.text()).not.toContain('开启金额显示后可查看持仓穿透')
+    expect(view.text()).toContain('Top 10 集中度')
+    expect(view.text()).toContain('20.00%')
+    expect(view.text()).toContain('¥••••')
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
   }
 })

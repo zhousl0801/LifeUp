@@ -28,15 +28,54 @@ public sealed class FundsController : AssetOperationsControllerBase
 
     [HttpPost("exposure")]
     [ProducesResponseType<FundExposure>(StatusCodes.Status200OK)]
-    public async Task<IActionResult> Exposure([FromBody] Guid[] positionIds,
-        [FromServices] IFundDisclosureProvider provider, CancellationToken token,
+    public async Task<IActionResult> Exposure(
+        [FromBody] Guid[] positionIds,
+        [FromServices] IFundDisclosureProvider provider,
+        CancellationToken token,
         [FromQuery] string mode = "latest")
     {
-        if (mode is not ("latest" or "full")) return BadRequest("持仓口径必须为 latest 或 full");
+        if (mode is not ("latest" or "full"))
+        {
+            return BadRequest("持仓口径必须为 latest 或 full");
+        }
+
         var overview = await _fundService.GetOverviewAsync(token);
-        if (overview is null) return LedgerNotFound();
+
+        if (overview is null)
+        {
+            return LedgerNotFound();
+        }
+
         var ids = positionIds.ToHashSet();
-        return Ok(await FundExposure.AnalyzeAsync(overview.Positions.Where(p => ids.Contains(p.Id)), provider, token, mode == "full"));
+        return Ok(await FundExposure.AnalyzeAsync(
+            overview.Positions.Where(position => ids.Contains(position.Id)),
+            provider,
+            token,
+            mode == "full"));
+    }
+
+    [HttpPost("exposure/allocation")]
+    [ProducesResponseType<FundAllocationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExposureAllocation(
+        [FromBody] Guid[] positionIds,
+        [FromServices] IFundDisclosureProvider disclosureProvider,
+        [FromServices] IFundAllocationProvider allocationProvider,
+        CancellationToken token)
+    {
+        var overview = await _fundService.GetOverviewAsync(token);
+
+        if (overview is null)
+        {
+            return LedgerNotFound();
+        }
+
+        var ids = positionIds.ToHashSet();
+        return Ok(await FundAllocation.AnalyzeAsync(
+            overview.Positions.Where(position => ids.Contains(position.Id)),
+            disclosureProvider,
+            allocationProvider,
+            token));
     }
 
     [HttpGet("search")]

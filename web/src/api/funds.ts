@@ -166,32 +166,163 @@ export function refreshFundQuote(positionId: string): Promise<FundQuoteRefreshRe
 }
 
 export type ExposureMode = 'full' | 'latest'
+export type ExposureMarket = 'cn' | 'hk' | 'us' | 'overseas' | 'unknown'
+export type ExposureOverlapRelation = 'overlap' | 'sameBenchmark' | 'sameDisplayGroup'
+
+export interface ExposureSource {
+  benchmark?: string | null
+  fund: string
+  code: string
+  date: string | null
+  percent: number
+  amount: number
+}
+
+export interface ExposureItem {
+  kind: 'index' | 'stock'
+  key: string
+  name: string
+  market: ExposureMarket
+  amount: number
+  sources: ExposureSource[]
+}
+
+export interface ExposureMaxItem {
+  kind: 'index' | 'stock'
+  key: string
+  name: string
+  market: ExposureMarket
+  amount: number
+  percent: number
+}
+
+export interface ExposureMetrics {
+  coveredPercent: number
+  top10Amount: number
+  top10Percent: number
+  maxItem: ExposureMaxItem | null
+  overlapAmount: number
+  overlapPercent: number
+  overlapItemCount: number
+}
+
+export interface ExposureMarketBucket {
+  market: ExposureMarket
+  amount: number
+  percent: number
+  itemCount: number
+}
+
+export interface ExposureOverlapFund {
+  fund: string
+  code: string
+  date: string | null
+  benchmark?: string | null
+}
+
+export interface ExposureOverlapItem {
+  kind: 'index' | 'stock'
+  key: string
+  name: string
+  market: ExposureMarket
+  percentA: number
+  percentB: number
+  minPercent: number
+}
+
+export interface ExposureOverlapPair {
+  relation: ExposureOverlapRelation
+  fundA: ExposureOverlapFund
+  fundB: ExposureOverlapFund
+  overlapPercent: number | null
+  sharedCount: number
+  sharedItems: ExposureOverlapItem[]
+}
+
+export interface ExposureReport {
+  fund: string
+  code: string
+  date: string
+  count: number
+  percent: number
+  documentId?: string | null
+  fromPdf: boolean
+}
+
+export interface ExposureWarning {
+  fund: string
+  code: string
+  reason: string
+}
 
 export interface FundExposure {
   mode: ExposureMode
-  reports: {
-    fund: string
-    code: string
-    date: string
-    count: number
-    percent: number
-    documentId?: string | null
-    fromPdf: boolean
-  }[]
+  reports: ExposureReport[]
   total: number
   uncovered: number
-  items: {
-    kind: 'index' | 'stock'
-    key: string
-    name: string
-    amount: number
-    sources: { benchmark?: string | null; fund: string; code: string; date: string | null; percent: number; amount: number }[]
-  }[]
-  warnings: { fund: string; code: string; reason: string }[]
+  items: ExposureItem[]
+  warnings: ExposureWarning[]
+  metrics: ExposureMetrics
+  markets: ExposureMarketBucket[]
+  overlaps: ExposureOverlapPair[]
+}
+
+export interface AllocationContributor {
+  fund: string
+  code: string
+  date: string | null
+  percent: number
+  amount: number
+}
+
+export interface AssetAllocationBucket {
+  key: string
+  label: string
+  amount: number
+  percent: number
+  contributors: AllocationContributor[]
+}
+
+export interface IndustryAllocationBucket {
+  taxonomy: 'csrc' | 'gics'
+  code: string
+  name: string
+  amount: number
+  percent: number
+  contributors: AllocationContributor[]
+}
+
+export interface IndustryAllocationSummary {
+  disclosedFundCount: number
+  disclosedAmount: number
+  disclosedPercent: number
+  indexExcludedAmount: number
+  indexExcludedPercent: number
+  csrc: IndustryAllocationBucket[]
+  gics: IndustryAllocationBucket[]
+}
+
+export interface FundAllocation {
+  total: number
+  hasLeverage: boolean
+  totalExposurePercent: number
+  assets: AssetAllocationBucket[]
+  industries: IndustryAllocationSummary
+  warnings: ExposureWarning[]
 }
 
 export function fetchFundExposure(ids: Set<string>, signal: AbortSignal, mode: ExposureMode) {
   return apiRequest<FundExposure>(`/api/ledger/funds/exposure?mode=${mode}`, {
-    method: 'POST', body: JSON.stringify([...ids]), signal
+    method: 'POST',
+    body: JSON.stringify([...ids]),
+    signal
+  })
+}
+
+export function fetchFundAllocation(ids: Set<string>, signal: AbortSignal) {
+  return apiRequest<FundAllocation>('/api/ledger/funds/exposure/allocation', {
+    method: 'POST',
+    body: JSON.stringify([...ids]),
+    signal
   })
 }
