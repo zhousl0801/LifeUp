@@ -17,6 +17,7 @@ export interface StructureSlice {
   amount: number
   percent: number
   meta?: string
+  action?: 'filter' | 'detail'
 }
 
 const {
@@ -165,8 +166,9 @@ const { failed, retry } = useEChart(container, buildOption, {
         <button
           type="button"
           class="legend-item"
-          :class="{ active: activeKey === slice.key }"
-          :aria-pressed="activeKey !== undefined ? activeKey === slice.key : undefined"
+          :class="{ active: slice.action !== 'detail' && activeKey === slice.key }"
+          :aria-pressed="slice.action !== 'detail' && activeKey !== undefined ? activeKey === slice.key : undefined"
+          :aria-haspopup="slice.action === 'detail' ? 'dialog' : undefined"
           @click="emit('select', slice.key)"
         >
           <i class="legend-dot" :style="{ background: slice.color }" aria-hidden="true" />

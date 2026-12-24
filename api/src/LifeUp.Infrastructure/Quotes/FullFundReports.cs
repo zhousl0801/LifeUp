@@ -25,33 +25,73 @@ public sealed class FullFundReports(HttpClient client, IServiceScopeFactory scop
         var cached = await db.Set<CachedFundReport>().AsNoTracking().Where(x => x.Code == code)
             .OrderByDescending(x => x.Period).FirstOrDefaultAsync(token);
         var now = clock.GetUtcNow();
-        var previous = cached == null ? null : JsonSerializer.Deserialize<FundDisclosure>(cached.Payload);
-        if (previous != null && now - cached!.CheckedAt < TimeSpan.FromHours(24)) return previous;
+        var previous = cached is null ? null : JsonSerializer.Deserialize<FundDisclosure>(cached.Payload);
+        var needsMarketRefresh = previous is not null && NeedsMarketEnrichment(previous);
 
-        FundDisclosure Missing(string reason) => previous == null ? new(null, [], reason)
-            : previous with { Warning = $"{reason}，沿用 {previous.Date:yyyy-MM-dd} 报告" };
+        if (previous is not null && !needsMarketRefresh && now - cached!.CheckedAt < TimeSpan.FromHours(24))
+        {
+            return previous;
+        }
+
+        FundDisclosure Missing(string reason)
+        {
+            return previous is null
+                ? new FundDisclosure(null, [], reason)
+                : previous with { Warning = $"{reason}，沿用 {previous.Date:yyyy-MM-dd} 报告" };
+        }
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(TimeSpan.FromSeconds(24));
+
         try
         {
             var ct = budget.Token;
             var profile = await checkProfile(ct);
-            if (profile != null) return profile.Warning == null ? profile : Missing(profile.Warning);
+
+            if (profile is not null)
+            {
+                return profile.Warning is null ? profile : Missing(profile.Warning);
+            }
 
             var announcements = await client.GetStringAsync(
                 $"https://api.fund.eastmoney.com/f10/JJGG?fundCode={code}&pageIndex=1&pageSize=30&type=3", ct);
             var latest = FindReport(announcements, code, DateOnly.FromDateTime(now.UtcDateTime));
-            if (latest == null) return Missing("暂无可核验的半年报或年报");
+
+            if (latest is null)
+            {
+                return Missing("暂无可核验的半年报或年报");
+            }
+
             var (date, id) = latest.Value;
-            if (cached != null && cached.Period > date) return Missing("公告列表尚未更新");
+
+            if (cached is not null && cached.Period > date)
+            {
+                return Missing("公告列表尚未更新");
+            }
+
             FundDisclosure? report = null;
+
             if (previous?.DocumentId == id && previous.Date == date)
             {
-                await db.Set<CachedFundReport>().Where(x => x.Code == code && x.Period == date && x.CheckedAt < now)
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.CheckedAt, now), ct);
-                return previous;
+                if (!needsMarketRefresh)
+                {
+                    await db.Set<CachedFundReport>()
+                        .Where(x => x.Code == code && x.Period == date && x.CheckedAt < now)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.CheckedAt, now), ct);
+                    return previous;
+                }
+
+                // 已有旧缓存仅需一次性市场补全：优先直接读同报告原文 PDF，避免重复抓取 F10 表格。
+                report = await HealCachedReportMarketsAsync(previous, id, date, code, ct, token);
+
+                if (report.MarketChecked)
+                {
+                    await SaveReportAsync(db, code, date, report, now, ct.IsCancellationRequested ? token : ct);
+                }
+
+                return report;
             }
+
             try
             {
                 var html = await client.GetStringAsync(
@@ -62,15 +102,23 @@ public sealed class FullFundReports(HttpClient client, IServiceScopeFactory scop
             {
                 logger.LogInformation("Archive unavailable for {Code}, checking report PDF", code);
             }
-            report ??= await FundReportPdf.ReadAsync(client, id, date, ct);
-            if (report == null) return Missing("无法核验完整股票明细，可切换至最新重仓");
-            var json = JsonSerializer.Serialize(report);
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO fund_report_cache(code, period, payload, checked_at)
-                VALUES ({code}, {date}, CAST({json} AS jsonb), {now})
-                ON CONFLICT (code, period) DO UPDATE SET payload = EXCLUDED.payload, checked_at = EXCLUDED.checked_at
-                WHERE fund_report_cache.checked_at < EXCLUDED.checked_at
-                """, ct);
+
+            if (report is not null)
+            {
+                report = await EnrichArchiveMarketsFromPdfAsync(report, id, date, code, ct, token);
+            }
+            else
+            {
+                var pdf = await FundReportPdf.ReadAsync(client, id, date, ct);
+                report = pdf is null ? null : pdf with { MarketChecked = true };
+            }
+
+            if (report is null)
+            {
+                return Missing("无法核验完整股票明细");
+            }
+
+            await SaveReportAsync(db, code, date, report, now, ct.IsCancellationRequested ? token : ct);
             return report;
         }
         catch (Exception e) when (!token.IsCancellationRequested &&
@@ -137,8 +185,300 @@ public sealed class FullFundReports(HttpClient client, IServiceScopeFactory scop
 
     internal static FundDisclosure? Validate(List<ExposureAsset> assets, DateOnly date, string id, bool pdf)
     {
-        if (assets.Count == 0 || assets.Sum(x => x.Percent) is <= 0 or > 100 ||
-            assets.DistinctBy(x => x.Key).Count() != assets.Count) return null;
-        return new(date, assets.ToArray(), DocumentId: id, FromPdf: pdf);
+        if (assets.Count == 0
+            || assets.Sum(asset => asset.Percent) is <= 0 or > 100
+            || assets.DistinctBy(asset => asset.Key).Count() != assets.Count)
+        {
+            return null;
+        }
+
+        return new FundDisclosure(date, assets.ToArray(), DocumentId: id, FromPdf: pdf);
     }
+
+    internal static FundDisclosure MergePdfMarkets(FundDisclosure archive, FundDisclosure pdf)
+    {
+        var updated = new ExposureAsset[archive.Assets.Length];
+        var changed = false;
+        var allowRankFallback = archive.Assets.Length == pdf.Assets.Length;
+
+        for (var i = 0; i < archive.Assets.Length; i++)
+        {
+            var asset = archive.Assets[i];
+
+            if (asset.Market is not null
+                || !asset.Key.StartsWith("unlisted:", StringComparison.OrdinalIgnoreCase)
+                || FundExposure.ClassifyMarket(asset.Kind, asset.Key, asset.Name) != "unknown")
+            {
+                updated[i] = asset;
+                continue;
+            }
+
+            var matchedMarket = MatchPdfMarket(asset, i, pdf.Assets, allowRankFallback);
+
+            if (matchedMarket is not null)
+            {
+                updated[i] = asset with { Market = matchedMarket };
+                changed = true;
+            }
+            else
+            {
+                updated[i] = asset;
+            }
+        }
+
+        return changed ? archive with { Assets = updated } : archive;
+    }
+
+    private static bool NeedsMarketEnrichment(FundDisclosure report)
+    {
+        if (report.MarketChecked)
+        {
+            return false;
+        }
+
+        return report.FromPdf
+            ? NeedsPdfIsinMarketBackfill(report)
+            : NeedsPdfMarketBackfill(report);
+    }
+
+    private static bool NeedsPdfIsinMarketBackfill(FundDisclosure report)
+    {
+        return report.Assets.Any(asset =>
+            asset.Market is null
+            && asset.Key.StartsWith("ISIN.", StringComparison.OrdinalIgnoreCase)
+            && FundExposure.ClassifyMarket(asset.Kind, asset.Key, asset.Name) == "unknown");
+    }
+
+    private static bool NeedsPdfMarketBackfill(FundDisclosure report)
+    {
+        return report.Assets.Any(asset =>
+            asset.Market is null
+            && asset.Key.StartsWith("unlisted:", StringComparison.OrdinalIgnoreCase)
+            && FundExposure.ClassifyMarket(asset.Kind, asset.Key, asset.Name) == "unknown");
+    }
+
+    private async Task<FundDisclosure> HealCachedReportMarketsAsync(
+        FundDisclosure previous,
+        string id,
+        DateOnly date,
+        string code,
+        CancellationToken ct,
+        CancellationToken callerToken)
+    {
+        var shouldReadPdf = previous.FromPdf
+            ? NeedsPdfIsinMarketBackfill(previous)
+            : NeedsPdfMarketBackfill(previous);
+
+        if (!shouldReadPdf)
+        {
+            return previous with { MarketChecked = true };
+        }
+
+        var pdfResult = await TryReadPdfAsync(id, date, code, ct, callerToken);
+
+        if (pdfResult.IsTransientFailure)
+        {
+            return previous with { MarketChecked = false };
+        }
+
+        if (pdfResult.Report is null)
+        {
+            return previous with { MarketChecked = true };
+        }
+
+        if (previous.FromPdf)
+        {
+            return pdfResult.Report with { MarketChecked = true };
+        }
+
+        return MergePdfMarkets(previous, pdfResult.Report) with { MarketChecked = true };
+    }
+
+    private async Task<FundDisclosure> EnrichArchiveMarketsFromPdfAsync(
+        FundDisclosure archive,
+        string id,
+        DateOnly date,
+        string code,
+        CancellationToken ct,
+        CancellationToken callerToken)
+    {
+        if (!NeedsPdfMarketBackfill(archive))
+        {
+            return archive with { MarketChecked = true };
+        }
+
+        var pdfResult = await TryReadPdfAsync(id, date, code, ct, callerToken);
+
+        if (pdfResult.IsTransientFailure)
+        {
+            return archive with { MarketChecked = false };
+        }
+
+        if (pdfResult.Report is null)
+        {
+            return archive with { MarketChecked = true };
+        }
+
+        return MergePdfMarkets(archive, pdfResult.Report) with { MarketChecked = true };
+    }
+
+    private async Task<PdfReadResult> TryReadPdfAsync(
+        string id,
+        DateOnly date,
+        string code,
+        CancellationToken ct,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            var pdf = await FundReportPdf.ReadAsync(client, id, date, ct);
+            return new PdfReadResult(pdf, IsTransientFailure: false);
+        }
+        catch (Exception e) when (!callerToken.IsCancellationRequested &&
+            e is HttpRequestException or OperationCanceledException or IOException)
+        {
+            logger.LogInformation(e, "PDF market enrichment deferred due to transient error for {Code}", code);
+            return new PdfReadResult(null, IsTransientFailure: true);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested &&
+            e is RegexMatchTimeoutException or System.ComponentModel.Win32Exception)
+        {
+            logger.LogInformation(e, "PDF market enrichment skipped as unsupported for {Code}", code);
+            return new PdfReadResult(null, IsTransientFailure: false);
+        }
+    }
+
+    private static async Task SaveReportAsync(
+        AppDbContext db,
+        string code,
+        DateOnly date,
+        FundDisclosure report,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var json = JsonSerializer.Serialize(report);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO fund_report_cache(code, period, payload, checked_at)
+            VALUES ({code}, {date}, CAST({json} AS jsonb), {now})
+            ON CONFLICT (code, period) DO UPDATE
+            SET payload = EXCLUDED.payload,
+                checked_at = GREATEST(fund_report_cache.checked_at, EXCLUDED.checked_at)
+            WHERE fund_report_cache.checked_at < EXCLUDED.checked_at
+               OR (COALESCE((fund_report_cache.payload->>'MarketChecked')::boolean, false) = false
+                   AND COALESCE((EXCLUDED.payload->>'MarketChecked')::boolean, false) = true)
+            """, ct);
+    }
+
+    private static string? MatchPdfMarket(
+        ExposureAsset asset,
+        int index,
+        ExposureAsset[] pdfAssets,
+        bool allowRankFallback)
+    {
+        var normalizedName = FundIdentity.Normalize(asset.Name);
+        var ticker = ExtractUnlistedTicker(asset.Key, normalizedName);
+        var candidateMarkets = new HashSet<string>(StringComparer.Ordinal);
+        var hasIdentityMatch = false;
+
+        // 优先按“精确权重 + 代码或规范化名称”匹配，避免同权重行错位时被序号抢判。
+        foreach (var candidate in pdfAssets)
+        {
+            if (candidate.Percent != asset.Percent)
+            {
+                continue;
+            }
+
+            var codeMatched = IsTickerMatch(ticker, candidate.Key);
+            var candidateName = FundIdentity.Normalize(candidate.Name);
+            var nameMatched = normalizedName.Length >= 2
+                && candidateName.Length >= 2
+                && (normalizedName == candidateName
+                    || normalizedName.Contains(candidateName, StringComparison.Ordinal)
+                    || candidateName.Contains(normalizedName, StringComparison.Ordinal));
+
+            if (!codeMatched && !nameMatched)
+            {
+                continue;
+            }
+
+            hasIdentityMatch = true;
+            var candidateMarket = FundExposure.NormalizeKnownMarket(candidate.Market);
+
+            if (candidateMarket is not null)
+            {
+                candidateMarkets.Add(candidateMarket);
+            }
+        }
+
+        if (hasIdentityMatch)
+        {
+            return candidateMarkets.Count == 1 ? candidateMarkets.First() : null;
+        }
+
+        if (!allowRankFallback || index >= pdfAssets.Length || pdfAssets[index].Percent != asset.Percent)
+        {
+            return null;
+        }
+
+        var isUniqueWeight = pdfAssets.Count(candidate => candidate.Percent == asset.Percent) == 1;
+
+        if (!isUniqueWeight)
+        {
+            return null;
+        }
+
+        return FundExposure.NormalizeKnownMarket(pdfAssets[index].Market);
+    }
+
+    private static string ExtractUnlistedTicker(string assetKey, string normalizedName)
+    {
+        var prefix = $"unlisted:{normalizedName}.";
+
+        if (assetKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return assetKey[prefix.Length..].Trim().ToUpperInvariant();
+        }
+
+        var separatorIndex = assetKey.LastIndexOf('.');
+
+        if (separatorIndex >= 0 && separatorIndex < assetKey.Length - 1)
+        {
+            return assetKey[(separatorIndex + 1)..].Trim().ToUpperInvariant();
+        }
+
+        return string.Empty;
+    }
+
+    private static bool IsTickerMatch(string ticker, string pdfKey)
+    {
+        if (ticker.Length == 0)
+        {
+            return false;
+        }
+
+        var upperKey = pdfKey.ToUpperInvariant();
+
+        if (upperKey.StartsWith("ISIN.", StringComparison.Ordinal))
+        {
+            var isinBody = upperKey[5..];
+            return isinBody == ticker || (ticker.Length >= 4 && isinBody.Contains(ticker, StringComparison.Ordinal));
+        }
+
+        if (upperKey.StartsWith("BBG.", StringComparison.Ordinal))
+        {
+            var lastDotIndex = upperKey.LastIndexOf('.');
+
+            if (lastDotIndex > 4)
+            {
+                var symbol = upperKey[4..lastDotIndex];
+                return symbol == ticker
+                    || (symbol.TrimStart('0').Length > 0
+                        && symbol.TrimStart('0') == ticker.TrimStart('0'));
+            }
+        }
+
+        return false;
+    }
+
+    private readonly record struct PdfReadResult(FundDisclosure? Report, bool IsTransientFailure);
 }

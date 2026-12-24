@@ -167,7 +167,6 @@ export function refreshFundQuote(positionId: string): Promise<FundQuoteRefreshRe
 
 export type ExposureMode = 'full' | 'latest'
 export type ExposureMarket = 'cn' | 'hk' | 'us' | 'overseas' | 'unknown'
-export type ExposureOverlapRelation = 'overlap' | 'sameBenchmark' | 'sameDisplayGroup'
 
 export interface ExposureSource {
   benchmark?: string | null
@@ -197,13 +196,11 @@ export interface ExposureMaxItem {
 }
 
 export interface ExposureMetrics {
+  coveredAmount: number
   coveredPercent: number
   top10Amount: number
   top10Percent: number
   maxItem: ExposureMaxItem | null
-  overlapAmount: number
-  overlapPercent: number
-  overlapItemCount: number
 }
 
 export interface ExposureMarketBucket {
@@ -211,32 +208,6 @@ export interface ExposureMarketBucket {
   amount: number
   percent: number
   itemCount: number
-}
-
-export interface ExposureOverlapFund {
-  fund: string
-  code: string
-  date: string | null
-  benchmark?: string | null
-}
-
-export interface ExposureOverlapItem {
-  kind: 'index' | 'stock'
-  key: string
-  name: string
-  market: ExposureMarket
-  percentA: number
-  percentB: number
-  minPercent: number
-}
-
-export interface ExposureOverlapPair {
-  relation: ExposureOverlapRelation
-  fundA: ExposureOverlapFund
-  fundB: ExposureOverlapFund
-  overlapPercent: number | null
-  sharedCount: number
-  sharedItems: ExposureOverlapItem[]
 }
 
 export interface ExposureReport {
@@ -264,7 +235,6 @@ export interface FundExposure {
   warnings: ExposureWarning[]
   metrics: ExposureMetrics
   markets: ExposureMarketBucket[]
-  overlaps: ExposureOverlapPair[]
 }
 
 export interface AllocationContributor {

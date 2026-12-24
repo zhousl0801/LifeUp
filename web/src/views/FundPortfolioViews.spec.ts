@@ -986,16 +986,13 @@ test('mounts exposure panel in privacy mode instead of hiding it', async () => {
     warnings: [],
     items: [],
     metrics: {
+      coveredAmount: 200,
       coveredPercent: 20,
       top10Amount: 200,
       top10Percent: 20,
-      maxItem: null,
-      overlapAmount: 0,
-      overlapPercent: 0,
-      overlapItemCount: 0
+      maxItem: null
     },
-    markets: [],
-    overlaps: []
+    markets: []
   })
   mocks.allocation.mockResolvedValue({
     total: 1000,

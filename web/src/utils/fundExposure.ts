@@ -4,14 +4,20 @@ import type {
   ExposureItem,
   ExposureMarket,
   ExposureMode,
-  ExposureOverlapPair,
   IndustryAllocationBucket
 } from '../api/funds'
 
 export type ExposureDetail =
   | { kind: 'methodology' }
   | { kind: 'item'; item: ExposureItem; total: number }
-  | { kind: 'overlap'; pair: ExposureOverlapPair }
+  | {
+      kind: 'market'
+      market: ExposureMarket
+      items: ExposureItem[]
+      total: number
+      amount: number
+      percent: number
+    }
   | { kind: 'asset'; bucket: AssetAllocationBucket }
   | { kind: 'industry'; bucket: IndustryAllocationBucket }
 
@@ -20,7 +26,7 @@ export const marketLabels: Record<ExposureMarket, string> = {
   hk: '港股',
   us: '美股',
   overseas: '海外其他',
-  unknown: '未识别'
+  unknown: '暂未识别'
 }
 
 export function marketLabel(market: ExposureMarket): string {
@@ -56,7 +62,7 @@ export function periodLabel(date: string, mode: ExposureMode): string {
 }
 
 export function displayTicker(key: string): string {
-  return key.replace(/^unlisted:.*?\./, '').replace(/^\d+\./, '')
+  return key.replace(/^unlisted:.*?\./, '').replace(/^(?:\d+|BBG)\./, '')
 }
 
 export function escapeTooltipText(value: string): string {

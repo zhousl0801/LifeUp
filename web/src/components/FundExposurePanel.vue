@@ -1,20 +1,17 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import Decimal from 'decimal.js'
-import { subtractAmounts } from '../utils/format'
 import {
   fetchFundAllocation,
   fetchFundExposure,
   type ExposureItem,
   type ExposureMarket,
-  type ExposureMode,
-  type ExposureOverlapPair,
   type FundAllocation,
   type FundExposure
 } from '../api/funds'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
-import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import { activePreset, resolvedTheme } from '../utils/theme'
+import { sumAmounts } from '../utils/format'
 import {
   displayTicker,
   formatExposurePercent,
@@ -28,12 +25,18 @@ import ExposureIndustryBars from './funds/ExposureIndustryBars.vue'
 import ExposureDetailSheet from './funds/ExposureDetailSheet.vue'
 
 type StructureTab = 'market' | 'asset' | 'industry'
-type DetailTab = 'items' | 'overlaps' | 'reports'
-type ItemFilter = 'all' | 'index' | 'overlap' | ExposureMarket
-type ItemSort = 'amount' | 'overlap'
+type DetailTab = 'items' | 'reports'
+type ItemFilter = 'all' | 'us' | 'hk' | 'cn'
 
 const initialVisibleCount = 10
 const batchSize = 20
+
+const filterChips: { key: ItemFilter; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'us', label: '美股' },
+  { key: 'hk', label: '港股' },
+  { key: 'cn', label: 'A股' }
+]
 
 const { positionIds } = defineProps<{
   positionIds: Set<string>
@@ -50,26 +53,15 @@ const allocationFailed = shallowRef(false)
 const allocationLoading = shallowRef(false)
 const allocationRetry = shallowRef(0)
 
-const mode = shallowRef<ExposureMode>('full')
-const modeTrackRef = useTemplateRef<HTMLElement>('modeTrack')
-const {
-  ready: modePillReady,
-  animated: modePillAnimated,
-  indicatorStyle: modePillStyle
-} = useSlidingIndicator(modeTrackRef, mode, {
-  activeSelector: '.active'
-})
-
 const structureTab = shallowRef<StructureTab>('market')
 const detailTab = shallowRef<DetailTab>('items')
 const itemFilter = shallowRef<ItemFilter>('all')
-const itemSort = shallowRef<ItemSort>('amount')
 const hideTiny = shallowRef(false)
 const query = shallowRef('')
 const visibleCount = shallowRef(initialVisibleCount)
 const activeDetail = shallowRef<ExposureDetail | null>(null)
 
-watch([() => positionIds, exposureRetry, mode], ([ids], _prev, onCleanup) => {
+watch([() => positionIds, exposureRetry], ([ids], _prev, onCleanup) => {
   const controller = new AbortController()
   report.value = undefined
   exposureFailed.value = false
@@ -82,8 +74,8 @@ watch([() => positionIds, exposureRetry, mode], ([ids], _prev, onCleanup) => {
 
   const timer = setTimeout(async () => {
     try {
-      const result = await fetchFundExposure(ids, controller.signal, mode.value)
-      if (result.mode !== mode.value) {
+      const result = await fetchFundExposure(ids, controller.signal, 'full')
+      if (result.mode !== 'full') {
         throw new Error('报告口径不一致')
       }
       if (!controller.signal.aborted) {
@@ -137,7 +129,7 @@ watch([() => positionIds, allocationRetry], ([ids], _prev, onCleanup) => {
   })
 }, { immediate: true })
 
-watch([itemFilter, itemSort, hideTiny, query], () => {
+watch([itemFilter, hideTiny, query], () => {
   visibleCount.value = initialVisibleCount
 })
 
@@ -147,7 +139,8 @@ const marketSlices = computed<StructureSlice[]>(() =>
     label: marketLabel(bucket.market),
     amount: bucket.amount,
     percent: bucket.percent,
-    meta: `${bucket.itemCount} 个标的`
+    meta: `${bucket.itemCount} 个标的`,
+    action: bucket.market === 'overseas' || bucket.market === 'unknown' ? 'detail' : 'filter'
   }))
 )
 
@@ -157,7 +150,8 @@ const assetSlices = computed<StructureSlice[]>(() =>
     label: bucket.label,
     amount: bucket.amount,
     percent: bucket.percent,
-    meta: `${bucket.contributors.length} 只基金`
+    meta: `${bucket.contributors.length} 只基金`,
+    action: 'detail'
   }))
 )
 
@@ -178,37 +172,10 @@ const leverageRows = computed(() =>
 )
 
 const activeMarketKey = computed<string | null>(() =>
-  itemFilter.value === 'cn'
-    || itemFilter.value === 'hk'
-    || itemFilter.value === 'us'
-    || itemFilter.value === 'overseas'
-    || itemFilter.value === 'unknown'
+  itemFilter.value === 'us' || itemFilter.value === 'hk' || itemFilter.value === 'cn'
     ? itemFilter.value
     : null
 )
-
-const presentMarkets = computed(() => new Set((report.value?.items ?? []).map((item) => item.market)))
-
-const filterChips = computed<{ key: ItemFilter; label: string }[]>(() => {
-  const chips: { key: ItemFilter; label: string }[] = [
-    { key: 'all', label: '全部' },
-    { key: 'index', label: '指数' },
-    { key: 'cn', label: 'A股' },
-    { key: 'hk', label: '港股' },
-    { key: 'us', label: '美股' }
-  ]
-
-  if (presentMarkets.value.has('overseas') || itemFilter.value === 'overseas') {
-    chips.push({ key: 'overseas', label: '海外其他' })
-  }
-
-  if (presentMarkets.value.has('unknown') || itemFilter.value === 'unknown') {
-    chips.push({ key: 'unknown', label: '未识别' })
-  }
-
-  chips.push({ key: 'overlap', label: '重合持仓' })
-  return chips
-})
 
 const searchKeyword = computed(() => query.value.trim().toLowerCase())
 
@@ -221,7 +188,7 @@ const filteredItems = computed<ExposureItem[]>(() => {
   const keyword = searchKeyword.value
   const total = current.total
 
-  const matched = current.items.filter((item) => {
+  return current.items.filter((item) => {
     if (keyword) {
       const searchable = [item.name, item.key, ...item.sources.map((source) => source.fund + source.code)]
       if (!searchable.some((value) => value.toLowerCase().includes(keyword))) {
@@ -236,25 +203,12 @@ const filteredItems = computed<ExposureItem[]>(() => {
       }
     }
 
-    switch (itemFilter.value) {
-      case 'all':
-        return true
-      case 'index':
-        return item.kind === 'index'
-      case 'overlap':
-        return item.sources.length > 1
-      default:
-        return item.market === itemFilter.value
+    if (itemFilter.value === 'all') {
+      return true
     }
+
+    return item.market === itemFilter.value
   })
-
-  if (itemSort.value === 'overlap') {
-    return [...matched].sort((a, b) =>
-      b.sources.length - a.sources.length || b.amount - a.amount
-    )
-  }
-
-  return matched
 })
 
 const visibleItems = computed(() => filteredItems.value.slice(0, visibleCount.value))
@@ -284,9 +238,35 @@ function refreshAll(): void {
 }
 
 function handleMarketSelect(marketKey: string): void {
-  const key = marketKey as ExposureMarket
-  itemFilter.value = itemFilter.value === key ? 'all' : key
-  detailTab.value = 'items'
+  if (marketKey === 'us' || marketKey === 'hk' || marketKey === 'cn') {
+    itemFilter.value = itemFilter.value === marketKey ? 'all' : marketKey
+    detailTab.value = 'items'
+    return
+  }
+
+  if (marketKey !== 'overseas' && marketKey !== 'unknown') {
+    return
+  }
+
+  const current = report.value
+  if (!current) {
+    return
+  }
+
+  const market = marketKey as ExposureMarket
+  const bucket = current.markets.find((entry) => entry.market === market)
+  const items = current.items
+    .filter((item) => item.market === market)
+    .sort((a, b) => b.amount - a.amount)
+
+  activeDetail.value = {
+    kind: 'market',
+    market,
+    items,
+    total: current.total,
+    amount: bucket?.amount ?? sumAmounts(items.map((item) => item.amount)),
+    percent: bucket?.percent ?? 0
+  }
 }
 
 function handleAssetSelect(assetKey: string): void {
@@ -302,22 +282,6 @@ function openItemDetail(item: ExposureItem): void {
   }
 
   activeDetail.value = { kind: 'item', item, total: report.value.total }
-}
-
-function openOverlapDetail(pair: ExposureOverlapPair): void {
-  activeDetail.value = { kind: 'overlap', pair }
-}
-
-function overlapBadgeLabel(pair: ExposureOverlapPair): string {
-  if (pair.relation === 'sameBenchmark') {
-    return '同一指数 100%'
-  }
-
-  if (pair.relation === 'sameDisplayGroup') {
-    return '同属纳指 QQQ 组'
-  }
-
-  return `重合 ${formatExposurePercent(pair.overlapPercent ?? 0)}`
 }
 
 function itemWidth(amount: number): string {
@@ -354,40 +318,6 @@ function itemWidth(amount: number): string {
       </div>
     </header>
 
-    <div
-      ref="modeTrack"
-      class="mode-switch"
-      :class="{ 'has-pill': modePillReady }"
-      role="group"
-      aria-label="分析口径"
-    >
-      <span
-        v-if="modePillReady"
-        class="mode-pill"
-        :class="{ 'is-animated': modePillAnimated }"
-        :style="modePillStyle"
-        aria-hidden="true"
-      />
-      <button
-        type="button"
-        class="mode-button"
-        :class="{ active: mode === 'full' }"
-        :aria-pressed="mode === 'full'"
-        @click="mode = 'full'"
-      >
-        完整持仓
-      </button>
-      <button
-        type="button"
-        class="mode-button"
-        :class="{ active: mode === 'latest' }"
-        :aria-pressed="mode === 'latest'"
-        @click="mode = 'latest'"
-      >
-        最新重仓
-      </button>
-    </div>
-
     <p v-if="exposureFailed" class="status-text is-error" role="alert">暂时无法加载持仓分析，请重试。</p>
     <p v-else-if="!report" class="status-text" role="status">正在汇总各基金披露的持仓…</p>
 
@@ -397,6 +327,11 @@ function itemWidth(amount: number): string {
       <template v-else>
         <!-- 组合体检：3 列紧凑指标卡 -->
         <div class="health-grid" aria-label="组合体检">
+          <div class="health-card">
+            <span class="health-label">穿透覆盖率</span>
+            <strong class="health-value">{{ formatExposurePercent(report.metrics.coveredPercent) }}</strong>
+            <small class="health-meta">{{ maskMoney(report.metrics.coveredAmount) }}</small>
+          </div>
           <div class="health-card">
             <span class="health-label">Top 10 集中度</span>
             <strong class="health-value">{{ formatExposurePercent(report.metrics.top10Percent) }}</strong>
@@ -413,11 +348,6 @@ function itemWidth(amount: number): string {
               </template>
               <template v-else>暂无持仓</template>
             </small>
-          </div>
-          <div class="health-card">
-            <span class="health-label">重合标的占比</span>
-            <strong class="health-value">{{ formatExposurePercent(report.metrics.overlapPercent) }}</strong>
-            <small class="health-meta">{{ report.metrics.overlapItemCount }} 个重合标的</small>
           </div>
         </div>
 
@@ -459,7 +389,7 @@ function itemWidth(amount: number): string {
           <div v-if="structureTab === 'market'" class="section-body">
             <p class="coverage-note">
               已覆盖 {{ formatExposurePercent(report.metrics.coveredPercent) }}
-              （{{ maskMoney(subtractAmounts(report.total, report.uncovered)) }} / {{ maskMoney(report.total) }}）
+              （{{ maskMoney(report.metrics.coveredAmount) }} / {{ maskMoney(report.total) }}）
               <template v-if="activeMarketKey"> · 点击已选市场可取消筛选</template>
             </p>
             <ExposureStructureChart
@@ -575,7 +505,7 @@ function itemWidth(amount: number): string {
 
         <!-- 明细与诊断 -->
         <section class="panel-section">
-          <div class="section-tabs" role="tablist" aria-label="明细与诊断">
+          <div class="section-tabs is-two-cols" role="tablist" aria-label="明细与诊断">
             <button
               type="button"
               role="tab"
@@ -585,16 +515,6 @@ function itemWidth(amount: number): string {
               @click="detailTab = 'items'"
             >
               底层标的
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="section-tab"
-              :class="{ active: detailTab === 'overlaps' }"
-              :aria-selected="detailTab === 'overlaps'"
-              @click="detailTab = 'overlaps'"
-            >
-              基金重合
             </button>
             <button
               type="button"
@@ -624,24 +544,7 @@ function itemWidth(amount: number): string {
               </div>
 
               <div class="toolbar-row">
-                <div class="sort-group" role="group" aria-label="标的排序">
-                  <button
-                    type="button"
-                    class="tool-button"
-                    :aria-pressed="itemSort === 'amount'"
-                    @click="itemSort = 'amount'"
-                  >
-                    按金额
-                  </button>
-                  <button
-                    type="button"
-                    class="tool-button"
-                    :aria-pressed="itemSort === 'overlap'"
-                    @click="itemSort = 'overlap'"
-                  >
-                    按重合数
-                  </button>
-                </div>
+                <span class="toolbar-count">共 {{ filteredItems.length }} 个标的</span>
                 <button
                   type="button"
                   class="tool-button"
@@ -716,45 +619,10 @@ function itemWidth(amount: number): string {
             <p v-else class="status-text">暂无可穿透的底层标的。</p>
           </div>
 
-          <div v-else-if="detailTab === 'overlaps'" class="section-body">
-            <ul v-if="report.overlaps.length" class="overlap-list">
-              <li
-                v-for="pair in report.overlaps"
-                :key="`${pair.fundA.code}-${pair.fundB.code}`"
-              >
-                <button
-                  type="button"
-                  class="overlap-row"
-                  @click="openOverlapDetail(pair)"
-                >
-                  <span class="overlap-copy">
-                    <strong class="overlap-title">{{ pair.fundA.fund }} × {{ pair.fundB.fund }}</strong>
-                    <small v-if="pair.relation === 'sameDisplayGroup'" class="overlap-meta">
-                      {{ pair.fundA.benchmark || pair.fundA.code }} / {{ pair.fundB.benchmark || pair.fundB.code }}
-                    </small>
-                    <small v-else-if="pair.relation === 'sameBenchmark'" class="overlap-meta">
-                      {{ pair.fundA.benchmark || pair.sharedItems[0]?.name }}
-                    </small>
-                    <small v-else class="overlap-meta">
-                      {{ pair.sharedCount }} 个共同标的
-                    </small>
-                  </span>
-                  <span
-                    class="overlap-badge"
-                    :class="`is-${pair.relation}`"
-                  >
-                    {{ overlapBadgeLabel(pair) }}
-                  </span>
-                </button>
-              </li>
-            </ul>
-            <p v-else class="status-text">当前基金之间暂无显著重合持仓。</p>
-          </div>
-
           <div v-else class="section-body">
             <template v-if="periods.length">
               <p class="coverage-note">
-                <strong>{{ periods.length === 1 ? periodLabel(periods[0]!, mode) : '多个报告期 · 分基金查看' }}</strong>
+                <strong>{{ periods.length === 1 ? periodLabel(periods[0]!, 'full') : '多个报告期 · 分基金查看' }}</strong>
                 · 已分析 {{ analyzedFundCount }} 只基金 · {{ stockCount }} 只股票
               </p>
               <ul class="report-list">
@@ -791,7 +659,11 @@ function itemWidth(amount: number): string {
       </details>
     </template>
 
-    <ExposureDetailSheet :detail="activeDetail" @close="activeDetail = null" />
+    <ExposureDetailSheet
+      :detail="activeDetail"
+      @close="activeDetail = null"
+      @select-item="openItemDetail"
+    />
   </section>
 </template>
 
@@ -860,56 +732,6 @@ function itemWidth(amount: number): string {
   flex-shrink: 0;
 }
 
-.mode-switch {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
-}
-
-.mode-pill {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-surface);
-  box-shadow: 0 1px 4px var(--color-shadow);
-  transform-origin: left center;
-  pointer-events: none;
-}
-
-.mode-pill.is-animated {
-  transition: transform var(--motion-segment) var(--ease-move);
-}
-
-.mode-button {
-  position: relative;
-  z-index: 1;
-  min-height: 40px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--text-footnote);
-  font-weight: 500;
-  cursor: pointer;
-  transition: color var(--motion-feedback) var(--ease-move);
-}
-
-.mode-button.active {
-  color: var(--color-brand);
-  font-weight: 600;
-}
-
-.mode-switch:not(.has-pill) .mode-button.active {
-  background: var(--color-bg-surface);
-}
-
 .health-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -965,6 +787,10 @@ function itemWidth(amount: number): string {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.section-tabs.is-two-cols {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .section-tab {
@@ -1179,9 +1005,11 @@ function itemWidth(amount: number): string {
   gap: var(--space-2);
 }
 
-.sort-group {
-  display: inline-flex;
-  gap: 6px;
+.toolbar-count {
+  color: var(--color-text-secondary);
+  font-family: var(--font-numeric);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 .tool-button {
@@ -1216,7 +1044,6 @@ function itemWidth(amount: number): string {
 }
 
 .item-list,
-.overlap-list,
 .report-list {
   display: flex;
   flex-direction: column;
@@ -1260,7 +1087,6 @@ function itemWidth(amount: number): string {
 }
 
 .item-copy,
-.overlap-copy,
 .report-copy {
   display: flex;
   flex-direction: column;
@@ -1269,14 +1095,12 @@ function itemWidth(amount: number): string {
 }
 
 .item-name,
-.overlap-title,
 .report-name {
   font-size: var(--text-footnote);
   font-weight: 600;
 }
 
 .item-meta,
-.overlap-meta,
 .report-meta {
   color: var(--color-text-secondary);
   font-size: var(--text-caption);
@@ -1340,52 +1164,6 @@ function itemWidth(amount: number): string {
   flex: 0 0 auto;
   padding: 0 var(--space-3);
   color: var(--color-text-secondary);
-}
-
-.overlap-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: var(--touch-target);
-  padding: var(--space-2) 0;
-  border: 0;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent;
-  color: var(--color-text-primary);
-  text-align: left;
-  cursor: pointer;
-}
-
-.overlap-list li:last-child .overlap-row {
-  border-bottom: 0;
-}
-
-.overlap-badge {
-  flex-shrink: 0;
-  padding: 4px var(--space-2);
-  border-radius: var(--radius-tag);
-  font-family: var(--font-numeric);
-  font-size: var(--text-caption);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.overlap-badge.is-overlap {
-  background: var(--color-brand-soft);
-  color: var(--color-brand);
-}
-
-.overlap-badge.is-sameBenchmark {
-  background: var(--color-info-bg);
-  color: var(--color-info);
-}
-
-.overlap-badge.is-sameDisplayGroup {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
 }
 
 .report-row {

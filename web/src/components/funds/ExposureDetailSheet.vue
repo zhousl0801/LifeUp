@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import BottomSheet from '../BottomSheet.vue'
+import type { ExposureItem } from '../../api/funds'
 import { useAmountPrivacy } from '../../composables/useAmountPrivacy'
 import {
   displayTicker,
@@ -16,6 +17,7 @@ const { detail } = defineProps<{
 
 const emit = defineEmits<{
   close: []
+  selectItem: [item: ExposureItem]
 }>()
 
 const { maskMoney } = useAmountPrivacy()
@@ -27,8 +29,8 @@ const sheetTitle = computed(() => {
       return '持仓穿透口径说明'
     case 'item':
       return detail.item.name
-    case 'overlap':
-      return '基金重合明细'
+    case 'market':
+      return marketLabel(detail.market)
     case 'asset':
       return detail.bucket.label
     case 'industry':
@@ -45,16 +47,8 @@ const sheetSubtitle = computed(() => {
       const code = detail.item.kind === 'index' ? '指数' : displayTicker(detail.item.key)
       return `${marketLabel(detail.item.market)} · ${code} · 占组合 ${formatExposureRatio(detail.item.amount, detail.total)}`
     }
-    case 'overlap': {
-      const { pair } = detail
-      if (pair.relation === 'sameDisplayGroup') {
-        return '同属纳指 QQQ 组合展示分组（跟踪标的权重不同）'
-      }
-      if (pair.relation === 'sameBenchmark') {
-        return '两只基金跟踪同一实际指数 · 100.00%'
-      }
-      return `精确权重交集 ${formatExposurePercent(pair.overlapPercent ?? 0)} · ${pair.sharedCount} 个共同标的`
-    }
+    case 'market':
+      return `${detail.items.length} 个标的 · 占组合 ${formatExposurePercent(detail.percent)} · ${maskMoney(detail.amount)}`
     case 'asset':
       return `占组合 ${formatExposurePercent(detail.bucket.percent)} · ${maskMoney(detail.bucket.amount)}`
     case 'industry': {
@@ -63,6 +57,11 @@ const sheetSubtitle = computed(() => {
     }
   }
 })
+
+function sourceSummary(item: ExposureItem): string {
+  const fundNames = item.sources.map((source) => source.fund).join('、')
+  return `${item.sources.length} 只基金：${fundNames}`
+}
 </script>
 
 <template>
@@ -79,13 +78,13 @@ const sheetSubtitle = computed(() => {
           按当前持仓市值估算底层敞口，指数基金全额归入跟踪指数，不拆分指数成分股；基金与股票账户独立展示，不合并统计。
         </p>
         <p class="detail-paragraph">
-          「完整持仓」采用最近可核验的半年报或年报全部股票，「最新重仓」仅计入最近披露的前十大股票。缺失数据、非股票资产与舍入差额计入未覆盖；0.00% 可能代表极小仓位。
+          仅采用最近可核验的半年报或年报「完整持仓」全部股票披露；缺失数据、非股票资产与舍入差额计入未覆盖；0.00% 可能代表极小仓位。
+        </p>
+        <p class="detail-paragraph">
+          市场地域优先采信定期报告原文中的上市市场字段；点击环图或图例中的「海外其他」「暂未识别」可直接查看该分类下的全部标的与来源基金。
         </p>
         <p class="detail-paragraph">
           大类资产配置来自天天基金资产配置页（股票与存托凭证合并为权益类；债券融资杠杆导致总占比超过 100% 时保留原值，不强行压缩）。行业配置来自 HYPZ 接口，按证监会字母码与海外 GICS 数字码分别展示，指数基金不参与行业统计。
-        </p>
-        <p class="detail-paragraph">
-          两两重合度按基金实际披露净值占比计算精确交集，不重新归一化。纳指 100 与纳指科技市值加权同属 QQQ 展示分组，但实际跟踪标的权重不同，仅标注「同属纳指 QQQ 组」。
         </p>
         <p class="detail-paragraph">
           数据来源：天天基金及基金定期报告。隐私模式下隐藏金额，保留百分比、数量与分布结构。
@@ -112,49 +111,36 @@ const sheetSubtitle = computed(() => {
       </ul>
     </template>
 
-    <template v-else-if="detail?.kind === 'overlap'">
-      <div class="overlap-pair-card">
-        <div class="pair-fund">
-          <strong class="row-title">{{ detail.pair.fundA.fund }}</strong>
-          <small class="row-meta">
-            {{ detail.pair.fundA.code }}
-            <template v-if="detail.pair.fundA.benchmark"> · {{ detail.pair.fundA.benchmark }}</template>
-            <template v-else-if="detail.pair.fundA.date"> · {{ detail.pair.fundA.date }} 截止</template>
-          </small>
-        </div>
-        <div class="pair-fund">
-          <strong class="row-title">{{ detail.pair.fundB.fund }}</strong>
-          <small class="row-meta">
-            {{ detail.pair.fundB.code }}
-            <template v-if="detail.pair.fundB.benchmark"> · {{ detail.pair.fundB.benchmark }}</template>
-            <template v-else-if="detail.pair.fundB.date"> · {{ detail.pair.fundB.date }} 截止</template>
-          </small>
-        </div>
+    <template v-else-if="detail?.kind === 'market'">
+      <div class="detail-summary">
+        <span class="summary-label">{{ marketLabel(detail.market) }}合计敞口</span>
+        <strong class="summary-value">{{ maskMoney(detail.amount) }}</strong>
       </div>
-
-      <p v-if="detail.pair.relation === 'sameDisplayGroup'" class="detail-paragraph">
-        两只基金在组合中合并展示于 QQQ 组，但各自跟踪指数成分与权重不同，因此不标为 100% 重合。
-      </p>
-
-      <ul v-else-if="detail.pair.sharedItems.length" class="detail-list">
+      <ul v-if="detail.items.length" class="detail-list">
         <li
-          v-for="shared in detail.pair.sharedItems"
-          :key="`${shared.kind}-${shared.key}`"
-          class="detail-row"
+          v-for="item in detail.items"
+          :key="`${item.kind}-${item.key}`"
+          class="detail-list-item"
         >
-          <div class="row-copy">
-            <strong class="row-title">{{ shared.name }}</strong>
-            <small class="row-meta">
-              {{ marketLabel(shared.market) }} · {{ shared.kind === 'index' ? '指数' : displayTicker(shared.key) }} ·
-              {{ detail.pair.fundA.fund }} {{ formatExposurePercent(shared.percentA) }} / {{ detail.pair.fundB.fund }} {{ formatExposurePercent(shared.percentB) }}
-            </small>
-          </div>
-          <div class="row-side">
-            <strong class="row-value">{{ formatExposurePercent(shared.minPercent) }}</strong>
-            <small class="row-meta">交集权重</small>
-          </div>
+          <button
+            type="button"
+            class="detail-row-button"
+            @click="emit('selectItem', item)"
+          >
+            <span class="row-copy">
+              <strong class="row-title">{{ item.name }}</strong>
+              <small class="row-meta">
+                {{ item.kind === 'index' ? '指数' : displayTicker(item.key) }} · {{ sourceSummary(item) }}
+              </small>
+            </span>
+            <span class="row-side">
+              <strong class="row-value">{{ formatExposureRatio(item.amount, detail.total) }}</strong>
+              <small class="row-meta">{{ maskMoney(item.amount) }}</small>
+            </span>
+          </button>
         </li>
       </ul>
+      <p v-else class="detail-paragraph">当前分类下暂无底层标的。</p>
     </template>
 
     <template v-else-if="detail?.kind === 'asset'">
@@ -235,21 +221,6 @@ const sheetSubtitle = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.overlap-pair-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-}
-
-.pair-fund {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .detail-list {
   display: flex;
   flex-direction: column;
@@ -258,7 +229,8 @@ const sheetSubtitle = computed(() => {
   list-style: none;
 }
 
-.detail-row {
+.detail-row,
+.detail-row-button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -268,7 +240,23 @@ const sheetSubtitle = computed(() => {
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
-.detail-list li:last-child {
+.detail-row-button {
+  width: 100%;
+  border-top: 0;
+  border-right: 0;
+  border-left: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.detail-row-button:hover {
+  background: var(--color-bg-subtle);
+}
+
+.detail-list li:last-child,
+.detail-list li:last-child .detail-row-button {
   border-bottom: 0;
 }
 
