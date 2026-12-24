@@ -15,6 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="LifeUp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\LifeUp.Application\LifeUp.Application.csproj" />
     <ProjectReference Include="..\LifeUp.Infrastructure\LifeUp.Infrastructure.csproj" />
   </ItemGroup>

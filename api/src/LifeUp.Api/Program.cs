@@ -21,6 +21,7 @@ using LifeUp.Infrastructure.Quotes;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -57,6 +58,8 @@ if (string.IsNullOrWhiteSpace(connectionString))
 {
     connectionString = "Host=localhost;Port=5432;Database=asset_keeper";
 }
+
+connectionString = Program.ApplyDefaultPoolSettings(connectionString);
 
 builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(
     connectionString,
@@ -185,4 +188,54 @@ app.Run();
 
 public partial class Program
 {
+    private const int DefaultMaxPoolSize = 5;
+    private const int DefaultConnectionIdleLifetimeSeconds = 30;
+    private const int DefaultConnectionPruningIntervalSeconds = 10;
+
+    private const string MaxPoolSizeKey = "Maximum Pool Size";
+    private const string ConnectionIdleLifetimeKey = "Connection Idle Lifetime";
+    private const string ConnectionPruningIntervalKey = "Connection Pruning Interval";
+
+    /// <summary>
+    /// 为未显式配置连接池参数的 Npgsql 连接串补充保守默认值，避免受限连接池环境占满会话。
+    /// </summary>
+    internal static string ApplyDefaultPoolSettings(string connectionString)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+
+        var connectionBuilder = new NpgsqlConnectionStringBuilder(connectionString);
+
+        if (!connectionBuilder.Pooling)
+        {
+            return connectionString;
+        }
+
+        // Npgsql 的 ContainsKey 对所有已知关键字都返回 true；
+        // 解析时同义别名会归一化到规范键名，用 ShouldSerialize 才能准确判断是否显式配置。
+        var hasChanges = false;
+
+        if (!connectionBuilder.ShouldSerialize(MaxPoolSizeKey))
+        {
+            connectionBuilder.MaxPoolSize = Math.Max(DefaultMaxPoolSize, connectionBuilder.MinPoolSize);
+            hasChanges = true;
+        }
+
+        if (!connectionBuilder.ShouldSerialize(ConnectionIdleLifetimeKey))
+        {
+            connectionBuilder.ConnectionIdleLifetime = Math.Max(
+                DefaultConnectionIdleLifetimeSeconds,
+                connectionBuilder.ConnectionPruningInterval);
+            hasChanges = true;
+        }
+
+        if (!connectionBuilder.ShouldSerialize(ConnectionPruningIntervalKey))
+        {
+            connectionBuilder.ConnectionPruningInterval = connectionBuilder.ConnectionIdleLifetime > 0
+                ? Math.Min(DefaultConnectionPruningIntervalSeconds, connectionBuilder.ConnectionIdleLifetime)
+                : DefaultConnectionPruningIntervalSeconds;
+            hasChanges = true;
+        }
+
+        return hasChanges ? connectionBuilder.ConnectionString : connectionString;
+    }
 }

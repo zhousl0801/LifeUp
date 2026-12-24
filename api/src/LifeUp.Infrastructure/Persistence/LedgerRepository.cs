@@ -12,6 +12,8 @@ namespace LifeUp.Infrastructure.Persistence;
 
 public sealed class LedgerRepository : ILedgerRepository
 {
+    private const int MaxConcurrentReplayQueries = 3;
+
     private readonly AppDbContext _dbContext;
     private readonly ReplayDataCache _replayCache;
 
@@ -78,15 +80,29 @@ public sealed class LedgerRepository : ILedgerRepository
             && _dbContext.Database.GetDbConnection().State == ConnectionState.Closed
             && _dbContext.Options.Extensions.OfType<RelationalOptionsExtension>().Single().Connection is null;
 
+        // 限制单次回放的并发查库数量，避免滚动部署或并发冷启动占满连接池。
+        using var concurrencyGate = canReadConcurrently
+            ? new SemaphoreSlim(MaxConcurrentReplayQueries, MaxConcurrentReplayQueries)
+            : null;
+
         async Task<T> ReadAsync<T>(Func<AppDbContext, Task<T>> query)
         {
-            if (!canReadConcurrently)
+            if (concurrencyGate is null)
             {
                 return await query(_dbContext);
             }
 
-            await using var context = new AppDbContext(_dbContext.Options);
-            return await query(context);
+            await concurrencyGate.WaitAsync(cancellationToken);
+
+            try
+            {
+                await using var context = new AppDbContext(_dbContext.Options);
+                return await query(context);
+            }
+            finally
+            {
+                concurrencyGate.Release();
+            }
         }
 
         // Use one session at a time when the caller owns the connection.

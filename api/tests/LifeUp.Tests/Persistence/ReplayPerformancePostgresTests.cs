@@ -57,7 +57,9 @@ public sealed class ReplayPerformancePostgresTests(ITestOutputHelper output)
         Assert.Equal(1, sequentialCommands.MaximumConcurrent);
         output.WriteLine($"Cold replay with 25 ms command delay: sequential {sequentialElapsed} ms, parallel {parallelElapsed} ms. "
             + $"{commands.Total} commands, peak overlap {commands.MaximumConcurrent}.");
-        Assert.True(commands.MaximumConcurrent >= 4, $"Cold replay used {commands.Total} commands with peak overlap {commands.MaximumConcurrent}.");
+        Assert.True(
+            commands.MaximumConcurrent is >= 2 and <= 3,
+            $"Cold replay used {commands.Total} commands with peak overlap {commands.MaximumConcurrent}.");
         Assert.DoesNotContain(data.Prices, price => price.IsSuperseded);
 
         var fullData = await writer.GetReplayDataAsync(ledger.Id, default);

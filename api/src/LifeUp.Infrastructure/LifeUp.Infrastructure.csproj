@@ -1,6 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <InternalsVisibleTo Include="LifeUp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\LifeUp.Application\LifeUp.Application.csproj" />
     <ProjectReference Include="..\LifeUp.Domain\LifeUp.Domain.csproj" />
   </ItemGroup>
