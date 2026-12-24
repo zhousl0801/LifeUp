@@ -11,6 +11,7 @@ import { expireMemoryReads, getApiErrorMessage, isReadCacheFresh, readCachedSnap
 import { toast } from '../composables/useMessage'
 import { QuoteRefreshFollowUpError } from '../composables/quoteRefresh'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
+import { useAnimatedAmount } from '../composables/useAnimatedAmount'
 import BadgeSeal from '../components/BadgeSeal.vue'
 import HomeBadgeSheet from '../components/HomeBadgeSheet.vue'
 import MonthlyReviewSheet from '../components/MonthlyReviewSheet.vue'
@@ -21,6 +22,7 @@ import MoneyAmount from '../components/MoneyAmount.vue'
 import AssetDistribution from '../components/AssetDistribution.vue'
 import AssetTrendChart from '../components/AssetTrendChart.vue'
 import BottomSheet from '../components/BottomSheet.vue'
+import AssetChangeBreakdown from '../components/AssetChangeBreakdown.vue'
 import HomeSkeleton from '../components/HomeSkeleton.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import { useHomePreferencesStore } from '../stores/homePreferences'
@@ -28,7 +30,7 @@ import { useLedgerStore } from '../stores/ledger'
 import { getHighestSystemBadge } from '../utils/badgeStatus'
 import { addAmounts, amountTone, calculatePercent, formatBusinessDate, formatMoney, formatSignedMoney, subtractAmounts, todayInBusinessTimeZone } from '../utils/format'
 import { buildAssetTrend, trendAmountLabel } from '../utils/trend'
-import type { DayInvestmentChange, MonthChange } from '../types/ledger'
+import type { MonthChange } from '../types/ledger'
 import type { AssetTrend, AssetTrendPoint, TrendRange } from '../types/trend'
 
 defineOptions({ name: 'HomeView' })
@@ -138,8 +140,10 @@ const { ready: rangePillReady, animated: rangePillAnimated, indicatorStyle: rang
 )
 const trendProgress = computed(() => Math.min(100, Math.round(daysRecorded.value / 7 * 100)))
 const updateDate = computed(() => overview.value?.asOfDate ?? today.value)
+const totalAssets = computed(() => overview.value?.totalAssets)
+const { displayValue: animatedTotalAssets } = useAnimatedAmount(totalAssets, { masked: amountsMasked })
 const totalAmountParts = computed(() => {
-  const [integer, fraction = '00'] = formatMoney(overview.value?.totalAssets ?? 0).split('.')
+  const [integer, fraction = '00'] = formatMoney(animatedTotalAssets.value ?? 0).split('.')
   return { integer: integer ?? '0', fraction }
 })
 const assetTrendSeries = computed(() => trend.value ? buildAssetTrend(trend.value) : null)
@@ -164,7 +168,6 @@ const activeChangeError = computed(() =>
 const activeChangeLoading = computed(() =>
   changeScope.value === 'day' ? dayChangeLoading.value : monthChangeLoading.value)
 const changeSheetTitle = computed(() => changeScope.value === 'day' ? '当日变化构成' : '本月变化构成')
-const addedRecords = computed(() => activeChange.value?.addedRecords ?? 0)
 const priorFundDisclosure = computed(() => {
   if (!activeChangeCompatible.value || changeScope.value !== 'day') return null
 
@@ -201,30 +204,6 @@ const displayedAssetChanges = computed(() => {
       : item.baselineAmount
     return { ...item, change, baselineAmount }
   })
-})
-const hasChangeContext = computed(() => displayedChange.value !== null && !!(priorFundDisclosure.value || priorStockProfit.value))
-const dayDetailGroups = computed(() => {
-  const detail = dayChange.value?.dayBreakdown
-  if (!detail || changeScope.value !== 'day') return []
-
-  const rows: { label: string; amount: number | null; calculation?: DayInvestmentChange | null }[] = [
-    { label: '现金收入', amount: detail.cashIncome },
-    { label: '现金支出', amount: -detail.cashExpense },
-    { label: '公积金缴存', amount: detail.providentDeposit },
-    { label: '基金盈亏', amount: detail.fund?.profit ?? null, calculation: detail.fund },
-    { label: '股票盈亏', amount: detail.stock?.profit ?? null, calculation: detail.stock },
-    { label: '贵金属盈亏', amount: detail.gold?.profit ?? null, calculation: detail.gold }
-  ]
-  if (detail.cashAdjustment) rows.push({ label: '现金核对差额', amount: detail.cashAdjustment })
-  if (detail.holdingAdjustment) rows.push({ label: '持仓核对差额', amount: detail.holdingAdjustment })
-  if (detail.otherDifference) rows.push({ label: '其他余额差额', amount: detail.otherDifference })
-
-  if (amountsMasked.value) return [{ label: '', rows }]
-  return [
-    { label: '资产增加', rows: rows.filter(row => row.amount !== null && row.amount > 0) },
-    { label: '资产减少', rows: rows.filter(row => row.amount !== null && row.amount < 0) },
-    { label: '持平或暂无数据', rows: rows.filter(row => row.amount === 0 || row.amount === null) }
-  ].filter(group => group.rows.length > 0)
 })
 const changePercent = computed(() => {
   const change = activeChange.value
@@ -747,100 +726,20 @@ onBeforeUnmount(() => {
 
     <BottomSheet :open="changeSheetOpen" :title="changeSheetTitle" @close="changeSheetOpen = false">
       <p v-if="overviewStale && !activeChangeCompatible" class="hint">总览未更新，请重试后查看变化。</p>
-      <div v-else-if="activeChange && activeChangeCompatible" class="breakdown">
-        <p v-if="overviewStale" class="sheet-note">截至 {{ formatBusinessDate(updateDate) }}</p>
-        <template v-if="activeChange.hasComparableData">
-          <template v-if="dayDetailGroups.length">
-            <section v-for="group in dayDetailGroups" :key="group.label" class="breakdown-group">
-              <h3 v-if="group.label">{{ group.label }}</h3>
-              <component
-                :is="row.calculation && !amountsMasked ? 'details' : 'div'"
-                v-for="row in group.rows"
-                :key="row.label"
-                class="breakdown-item"
-              >
-                <component :is="row.calculation && !amountsMasked ? 'summary' : 'div'" class="breakdown-row">
-                  <span>{{ row.label }}</span>
-                  <b :class="amountsMasked ? '' : amountTone(row.amount)">{{ amountsMasked ? '••••' : formatSignedMoney(row.amount) }}</b>
-                </component>
-                <dl v-if="row.calculation && !amountsMasked" class="calculation-details">
-                  <div><dt>今日估值</dt><dd>{{ formatMoney(row.calculation.currentValue) }}</dd></div>
-                  <div><dt>扣除昨日估值</dt><dd>{{ formatSignedMoney(-row.calculation.previousValue) }}</dd></div>
-                  <div><dt>对应现金变动</dt><dd>{{ formatSignedMoney(row.calculation.cashTransfer) }}</dd></div>
-                  <div v-if="row.calculation.openingValue">
-                    <dt>扣除新增录入</dt><dd>{{ formatSignedMoney(-row.calculation.openingValue) }}</dd>
-                  </div>
-                  <div v-if="row.calculation.adjustment">
-                    <dt>扣除持仓核对</dt><dd>{{ formatSignedMoney(-row.calculation.adjustment) }}</dd>
-                  </div>
-                </dl>
-              </component>
-            </section>
-          </template>
-          <template v-else>
-            <div class="breakdown-row">
-              <span>市值变动</span>
-              <b :class="amountsMasked ? '' : amountTone(activeChange.marketValueChange)">{{ amountsMasked ? '••••' : formatSignedMoney(activeChange.marketValueChange) }}</b>
-            </div>
-            <div class="breakdown-row">
-              <span>净存入·转账</span>
-              <b :class="amountsMasked ? '' : amountTone(activeChange.netDeposit)">{{ amountsMasked ? '••••' : formatSignedMoney(activeChange.netDeposit) }}</b>
-            </div>
-          </template>
-        </template>
-        <p v-else class="hint">
-          {{ changeScope === 'day'
-            ? (overview?.startDate === today
-              ? '账本从今天开始，明天起就能看到和昨天相比的变化。'
-              : '缺少昨天或今天的余额、行情报价，暂时算不出当日变化。')
-            : (overview?.startDate && overview.startDate > `${today.slice(0, 7)}-01`
-              ? '账本是本月新建的，缺少上月底的记录，下个月起就能看到完整月度变化。'
-              : '有持仓缺少上月底或最新报价，刷新行情后即可计算本月变化。') }}
-        </p>
-        <div v-if="addedRecords > 0" class="breakdown-row new-record">
-          <span>新增记录（不计入变化）</span>
-          <b>{{ amountsMasked ? '••••' : formatSignedMoney(addedRecords) }}</b>
-        </div>
-        <section v-if="priorFundDisclosure" class="fund-disclosure">
-          <div class="breakdown-row">
-            <span>最近已披露基金收益</span>
-            <b :class="amountsMasked ? '' : amountTone(priorFundDisclosure.profit)">
-              {{ amountsMasked ? '••••' : formatSignedMoney(priorFundDisclosure.profit) }}
-            </b>
-          </div>
-          <p class="sheet-note">
-            <time :datetime="priorFundDisclosure.date">{{ formatBusinessDate(priorFundDisclosure.date) }}</time>净值
-            <template v-if="!priorFundDisclosure.complete"> · {{ priorFundDisclosure.covered }}/{{ priorFundDisclosure.total }} 只已披露</template>
-            <template v-if="displayedChange !== null"> · 计入总览合计</template>
-          </p>
-        </section>
-        <section v-if="priorStockProfit" class="stock-disclosure">
-          <div class="breakdown-row">
-            <span>最近交易日股票盈亏</span>
-            <b :class="amountsMasked ? '' : amountTone(priorStockProfit.profit)">
-              {{ amountsMasked ? '••••' : formatSignedMoney(priorStockProfit.profit) }}
-            </b>
-          </div>
-          <p class="sheet-note">
-            <time :datetime="priorStockProfit.date">{{ formatBusinessDate(priorStockProfit.date) }}</time>行情
-            <template v-if="!priorStockProfit.complete"> · 部分持仓缺少行情，盈亏为估算</template>
-            <template v-if="displayedChange !== null"> · 计入总览合计</template>
-          </p>
-        </section>
-        <div v-if="displayedChange !== null" class="breakdown-total">
-          <span>{{ changeScope === 'day' ? '当日变化合计' : '本月变化' }}</span>
-          <b :class="amountsMasked ? '' : amountTone(displayedChange)">{{ amountsMasked ? '••••' : formatSignedMoney(displayedChange) }}</b>
-        </div>
-        <p v-if="hasChangeContext && changePercent !== null" class="sheet-note">变化比例以昨日可比资产为基数。</p>
-        <p v-if="changeScope === 'month' && activeChange.hasComparableData && activeChange.marketValueChange === null" class="sheet-note">
-          资产范围有变或核对依据不足，暂时无法拆分内部划转和投资收益。
-        </p>
-        <p v-else class="sheet-note">
-          {{ changeScope === 'day'
-            ? '对比今日与昨日估值。买卖和到账在现金与投资之间划转，公积金提取在公积金与现金之间划转。现金收支只统计实际影响余额的账单。'
-            : '只比较上月末和今天都已记录的资产。新增记录单列，内部划转不计为投资收益。' }}
-        </p>
-      </div>
+      <AssetChangeBreakdown
+        v-else-if="activeChange && activeChangeCompatible"
+        :scope="changeScope"
+        :change="activeChange"
+        :displayed-change="displayedChange"
+        :change-percent="changePercent"
+        :prior-fund-disclosure="priorFundDisclosure"
+        :prior-stock-profit="priorStockProfit"
+        :overview-stale="overviewStale"
+        :update-date="updateDate"
+        :overview-start-date="overview?.startDate"
+        :today="today"
+        :amounts-masked="amountsMasked"
+      />
       <p v-else class="hint">{{ activeChangeError || '资产变化暂时无法读取。' }}</p>
     </BottomSheet>
 
@@ -1542,108 +1441,4 @@ onBeforeUnmount(() => {
   line-height: 1.7;
 }
 
-.breakdown {
-  display: grid;
-  gap: 10px;
-}
-
-.breakdown-group {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.breakdown-group h3 {
-  margin: var(--space-2) 0 var(--space-1);
-  color: var(--color-text-secondary);
-  font-size: var(--text-footnote);
-}
-
-.breakdown-item summary {
-  cursor: pointer;
-}
-
-.breakdown-item summary span::after {
-  display: inline-block;
-  margin-inline-start: var(--space-1);
-  color: var(--color-text-secondary);
-  content: '⌄';
-  transition: transform var(--motion-feedback) var(--ease-move);
-}
-
-.breakdown-item[open] summary span::after {
-  transform: rotate(180deg);
-}
-
-.breakdown-item[open] .calculation-details {
-  animation: motion-collapse-in var(--motion-collapse-in) var(--ease-enter);
-}
-
-.calculation-details {
-  margin: 0 var(--space-2) var(--space-2);
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-}
-
-.calculation-details div {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding-block: var(--space-1);
-}
-
-.calculation-details dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.breakdown-row,
-.breakdown-total {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
-}
-
-.breakdown-row b,
-.breakdown-total b {
-  color: var(--color-text-primary);
-  font-size: 0.875rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.breakdown-total {
-  margin-top: 2px;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border-subtle);
-  color: var(--color-text-primary);
-}
-
-.new-record {
-  color: var(--color-text-secondary);
-}
-
-.new-record b {
-  color: var(--color-text-secondary);
-  font-weight: 500;
-}
-
-.sheet-note {
-  margin: 6px 0 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.7;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .breakdown-item summary span::after {
-    transition: none;
-  }
-
-  .breakdown-item[open] .calculation-details {
-    animation: none;
-  }
-}
 </style>

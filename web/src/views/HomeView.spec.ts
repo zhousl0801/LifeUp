@@ -312,6 +312,8 @@ test('defaults to today change and switches to month change', async () => {
   expect(view.get('.hero-change').text()).not.toContain('+1,000.00')
   expect(view.get('.hero-change').text()).not.toContain('+5.00%')
   await view.get('.hero-change').trigger('click')
+  document.body.querySelector<HTMLButtonElement>('.all-entry')!.click()
+  await flushPromises()
   expect(document.body.querySelector('.breakdown-total b')?.textContent).toBe('••••')
   document.body.querySelector<HTMLButtonElement>('.sheet-close')!.click()
   await flushPromises()
@@ -547,6 +549,8 @@ test('explains the daily increases and decreases with separate cash and investme
   await flushPromises()
   try {
     await view.get('.hero-change').trigger('click')
+    document.body.querySelector<HTMLButtonElement>('.all-entry')!.click()
+    await flushPromises()
     const sheet = document.body.querySelector('[role="dialog"]')!
     expect(sheet.textContent).toContain('基金盈亏')
     expect(sheet.textContent).not.toMatch(/500\.00|120\.00|1,100\.00|2,000\.00|1,005\.00/)
@@ -554,14 +558,18 @@ test('explains the daily increases and decreases with separate cash and investme
     await flushPromises()
     await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     await view.get('.hero-change').trigger('click')
-    const rows = [...document.body.querySelectorAll('.breakdown-row')].map(row => row.textContent?.trim())
+    document.body.querySelector<HTMLButtonElement>('.all-entry')!.click()
+    await flushPromises()
+    const rows = [...document.body.querySelectorAll('.breakdown-row')].map(row => row.textContent?.trim().replace('›', ''))
     expect(rows).toEqual(expect.arrayContaining([
       '现金收入+500.00', '现金支出−120.00', '公积金缴存+1,000.00',
       '基金盈亏+200.00', '股票盈亏−5.00', '贵金属盈亏−500.00', '现金核对差额+25.00',
       '新增记录（不计入变化）+2,000.00'
     ]))
     expect(document.body.querySelector('.breakdown-total b')?.textContent).toBe('+1,100.00')
-    const stock = [...document.body.querySelectorAll('details')].find(item => item.querySelector('summary')?.textContent?.includes('股票盈亏'))
+    document.body.querySelector<HTMLButtonElement>('.change-all [data-focus-key="stock"]')!.click()
+    await flushPromises()
+    const stock = document.body.querySelector('.change-detail')
     expect(stock?.textContent).toContain('对应现金变动')
     expect(stock?.textContent).toContain('−1,005.00')
   } finally {
@@ -609,6 +617,8 @@ test('includes earlier NAV profit in the headline and detail total with the NAV 
     await view.get('.hero-change').trigger('click')
     await flushPromises()
     sheet = document.body.querySelector('[role="dialog"]')!
+    sheet.querySelector<HTMLButtonElement>('.all-entry')!.click()
+    await flushPromises()
     expect(sheet.querySelector('.fund-disclosure')?.textContent).toContain('−9,198.06')
     expect(sheet.querySelector('.fund-disclosure time')?.getAttribute('datetime')).toBe(disclosureDate)
     expect(sheet.querySelector('.fund-disclosure')?.textContent).toContain('2/3')
@@ -1521,6 +1531,8 @@ test('shows the last stock session alongside an earlier NAV without changing mon
     expect(view.get('.card-stock').text()).toContain('+50.00')
     expect(view.get('.card-stock').text()).toContain('+5.00%')
     await view.get('.hero-change').trigger('click')
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('.all-entry')!.click()
     await flushPromises()
     expect(document.querySelector('.stock-disclosure')?.textContent).toContain('估算')
     expect(document.querySelector('.breakdown-total b')?.textContent).toBe('+20.00')

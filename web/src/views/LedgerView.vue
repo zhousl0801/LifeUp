@@ -6,6 +6,7 @@ import { defaultEntryPageSize, entryPeriodPath, entryStatsPath, fetchEntryPeriod
 import { fetchCategories } from '../api/categories'
 import { ApiError, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
+import { isReducedMotion } from '../composables/useReducedMotion'
 import { toast } from '../composables/useMessage'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import AppNav from '../components/AppNav.vue'
@@ -98,6 +99,7 @@ const highlightedEntry = ref('')
 let focusEntry = !savedContext && typeof route.query.focus === 'string' ? route.query.focus : ''
 let restorePosition = savedContext
 const summary = shallowRef<EntryPeriodSummary | null>(null)
+const enteringEntryIds = ref<Set<string>>(new Set())
 const summaryPath = shallowRef('')
 const currentEntryPath = computed(() => entryPeriodPath(entryQuery()))
 const summaryMatchesQuery = computed(() => summaryPath.value === currentEntryPath.value)
@@ -112,6 +114,7 @@ const errorMessage = ref('')
 let searchTimer: number | undefined
 let loadSequence = 0
 let statsSequence = 0
+let listEntranceTimer: number | undefined
 
 const periodLabel = computed(() => period.value === 'month' && anchor.value.slice(0, 4) === today.slice(0, 4)
   ? `${Number(anchor.value.slice(5, 7))}月`
@@ -155,6 +158,9 @@ const groupedEntries = computed(() => {
     expense: sumAmounts(entries.filter((entry) => entry.kind === 'expense').map(entry => entry.amount))
   }))
 })
+const entranceOrder = computed(() => new Map(
+  (summary.value?.entries ?? []).slice(0, 5).map((entry, index) => [entry.id, index])
+))
 
 function applyLedgerReturn(ledgerChange: ReturnType<typeof takeLedgerReturn>): void {
   if (!ledgerChange) return
@@ -175,6 +181,7 @@ function applyLedgerReturn(ledgerChange: ReturnType<typeof takeLedgerReturn>): v
 const initialChange = takeLedgerReturn()
 applyLedgerReturn(initialChange)
 if (!initialChange && focusEntry) toast.success('已保存')
+let shouldAnimateInitialEntries = !savedContext && !initialChange && !focusEntry
 
 let returnContext: LedgerContext | undefined
 onBeforeRouteLeave((to) => {
@@ -341,8 +348,15 @@ async function loadCategories(): Promise<void> {
   }
 }
 
+function clearListEntrance(): void {
+  window.clearTimeout(listEntranceTimer)
+  listEntranceTimer = undefined
+  enteringEntryIds.value = new Set()
+}
+
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
+  clearListEntrance()
   loadSequence++
   statsSequence++
 })
@@ -361,6 +375,7 @@ async function loadEntries(append = false, silent = false): Promise<void> {
   if (append && (isLoading.value || !summaryMatchesQuery.value)) return
 
   const sequence = ++loadSequence
+  clearListEntrance()
   const query = entryQuery()
   const path = currentEntryPath.value
   const isCurrent = () => sequence === loadSequence && path === currentEntryPath.value
@@ -415,6 +430,13 @@ async function loadEntries(append = false, silent = false): Promise<void> {
 
     summary.value = { ...result, page, pageSize: defaultEntryPageSize, entries }
     summaryPath.value = path
+    if (shouldAnimateInitialEntries) {
+      shouldAnimateInitialEntries = false
+      if (!append && !silent && !target && !requestedWindow && view.value !== 'chart' && entries.length && !isReducedMotion()) {
+        enteringEntryIds.value = new Set(entries.slice(0, 5).map(entry => entry.id))
+        listEntranceTimer = window.setTimeout(clearListEntrance, 400)
+      }
+    }
     restoreWindow = undefined
     const position = requestedWindow && view.value !== 'chart' ? restorePosition : undefined
     focusEntry = ''
@@ -632,13 +654,13 @@ function openEntry(entryId?: string): void {
         </header>
         <div class="day-card">
           <button
-            v-for="(entry, index) in group.entries"
+            v-for="entry in group.entries"
             :key="entry.id"
             type="button"
             class="entry-row stagger-item"
-            :class="{ 'entry-highlighted': highlightedEntry === entry.id }"
+            :class="{ 'entry-highlighted': highlightedEntry === entry.id, 'is-entering': enteringEntryIds.has(entry.id) }"
             :data-entry-id="entry.id"
-            :style="{ '--stagger': Math.min(index, 8) }"
+            :style="{ '--stagger': entranceOrder.get(entry.id) ?? 0 }"
             @click="openEntry(entry.id)"
           >
             <span class="entry-mark"><CategoryIcon :name="entry.category" :icon-key="categoryIconsByKind.get(`${entry.kind}:${entry.category}`)" /></span>
@@ -1092,6 +1114,22 @@ function openEntry(entryId?: string): void {
   transition: background-color var(--motion-press-out) var(--ease-settle);
 }
 
+.entry-row.is-entering {
+  animation: ledger-row-enter var(--motion-segment) var(--ease-enter) both;
+  animation-delay: calc(var(--stagger) * 24ms);
+}
+
+@keyframes ledger-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .entry-row:last-child {
   border-bottom: 0;
 }
@@ -1175,6 +1213,10 @@ function openEntry(entryId?: string): void {
   .view-pill:active,
   .period-nav button:active:not(:disabled) {
     transform: none;
+  }
+
+  .entry-row.is-entering {
+    animation: none;
   }
 
   .entry-row.entry-highlighted::after {

@@ -66,8 +66,12 @@ const leaveDecision = ref<((leave: boolean) => void) | null>(null)
 let allowLeave = false
 const isLoading = ref(isEditing.value)
 const saveMode = ref<'exit' | 'again' | null>(null)
+const saveSucceeded = ref(false)
 const isSaving = computed(() => saveMode.value !== null)
 const savedForNext = ref(false)
+const SAVE_SUCCESS_HOLD_MS = 300
+let saveFeedbackTimer: ReturnType<typeof setTimeout> | undefined
+let releaseSaveFeedback: (() => void) | undefined
 const isReversing = ref(false)
 const loadError = ref('')
 const showReverse = ref(false)
@@ -247,6 +251,7 @@ onBeforeUnmount(() => {
   clearLongPressTimer()
   clearDragArmTimer()
   clearNoteBlurTimer()
+  cancelSaveFeedback()
 
   if (suppressClickTimer !== undefined) {
     clearTimeout(suppressClickTimer)
@@ -654,6 +659,27 @@ function pickDate(): void {
   }
 }
 
+function holdSaveFeedback(): Promise<void> {
+  return new Promise(resolve => {
+    releaseSaveFeedback = resolve
+    saveFeedbackTimer = setTimeout(() => {
+      saveFeedbackTimer = undefined
+      releaseSaveFeedback = undefined
+      resolve()
+    }, SAVE_SUCCESS_HOLD_MS)
+  })
+}
+
+function cancelSaveFeedback(): void {
+  if (saveFeedbackTimer !== undefined) {
+    clearTimeout(saveFeedbackTimer)
+    saveFeedbackTimer = undefined
+  }
+  const release = releaseSaveFeedback
+  releaseSaveFeedback = undefined
+  release?.()
+}
+
 async function submit(mode: 'exit' | 'again' = 'exit'): Promise<void> {
   if (amount.value === null || isSaving.value || isReversing.value || !canEdit.value
     || (mode === 'again' && isEditing.value)) {
@@ -691,6 +717,9 @@ async function submit(mode: 'exit' | 'again' = 'exit'): Promise<void> {
       ? await updateEntry(entryId.value, input)
       : await createEntry(input)
 
+    saveSucceeded.value = true
+    await holdSaveFeedback()
+
     if (mode === 'again') {
       form.category = ''
       form.expression = ''
@@ -709,6 +738,8 @@ async function submit(mode: 'exit' | 'again' = 'exit'): Promise<void> {
   } catch (error) {
     toast.error(getApiErrorMessage(error, '保存失败，请重试。'))
   } finally {
+    cancelSaveFeedback()
+    saveSucceeded.value = false
     saveMode.value = null
   }
 }
@@ -1010,9 +1041,10 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
       <footer v-if="canEdit" class="entry-footer">
         <AmountKeypad v-if="!editingNote" v-model="form.expression" :disabled="isSaving" />
         <div class="entry-save-actions" :class="{ 'entry-save-actions--new': !isEditing }">
-          <LoadingButton v-if="!isEditing" class="entry-save-again" :loading="saveMode === 'again'"
-            :disabled="!canSubmit" loading-label="保存中…" @click="submit('again')">保存后再记</LoadingButton>
-          <LoadingButton class="entry-save" :loading="saveMode === 'exit'" :disabled="!canSubmit"
+          <LoadingButton v-if="!isEditing" class="entry-save-again" :loading="saveMode === 'again' && !saveSucceeded"
+            :success="saveMode === 'again' && saveSucceeded" :disabled="!canSubmit" loading-label="保存中…" @click="submit('again')">保存后再记</LoadingButton>
+          <LoadingButton class="entry-save" :loading="saveMode === 'exit' && !saveSucceeded"
+            :success="saveMode === 'exit' && saveSucceeded" :disabled="!canSubmit"
             loading-label="保存中…" @click="submit()">{{ saveLabel }}</LoadingButton>
         </div>
       </footer>
@@ -1562,6 +1594,13 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
   background: var(--color-btn-secondary-bg-hover);
 }
 
+.entry-save.is-success,
+.entry-save-again.is-success {
+  border-color: color-mix(in srgb, var(--color-success) 24%, transparent);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
 .entry-save:active:not(:disabled) {
   background: var(--color-btn-primary-bg-active);
 }
@@ -1572,8 +1611,8 @@ const { ready: kindPillReady, animated: kindPillAnimated, indicatorStyle: kindPi
   transition-duration: var(--motion-press-in);
 }
 
-.entry-save:disabled:not([aria-busy]),
-.entry-save-again:disabled:not([aria-busy]) {
+.entry-save:disabled:not([aria-busy]):not(.is-success),
+.entry-save-again:disabled:not([aria-busy]):not(.is-success) {
   background: var(--color-bg-disabled);
   color: var(--color-text-disabled);
   box-shadow: none;

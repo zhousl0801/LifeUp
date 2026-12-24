@@ -199,6 +199,7 @@ test('Escape in the category sheet preserves the entry draft', async () => {
 })
 
 test('requires explicit category selection and opens the saved business date', async () => {
+  vi.useFakeTimers()
   let finishSave!: (value: unknown) => void
   mocks.create.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
   const view = mount(EntryView, { attachTo: document.body })
@@ -213,6 +214,11 @@ test('requires explicit category selection and opens the saved business date', a
   expect(view.get('button.entry-save').attributes('disabled')).toBeDefined()
   finishSave({ entry: { id: 'past-entry', businessDate: '2026-10-31' } })
   await flushPromises()
+  expect(view.get('button.entry-save').text()).toBe('已保存')
+  expect(view.get('button.entry-save').attributes('aria-busy')).toBeUndefined()
+  expect(mocks.replace).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
 
   expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
     businessDate: '2026-10-31', amount: 7, category: '餐饮'
@@ -224,6 +230,7 @@ test('requires explicit category selection and opens the saved business date', a
 })
 
 test('save and add another keeps the batch date, clears the draft and uses a fresh request ID', async () => {
+  vi.useFakeTimers()
   mocks.create.mockResolvedValue({ entry: { id: 'saved', businessDate: '2026-11-07' } })
   const view = mount(EntryView, { attachTo: document.body })
   await flushPromises()
@@ -235,6 +242,10 @@ test('save and add another keeps the batch date, clears the draft and uses a fre
   await view.get('.category-tile').trigger('click')
   await view.get('.keypad button').trigger('click')
   await view.get('button.entry-save-again').trigger('click')
+  await flushPromises()
+  expect(view.get('button.entry-save-again').text()).toBe('已保存')
+  expect(view.get('output').text()).toBe('7')
+  await vi.advanceTimersByTimeAsync(300)
   await flushPromises()
 
   expect(mocks.replace).not.toHaveBeenCalled()
@@ -249,6 +260,8 @@ test('save and add another keeps the batch date, clears the draft and uses a fre
   await view.get('.keypad button').trigger('click')
   await view.get('button.entry-save').trigger('click')
   await flushPromises()
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
 
   expect(mocks.create).toHaveBeenCalledTimes(2)
   expect(mocks.create.mock.calls[0]![0].requestId).not.toBe(mocks.create.mock.calls[1]![0].requestId)
@@ -257,6 +270,7 @@ test('save and add another keeps the batch date, clears the draft and uses a fre
 })
 
 test('shows one network toast and retains the entry and request ID for retry', async () => {
+  vi.useFakeTimers()
   const message = '网络异常，请检查网络后重试。'
   const errorToast = vi.spyOn(toast, 'error').mockReturnValue(0)
   mocks.create.mockRejectedValueOnce(new ApiError(0, message)).mockResolvedValueOnce({})
@@ -278,6 +292,9 @@ test('shows one network toast and retains the entry and request ID for retry', a
   expect(firstInput).toMatchObject({ requestId: expect.any(String), note: '午餐', amount: 7 })
 
   await save.trigger('click')
+  await flushPromises()
+  expect(view.get('.entry-save-again').text()).toBe('已保存')
+  await vi.advanceTimersByTimeAsync(300)
   await flushPromises()
   expect(mocks.create).toHaveBeenCalledTimes(2)
   expect(mocks.create.mock.calls[1]?.[0]).toEqual(firstInput)

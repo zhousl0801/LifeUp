@@ -157,6 +157,25 @@ test('provident form sets the monthly deposit inside the deposit and withdrawal 
   view.unmount()
 })
 
+test('cold ledger entry animates only the first five rows in cross-day order', async () => {
+  const entries = Array.from({ length: 6 }, (_, id) => ({
+    id: String(id), kind: 'expense', category: '餐饮', amount: id + 1,
+    businessDate: id < 3 ? '2026-10-21' : '2026-10-20', note: null
+  }))
+  mocks.entries.mockResolvedValue({ entries, page: 1, pageSize: 100, totalCount: 6 })
+  const view = mount(LedgerView)
+  await flushPromises()
+
+  const rows = view.findAll('.entry-row')
+  expect(rows.slice(0, 5).every(row => row.classes().includes('is-entering'))).toBe(true)
+  expect(rows[5]!.classes()).not.toContain('is-entering')
+  expect(rows.map(row => row.attributes('style'))).toEqual([
+    '--stagger: 0;', '--stagger: 1;', '--stagger: 2;',
+    '--stagger: 3;', '--stagger: 4;', '--stagger: 0;'
+  ])
+  view.unmount()
+})
+
 test('paged ledger distinguishes a partial day subtotal and appends without replacing earlier entries', async () => {
   const entries = Array.from({ length: 100 }, (_, id) => ({ id: String(id), kind: 'income', category: '工资', amount: 1, businessDate: '2026-10-21', note: null }))
   const summary = { period: 'month', from: '2026-10-01', to: '2026-10-31', income: 101, expense: 0, surplus: 101, page: 1, pageSize: 100, totalCount: 101 }
@@ -171,6 +190,7 @@ test('paged ledger distinguishes a partial day subtotal and appends without repl
   await flushPromises()
   expect(mocks.entries.mock.calls[1]![0].page).toBe(2)
   expect(view.findAll('.entry-row')).toHaveLength(101)
+  expect(view.find('.entry-row.is-entering').exists()).toBe(false)
   expect(view.find('.day-totals').text()).not.toContain('已显示小计')
   expect(view.find('.day-totals').text()).toContain('101.00')
   view.unmount()
@@ -221,6 +241,7 @@ test('restores 300 visible rows with two requests and appends starting at row 30
     await flushPromises()
     expect(mocks.entries.mock.calls.map(([{ page, pageSize }]) => [page, pageSize])).toEqual([[1, 200], [2, 200]])
     expect(view.findAll('.entry-row')).toHaveLength(300)
+    expect(view.find('.entry-row.is-entering').exists()).toBe(false)
     expect(scrollTo).toHaveBeenCalledWith({ top: 500 })
     await view.findAll('button').find(button => button.text().startsWith('加载更多'))!.trigger('click')
     await flushPromises()
