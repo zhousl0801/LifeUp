@@ -1,6 +1,10 @@
 import { mount, flushPromises } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
 import { beforeEach, expect, test, vi } from 'vitest'
 import FundsView from './FundsView.vue'
+import { ApiError } from '../api/client'
+import { resetQuoteRefreshVersionTracking } from '../composables/quoteRefresh'
+import { provideStartup } from '../composables/useStartup'
 import { todayInBusinessTimeZone } from '../utils/format'
 
 const mocks = vi.hoisted(() => ({
@@ -37,7 +41,11 @@ vi.mock('../api/funds', () => ({
   assignFundGroup: mocks.assignGroup
 }))
 vi.mock('../api/plans', () => ({ fetchPlanOverview: mocks.plans }))
-vi.mock('../api/quotes', () => ({ fetchQuoteStatus: mocks.quoteStatus, refreshQuotes: mocks.refresh }))
+vi.mock('../api/quotes', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/quotes')>(),
+  fetchQuoteStatus: mocks.quoteStatus,
+  refreshQuotes: mocks.refresh
+}))
 
 const positionA = {
   historyConfirmed: true,
@@ -238,6 +246,7 @@ const quoteStatus = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetQuoteRefreshVersionTracking()
   localStorage.clear()
   mocks.overview.mockResolvedValue(structuredClone(overview))
   mocks.quoteStatus.mockResolvedValue(structuredClone(quoteStatus))
@@ -881,6 +890,79 @@ test('a failed manual refresh keeps holdings visible and can be retried locally'
     await view.get('.quote-retry button').trigger('click')
     await flushPromises()
     expect(view.find('.quote-retry').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('reloads holdings and shows follow-up error when startup 409 confirms fund buy before later scope fails', async () => {
+  const updatedOverview = structuredClone(overview)
+  updatedOverview.positions[0]!.shares = 125
+  updatedOverview.funds[0]!.classes[0]!.shares = 125
+  updatedOverview.funds[0]!.classes[0]!.platforms[0]!.shares = 125
+  mocks.overview
+    .mockResolvedValueOnce(structuredClone(overview))
+    .mockResolvedValueOnce(updatedOverview)
+
+  mocks.quoteStatus
+    .mockResolvedValueOnce(structuredClone(quoteStatus))
+    .mockResolvedValueOnce({
+      ...structuredClone(quoteStatus),
+      isRunning: false,
+      lastRun: {
+        trigger: 'automatic',
+        scope: null,
+        coveredScopes: ['funds', 'stocks'],
+        startedAt: '2026-10-21T02:00:00Z',
+        completedAt: '2026-10-21T02:00:01Z',
+        durationMs: 1000,
+        fundAttempted: 1,
+        fundSucceeded: 1,
+        fundFailed: 0,
+        goldAttempted: 0,
+        goldSucceeded: 0,
+        goldFailed: 0,
+        stockAttempted: 1,
+        stockSucceeded: 1,
+        stockFailed: 0,
+        updated: 0,
+        confirmedBuys: 1,
+        businessChanged: true,
+        statusChanged: false,
+        items: [],
+        errors: []
+      }
+    })
+    .mockResolvedValueOnce(structuredClone(quoteStatus))
+
+  mocks.refresh
+    .mockRejectedValueOnce(new ApiError(409, '行情刷新正在进行中'))
+    .mockRejectedValueOnce(new ApiError(500, '黄金补查失败'))
+
+  let startup!: ReturnType<typeof provideStartup>
+  const Host = defineComponent({
+    setup() {
+      startup = provideStartup()
+      return () => h(FundsView)
+    }
+  })
+
+  const view = mount(Host, { attachTo: document.body })
+  try {
+    await flushPromises()
+    startup.finish()
+    await flushPromises()
+
+    expect(mocks.refresh).toHaveBeenNthCalledWith(1, 'all', { mode: 'automatic' })
+    expect(mocks.refresh).toHaveBeenNthCalledWith(2, 'gold', { mode: 'automatic' })
+    expect(mocks.overview).toHaveBeenCalledTimes(2)
+    expect(mocks.overview).toHaveBeenNthCalledWith(2, { fresh: true })
+    expect(mocks.quoteStatus).toHaveBeenCalledTimes(3)
+    expect(view.get('.quote-retry').text()).toContain('黄金补查失败')
+
+    await view.findAll('.fund-card > header')[0]!.trigger('click')
+    await flushPromises()
+    expect(view.findAll('.fund-class')[0]!.text()).toContain('125.0000 份')
   } finally {
     view.unmount()
   }

@@ -1,4 +1,8 @@
 import { apiRequest } from './client'
+import {
+  quoteRefreshHasBusinessChanges,
+  quoteRefreshHasStatusChanges
+} from '../utils/quoteRefresh'
 
 export type QuoteRefreshScope = 'all' | 'funds' | 'gold' | 'stocks'
 
@@ -16,11 +20,12 @@ export interface QuoteRefreshItem {
   effectiveDate: string | null
   lastAttemptAt: string | null
   error: string | null
+  statusChanged?: boolean
 }
 
 export interface QuoteRefreshRun {
   trigger: string
-  scope: QuoteRefreshScope
+  scope: QuoteRefreshScope | null
   startedAt: string
   completedAt: string
   durationMs: number
@@ -36,6 +41,13 @@ export interface QuoteRefreshRun {
   updated: number
   items: QuoteRefreshItem[]
   errors: string[]
+  confirmedBuys?: number
+  businessChanged?: boolean
+  statusChanged?: boolean
+  missedStatusChange?: boolean
+  coveredScopes?: QuoteRefreshScope[]
+  businessChangeVersion?: number
+  statusChangeVersion?: number
 }
 
 export interface QuoteStatusItem {
@@ -60,16 +72,23 @@ export interface QuoteStatus {
   lastRun: QuoteRefreshRun | null
   items: QuoteStatusItem[]
   checkedAt: string
+  businessChangeVersion?: number
+  statusChangeVersion?: number
 }
+
+export { quoteRefreshHasBusinessChanges, quoteRefreshHasStatusChanges }
 
 export function fetchQuoteStatus(): Promise<QuoteStatus> {
   return apiRequest<QuoteStatus>('/api/ledger/quotes/status', { cache: 'no-store' })
 }
 
-export function refreshQuotes(scope: QuoteRefreshScope): Promise<QuoteRefreshRun> {
+export function refreshQuotes(
+  scope: QuoteRefreshScope,
+  options?: { mode?: 'manual' | 'automatic' }
+): Promise<QuoteRefreshRun> {
   return apiRequest<QuoteRefreshRun>('/api/ledger/quotes/refresh', {
     method: 'POST',
     timeoutMs: 60_000,
-    body: JSON.stringify({ scope })
+    body: JSON.stringify({ scope, ...options })
   })
 }

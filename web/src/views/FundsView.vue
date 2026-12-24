@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useStartup } from '../composables/useStartup'
+import { QuoteRefreshFollowUpError } from '../composables/quoteRefresh'
 import { navigateBack } from '../utils/navigation'
 import Decimal from 'decimal.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
@@ -20,7 +21,13 @@ import {
   sellFund
 } from '../api/funds'
 import { fetchPlanOverview } from '../api/plans'
-import { fetchQuoteStatus, refreshQuotes, type QuoteStatus } from '../api/quotes'
+import {
+  fetchQuoteStatus,
+  quoteRefreshHasBusinessChanges,
+  quoteRefreshHasStatusChanges,
+  refreshQuotes,
+  type QuoteStatus
+} from '../api/quotes'
 import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { useFundSearch } from '../composables/useFundSearch'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
@@ -609,12 +616,28 @@ onMounted(async () => {
   try {
     const run = await pending
     if (unmounted) return
-    if (run.fundFailed) quoteRefreshError.value = `${run.fundFailed} 项基金行情刷新失败`
-    await Promise.all([loadOverview(true), loadQuoteStatus(false)])
+    quoteRefreshError.value = run.fundFailed > 0 ? `${run.fundFailed} 项基金行情刷新失败` : ''
+    const shouldReload = quoteRefreshHasBusinessChanges(run) || quoteRefreshHasStatusChanges(run, 'fund')
+    await Promise.all([
+      shouldReload ? loadOverview(true) : Promise.resolve(),
+      loadQuoteStatus(false)
+    ])
   } catch (error) {
+    if (unmounted) return
+    if (error instanceof QuoteRefreshFollowUpError) {
+      const completed = error.completedRun
+      const shouldReload = quoteRefreshHasBusinessChanges(completed) || quoteRefreshHasStatusChanges(completed, 'fund')
+      await Promise.all([
+        shouldReload ? loadOverview(true) : Promise.resolve(),
+        loadQuoteStatus(false)
+      ])
+      if (unmounted) return
+      quoteRefreshError.value = getApiErrorMessage(error.cause, error.message)
+      return
+    }
     quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
   } finally {
-    quoteRefreshing.value = false
+    if (!unmounted) quoteRefreshing.value = false
   }
 })
 

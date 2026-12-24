@@ -99,6 +99,7 @@ builder.Services.AddScoped<FundReturnService>();
 builder.Services.AddScoped<BackupService>();
 builder.Services.Configure<QuoteRefreshOptions>(builder.Configuration.GetSection("QuoteRefreshScheduler"));
 builder.Services.AddSingleton<QuoteRefreshMonitor>();
+builder.Services.AddSingleton<StockCloseConfirmationCache>();
 builder.Services.AddScoped<QuoteRefreshService>();
 builder.Services.AddHostedService<QuoteRefreshSchedulerService>();
 builder.Services.AddHostedService<FundReportRefreshService>();

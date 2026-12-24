@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using LifeUp.Application.Mutations;
@@ -965,15 +966,16 @@ public sealed class FundService
         bool confirmDueBuys = true,
         ExternalFundQuote? prefetchedQuote = null)
     {
-        return RefreshQuoteCoreAsync(positionId, cancellationToken, confirmDueBuys, prefetchedQuote, batch: null);
+        return RefreshQuoteCoreAsync(positionId, confirmDueBuys, prefetchedQuote, batch: null, prefetchError: null, cancellationToken);
     }
 
     internal async Task<AssetOperationResult<FundQuoteRefreshDto>> RefreshQuoteCoreAsync(
         Guid positionId,
-        CancellationToken cancellationToken,
         bool confirmDueBuys,
         ExternalFundQuote? prefetchedQuote,
-        QuoteRefreshBatch? batch)
+        QuoteRefreshBatch? batch,
+        ExceptionDispatchInfo? prefetchError,
+        CancellationToken cancellationToken)
     {
         var ledger = batch?.Data.Ledger ?? await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
@@ -991,7 +993,7 @@ public sealed class FundService
             return AssetOperationResult<FundQuoteRefreshDto>.NotFound("基金持仓不存在。");
         }
 
-        if (_quoteProvider is null)
+        if (_quoteProvider is null && prefetchedQuote is null && prefetchError is null)
         {
             return AssetOperationResult<FundQuoteRefreshDto>.Unavailable("未配置基金净值行情服务。");
         }
@@ -1005,7 +1007,8 @@ public sealed class FundService
 
         try
         {
-            var quote = prefetchedQuote ?? await _quoteProvider.GetLatestAsync(position.Code, cancellationToken);
+            prefetchError?.Throw();
+            var quote = prefetchedQuote ?? await _quoteProvider!.GetLatestAsync(position.Code, cancellationToken);
             var dateErrors = AssetValidation.ValidateValueDate(quote.EffectiveDate, _businessDateProvider.Today);
 
             if (dateErrors.Count > 0 || quote.NetValue <= 0)
@@ -1020,10 +1023,11 @@ public sealed class FundService
                     position.Id,
                     cancellationToken)
                 : batch.GetLatest(AssetType.Fund, position.Id);
-            var updated = latest is null
+            var hasNewerEffectivePrice = latest is not null && latest.EffectiveDate > quote.EffectiveDate;
+            var updated = !hasNewerEffectivePrice && (latest is null
                 || latest.Price != quote.NetValue
                 || latest.EffectiveDate != quote.EffectiveDate
-                || latest.Source != quote.Source;
+                || latest.Source != quote.Source);
 
             if (updated)
             {
@@ -1053,7 +1057,9 @@ public sealed class FundService
                 }
             }
 
-            position.RecordQuoteSyncAttempt(now, quote.Source, null);
+            // 若已有更新日期的有效估值（如手工较新估值），不将持仓来源元数据误改写为旧日期外部源。
+            var recordedSource = hasNewerEffectivePrice ? latest!.Source : quote.Source;
+            position.RecordQuoteSyncAttempt(now, recordedSource, null);
 
             if (updated)
             {
@@ -1078,9 +1084,9 @@ public sealed class FundService
             return AssetOperationResult<FundQuoteRefreshDto>.Success(new FundQuoteRefreshDto(
                 Map(position),
                 updated,
-                quote.Source,
-                quote.NetValue,
-                quote.EffectiveDate,
+                recordedSource,
+                hasNewerEffectivePrice ? position.NetValue : quote.NetValue,
+                hasNewerEffectivePrice ? position.NetValueDate : quote.EffectiveDate,
                 now,
                 now));
         }

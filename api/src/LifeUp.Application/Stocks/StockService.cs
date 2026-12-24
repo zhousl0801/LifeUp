@@ -15,6 +15,7 @@ public sealed class StockService
     private readonly DerivedReadCache? _cache;
     private readonly BusinessDateProvider _businessDateProvider;
     private readonly IStockQuoteProvider? _quoteProvider;
+    private readonly StockCloseConfirmationCache _closeCache;
 
     public StockService(
         ILedgerRepository ledgerRepository,
@@ -27,12 +28,14 @@ public sealed class StockService
         ILedgerRepository ledgerRepository,
         BusinessDateProvider businessDateProvider,
         IStockQuoteProvider? quoteProvider,
-        DerivedReadCache? cache = null)
+        DerivedReadCache? cache = null,
+        StockCloseConfirmationCache? closeCache = null)
     {
         _ledgerRepository = ledgerRepository;
         _businessDateProvider = businessDateProvider;
         _cache = cache;
         _quoteProvider = quoteProvider;
+        _closeCache = closeCache ?? new StockCloseConfirmationCache();
     }
 
     public Task<StockOverviewDto?> GetOverviewAsync(CancellationToken cancellationToken)
@@ -543,15 +546,24 @@ public sealed class StockService
         CancellationToken cancellationToken,
         ExternalStockQuote? prefetchedQuote = null)
     {
-        return RefreshQuoteCoreAsync(positionId, cancellationToken, prefetchedQuote, batch: null);
+        return RefreshQuoteCoreAsync(
+            positionId,
+            prefetchedQuote,
+            batch: null,
+            prefetchError: null,
+            closeCacheOverride: null,
+            onResultError: null,
+            cancellationToken);
     }
 
     internal async Task<AssetOperationResult<StockQuoteRefreshDto>> RefreshQuoteCoreAsync(
         Guid positionId,
-        CancellationToken cancellationToken,
         ExternalStockQuote? prefetchedQuote,
         QuoteRefreshBatch? batch,
-        ExceptionDispatchInfo? prefetchError = null)
+        ExceptionDispatchInfo? prefetchError,
+        StockCloseConfirmationCache? closeCacheOverride,
+        Action<string?>? onResultError,
+        CancellationToken cancellationToken)
     {
         var ledger = batch?.Data.Ledger ?? await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
@@ -560,7 +572,7 @@ public sealed class StockService
             return AssetOperationResult<StockQuoteRefreshDto>.NotFound("账本尚未初始化。");
         }
 
-        if (_quoteProvider is null)
+        if (_quoteProvider is null && prefetchedQuote is null && prefetchError is null)
         {
             return AssetOperationResult<StockQuoteRefreshDto>.Unavailable("未配置股票行情服务。");
         }
@@ -578,16 +590,63 @@ public sealed class StockService
         }
 
         var now = _businessDateProvider.UtcNow;
+        var closeCache = closeCacheOverride ?? _closeCache;
 
         try
         {
             prefetchError?.Throw();
-            var quote = prefetchedQuote ?? await _quoteProvider.GetLatestAsync(position.Market, position.Code, cancellationToken);
+            var quote = prefetchedQuote ?? await _quoteProvider!.GetLatestAsync(position.Market, position.Code, cancellationToken);
             var dateErrors = AssetValidation.ValidateValueDate(quote.PriceDate, _businessDateProvider.Today);
 
             if (dateErrors.Count > 0 || quote.Price <= 0m)
             {
                 throw new QuoteUnavailableException("行情服务返回的价格或行情日期无效。");
+            }
+
+            var latest = batch is null
+                ? await _ledgerRepository.GetLatestPriceObservationAsync(
+                    ledger.Id,
+                    AssetType.Stock,
+                    position.Id,
+                    cancellationToken)
+                : batch.GetLatest(AssetType.Stock, position.Id);
+
+            // 同交易日拒绝更早或无时间戳的快照覆盖当前已生效行情；跨日旧行情同样不覆盖当前价格与来源。
+            var rejectStaleQuote = closeCache.ShouldRejectStaleSameDayQuote(position, quote, latest, now);
+            var hasNewerEffectiveDate = latest is not null && latest.EffectiveDate > quote.PriceDate;
+
+            if (rejectStaleQuote || hasNewerEffectiveDate)
+            {
+                var preservedSource = latest?.Source ?? position.LastQuoteSource;
+                var preservedError = position.LastQuoteError;
+                position.RecordQuoteSyncAttempt(now, preservedSource, preservedError);
+
+                if (batch is null)
+                {
+                    await _ledgerRepository.SaveQuoteChangesAsync(cancellationToken);
+                }
+                else
+                {
+                    batch.HasChanges = true;
+                }
+
+                onResultError?.Invoke(preservedError);
+
+                return AssetOperationResult<StockQuoteRefreshDto>.Success(new StockQuoteRefreshDto(
+                    position.Id,
+                    position.Name,
+                    position.Code,
+                    position.Market,
+                    false,
+                    preservedSource ?? quote.Source,
+                    position.Price,
+                    position.PriceDate,
+                    position.PreviousClose,
+                    position.PreviousCloseDate,
+                    now,
+                    now,
+                    position.Value,
+                    ledger.CashAccount?.Balance ?? 0m));
             }
 
             var previousClose = quote.PreviousClose is > 0m ? quote.PreviousClose : null;
@@ -602,13 +661,6 @@ public sealed class StockService
                 StockPosition.ValidateQuote(quote.Price, quote.PriceDate, previousClose, previousCloseDate);
             }
 
-            var latest = batch is null
-                ? await _ledgerRepository.GetLatestPriceObservationAsync(
-                    ledger.Id,
-                    AssetType.Stock,
-                    position.Id,
-                    cancellationToken)
-                : batch.GetLatest(AssetType.Stock, position.Id);
             var updated = latest is null
                 || latest.Price != quote.Price
                 || latest.EffectiveDate != quote.PriceDate
@@ -642,12 +694,15 @@ public sealed class StockService
                 }
             }
 
-            void RecordQuote() => position.RecordQuote(
-                quote.Price,
-                quote.PriceDate,
-                previousClose,
-                previousCloseDate,
-                now);
+            void RecordQuote()
+            {
+                position.RecordQuote(
+                    quote.Price,
+                    quote.PriceDate,
+                    previousClose,
+                    previousCloseDate,
+                    now);
+            }
 
             if (batch is null)
             {
@@ -669,11 +724,30 @@ public sealed class StockService
             if (batch is null)
             {
                 await _ledgerRepository.SaveQuoteChangesAsync(cancellationToken);
+
+                if (quote.QuoteTime is not null)
+                {
+                    var committedObservation = updated
+                        ? await _ledgerRepository.GetLatestPriceObservationAsync(
+                            ledger.Id,
+                            AssetType.Stock,
+                            position.Id,
+                            cancellationToken)
+                        : latest;
+
+                    if (committedObservation is not null)
+                    {
+                        closeCache.RecordQuote(position, quote, committedObservation, now);
+                    }
+                }
             }
             else
             {
                 batch.HasChanges = true;
+                batch.AddStockEvidence(position, quote, closeCache, now);
             }
+
+            onResultError?.Invoke(null);
 
             return AssetOperationResult<StockQuoteRefreshDto>.Success(new StockQuoteRefreshDto(
                 position.Id,
@@ -828,7 +902,14 @@ public sealed class StockService
             {
                 var position = positions[index];
                 var (quote, error) = quotes[index];
-                var result = await RefreshQuoteCoreAsync(position.Id, cancellationToken, quote, batch, error);
+                var result = await RefreshQuoteCoreAsync(
+                    position.Id,
+                    quote,
+                    batch,
+                    error,
+                    _closeCache,
+                    onResultError: null,
+                    cancellationToken);
 
                 if (result.Status is AssetOperationStatus.Success or AssetOperationStatus.Created && result.Result is not null)
                 {

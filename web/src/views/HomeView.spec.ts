@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import HomeView from './HomeView.vue'
 import { ApiError, clearReadCache, readCachedSnapshot } from '../api/client'
+import { QuoteRefreshFollowUpError } from '../composables/quoteRefresh'
 import { useLedgerStore } from '../stores/ledger'
 import { todayInBusinessTimeZone } from '../utils/format'
 import { useMessages } from '../composables/useMessage'
@@ -18,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   change: vi.fn(),
   plans: vi.fn(),
   quotes: vi.fn(),
+  startupPending: { current: null as Promise<unknown> | null },
+  startupRegister: vi.fn(),
   replace: vi.fn()
 }))
 
@@ -34,7 +37,16 @@ vi.mock('../api/ledger', () => ({
   initializeLedger: vi.fn()
 }))
 vi.mock('../api/plans', () => ({ fetchPlanOverview: mocks.plans }))
-vi.mock('../api/quotes', () => ({ refreshQuotes: mocks.quotes }))
+vi.mock('../api/quotes', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/quotes')>(),
+  refreshQuotes: mocks.quotes
+}))
+vi.mock('../composables/useStartup', () => ({
+  useStartup: () => ({
+    register: mocks.startupRegister,
+    pendingQuotesRefresh: mocks.startupPending.current
+  })
+}))
 vi.mock('vue-router', () => ({
   RouterLink: { props: ['to'], template: '<a><slot /></a>' },
   useRoute: () => ({ name: 'home', query: {} }),
@@ -137,6 +149,11 @@ const { messages, clear } = useMessages()
 beforeEach(() => {
   clear()
   vi.clearAllMocks()
+  mocks.startupPending.current = null
+  mocks.startupRegister.mockImplementation(async (read: Promise<unknown>) => {
+    await read
+    return () => mocks.startupPending.current
+  })
   mocks.badges.mockResolvedValue({ version: 1, startDate: shift(today, -30), badges: [] })
   mocks.dayChange.mockResolvedValue(structuredClone(monthChange))
   mocks.change.mockResolvedValue(structuredClone(monthChange))
@@ -341,6 +358,160 @@ test('syncs market quotes from the home header and reloads the overview', async 
   expect(messages.value.at(-1)?.text ?? '').toContain('更新 3 项')
   expect(mocks.ledger).toHaveBeenCalledTimes(2)
   view.unmount()
+})
+
+test('unchanged startup quotes do not reload the home overview and trend', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.startupPending.current = Promise.resolve({
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockSucceeded: 0,
+    stockFailed: 0
+  })
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+
+  expect(mocks.ledger).toHaveBeenCalledTimes(1)
+  expect(mocks.trend).toHaveBeenCalledTimes(1)
+  expect(mocks.change).toHaveBeenCalledTimes(1)
+  expect(mocks.quotes).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+test('startup quote confirmation reloads home even when no quote price changed', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.startupPending.current = Promise.resolve({
+    updated: 0,
+    confirmedBuys: 1,
+    businessChanged: true,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockSucceeded: 0,
+    stockFailed: 0
+  })
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+
+  expect(mocks.ledger).toHaveBeenCalledTimes(2)
+  expect(mocks.trend).toHaveBeenCalledTimes(2)
+  expect(mocks.change).toHaveBeenCalledTimes(2)
+  view.unmount()
+})
+
+test('startup statusChanged without businessChanged does not reload home overview and details', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.startupPending.current = Promise.resolve({
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: true,
+    fundSucceeded: 0,
+    fundFailed: 1,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockSucceeded: 0,
+    stockFailed: 0
+  })
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+
+  expect(mocks.ledger).toHaveBeenCalledTimes(1)
+  expect(mocks.trend).toHaveBeenCalledTimes(1)
+  expect(mocks.dayChange).toHaveBeenCalledTimes(1)
+  expect(mocks.change).toHaveBeenCalledTimes(1)
+  expect(mocks.badges).toHaveBeenCalledTimes(1)
+  expect(messages.value.at(-1)?.text).toContain('失败 1')
+  view.unmount()
+})
+
+test('startup quote completion reloads home when the business date changed', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start, { asOfDate: shift(today, -1) }))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.startupPending.current = Promise.resolve({
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockSucceeded: 0,
+    stockFailed: 0
+  })
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+
+  expect(mocks.ledger).toHaveBeenCalledTimes(2)
+  expect(mocks.trend).toHaveBeenCalledTimes(2)
+  expect(mocks.dayChange).toHaveBeenCalledTimes(2)
+  expect(mocks.change).toHaveBeenCalledTimes(2)
+  view.unmount()
+})
+
+test('startup follow-up error still reloads home for completed business changes and shows error toast', async () => {
+  const start = shift(today, -30)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  const completedRun = {
+    trigger: 'automatic',
+    scope: null,
+    startedAt: '',
+    completedAt: '',
+    durationMs: 0,
+    fundAttempted: 1,
+    fundSucceeded: 1,
+    fundFailed: 0,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockAttempted: 1,
+    stockSucceeded: 1,
+    stockFailed: 0,
+    updated: 1,
+    items: [],
+    errors: [],
+    confirmedBuys: 0,
+    businessChanged: true,
+    statusChanged: false,
+    coveredScopes: ['funds', 'stocks'] as const
+  }
+  const followUpError = new QuoteRefreshFollowUpError(
+    { ...completedRun, coveredScopes: [...completedRun.coveredScopes] },
+    new ApiError(500, '黄金补查失败')
+  )
+  mocks.startupPending.current = Promise.reject(followUpError)
+
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(mocks.ledger).toHaveBeenCalledTimes(2)
+    expect(mocks.trend).toHaveBeenCalledTimes(2)
+    expect(mocks.dayChange).toHaveBeenCalledTimes(2)
+    expect(mocks.change).toHaveBeenCalledTimes(2)
+    expect(mocks.badges).toHaveBeenCalledTimes(2)
+    expect(messages.value.at(-1)?.text).toBe('黄金补查失败')
+  } finally {
+    view.unmount()
+  }
 })
 
 test('negative comparable changes show a downward arrow', async () => {

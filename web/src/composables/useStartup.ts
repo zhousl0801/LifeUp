@@ -1,25 +1,11 @@
 import { inject, provide, type InjectionKey } from 'vue'
-import { ApiError, clearReadCache } from '../api/client'
-import { fetchQuoteStatus, refreshQuotes, type QuoteRefreshRun } from '../api/quotes'
+import type { QuoteRefreshRun } from '../api/quotes'
+import { refreshAutomaticQuotesWithFollowUp } from './quoteRefresh'
 
 async function refreshMarket(): Promise<QuoteRefreshRun> {
-  try {
-    return await refreshQuotes('all')
-  } catch (error) {
-    if (!(error instanceof ApiError && error.status === 409)) throw error
-  }
-
-  // 后台调度可能已抢先开始。等它结束后让各页面绕过旧的读取缓存。
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const status = await fetchQuoteStatus()
-    if (!status.isRunning) {
-      clearReadCache()
-      if (status.lastRun?.scope === 'all') return status.lastRun
-      return refreshQuotes('all')
-    }
-    await new Promise(resolve => window.setTimeout(resolve, 2000))
-  }
-  throw new Error('行情仍在更新，请稍后重试。')
+  const run = await refreshAutomaticQuotesWithFollowUp('all')
+  if (!run) throw new Error('行情仍在更新，请稍后重试。')
+  return run
 }
 
 function createStartup() {

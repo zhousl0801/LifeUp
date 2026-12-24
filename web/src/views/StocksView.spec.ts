@@ -3,7 +3,10 @@ import { useHomePreferencesStore } from '../stores/homePreferences'
 import { useLedgerStore } from '../stores/ledger'
 import { flushPromises, mount } from '@vue/test-utils'
 import { RouterLink } from 'vue-router'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { ApiError } from '../api/client'
+import { resetQuoteRefreshVersionTracking } from '../composables/quoteRefresh'
+import { claimQuoteRefresh } from '../utils/quoteRefresh'
 import StocksView from './StocksView.vue'
 import { todayInBusinessTimeZone } from '../utils/format'
 import { useMessages } from '../composables/useMessage'
@@ -17,9 +20,12 @@ const mocks = vi.hoisted(() => ({
   sell: vi.fn(),
   holding: vi.fn(),
   refresh: vi.fn(),
+  autoRefresh: vi.fn(),
+  quoteStatus: vi.fn(),
   refreshOne: vi.fn(),
   quote: vi.fn(),
   ledger: vi.fn(),
+  router: { push: vi.fn(), replace: vi.fn() },
   beforeRouteLeave: vi.fn<(guard: () => boolean | Promise<boolean>) => void>()
 }))
 
@@ -27,7 +33,7 @@ vi.mock('vue-router', () => ({
   RouterLink: { props: ['to'], template: '<a><slot /></a>' },
   onBeforeRouteLeave: mocks.beforeRouteLeave,
   useRoute: () => ({ name: 'stocks', query: {} }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
+  useRouter: () => mocks.router
 }))
 vi.mock('../api/stocks', () => ({
   fetchStockOverview: mocks.overview,
@@ -42,6 +48,11 @@ vi.mock('../api/stocks', () => ({
 vi.mock('../api/ledger', () => ({
   fetchLedger: mocks.ledger,
   updateAssetCoverage: vi.fn()
+}))
+vi.mock('../api/quotes', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/quotes')>(),
+  refreshQuotes: mocks.autoRefresh,
+  fetchQuoteStatus: mocks.quoteStatus
 }))
 
 const position = {
@@ -129,6 +140,14 @@ beforeEach(() => {
     value: 1050,
     cashBalance: 9000
   })
+  mocks.autoRefresh.mockResolvedValue({
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    stockFailed: 0
+  })
+  mocks.quoteStatus.mockResolvedValue({ isRunning: false, lastRun: null })
   mocks.refresh.mockResolvedValue({
     attempted: 1,
     succeeded: 1,
@@ -138,6 +157,11 @@ beforeEach(() => {
     errors: []
   })
   document.body.innerHTML = ''
+})
+
+afterEach(() => {
+  resetQuoteRefreshVersionTracking()
+  vi.useRealTimers()
 })
 
 test('stock activity row shows action, cost, time, amount and status', async () => {
@@ -170,7 +194,7 @@ test('shows stock positions and today profit', async () => {
   expect(view.text()).toContain('总收益率')
   expect(view.text()).not.toContain('持仓收益')
   expect(view.text()).toContain('沪市')
-  expect(mocks.refresh).toHaveBeenCalled()
+  expect(mocks.autoRefresh).toHaveBeenCalledWith('stocks', { mode: 'automatic' })
   view.unmount()
 })
 
@@ -324,7 +348,8 @@ test('offers a single refresh quote entry', async () => {
   expect(view.get('.stock-header').find('.sync-button').exists()).toBe(true)
   await refreshButtons[0]!.trigger('click')
   await flushPromises()
-  expect(mocks.refresh).toHaveBeenCalledTimes(2)
+  expect(mocks.refresh).toHaveBeenCalledTimes(1)
+  expect(mocks.autoRefresh).toHaveBeenCalledWith('stocks', { mode: 'automatic' })
   view.unmount()
 })
 
@@ -529,7 +554,7 @@ test('uses the shared ledger start date and skips a second overview when quotes 
   try {
     await flushPromises()
     expect(mocks.ledger).not.toHaveBeenCalled()
-    expect(mocks.refresh).toHaveBeenCalledTimes(1)
+    expect(mocks.autoRefresh).toHaveBeenCalledTimes(1)
     expect(mocks.overview).toHaveBeenCalledTimes(1)
   } finally {
     view.unmount()
@@ -549,6 +574,151 @@ test('a failed manual refresh keeps holdings visible and can be retried locally'
     await view.get('.quote-retry button').trigger('click')
     await flushPromises()
     expect(view.find('.quote-retry').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('automatic enter refresh follows up 409 background run and reloads changed stocks', async () => {
+  mocks.autoRefresh.mockRejectedValueOnce(new ApiError(409, '行情刷新正在进行中'))
+  mocks.quoteStatus.mockResolvedValueOnce({
+    isRunning: false,
+    lastRun: {
+      scope: 'stocks',
+      coveredScopes: ['stocks'],
+      stockAttempted: 1,
+      stockSucceeded: 1,
+      stockFailed: 0,
+      updated: 1,
+      confirmedBuys: 0,
+      businessChanged: true,
+      statusChanged: false,
+      items: [],
+      errors: []
+    }
+  })
+
+  const view = mount(StocksView)
+  try {
+    await flushPromises()
+    expect(mocks.quoteStatus).toHaveBeenCalledTimes(1)
+    expect(mocks.overview).toHaveBeenCalledTimes(2)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('automatic enter refresh reloads stocks when only statusChanged (error added or recovered)', async () => {
+  mocks.autoRefresh.mockResolvedValueOnce({
+    scope: 'stocks',
+    coveredScopes: ['stocks'],
+    stockAttempted: 1,
+    stockSucceeded: 0,
+    stockFailed: 1,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: true,
+    items: [{ assetType: 'stock', positionId: 'stock-1', statusChanged: true }],
+    errors: ['贵州茅台：网络超时']
+  })
+  mocks.overview
+    .mockResolvedValueOnce(structuredClone(overview))
+    .mockResolvedValueOnce({
+      ...structuredClone(overview),
+      positions: [{ ...position, lastQuoteError: '网络超时' }]
+    })
+
+  const view = mount(StocksView)
+  try {
+    await flushPromises()
+    expect(mocks.overview).toHaveBeenCalledTimes(2)
+    expect(view.get('.quote-retry').text()).toContain('1 项股票行情刷新失败')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('unmounting during automatic 409 follow-up stops further refreshes', async () => {
+  let resolveStatus!: (status: { isRunning: boolean; lastRun: null }) => void
+  mocks.autoRefresh.mockRejectedValueOnce(new ApiError(409, '行情刷新正在进行中'))
+  mocks.quoteStatus.mockReturnValueOnce(new Promise(resolve => { resolveStatus = resolve }))
+
+  const view = mount(StocksView)
+  await flushPromises()
+  view.unmount()
+
+  resolveStatus({ isRunning: false, lastRun: null })
+  await flushPromises()
+
+  expect(mocks.autoRefresh).toHaveBeenCalledTimes(1)
+  expect(mocks.overview).toHaveBeenCalledTimes(1)
+})
+
+test('re-entering stocks within 60 seconds on the same router still sends automatic check', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-24T07:04:50Z'))
+
+  const first = mount(StocksView)
+  await flushPromises()
+  first.unmount()
+
+  vi.setSystemTime(new Date('2026-12-24T07:05:10Z'))
+  const second = mount(StocksView)
+  try {
+    await flushPromises()
+    expect(mocks.autoRefresh).toHaveBeenCalledTimes(2)
+    expect(claimQuoteRefresh(mocks.router as never, 'gold')).toBe(true)
+    expect(claimQuoteRefresh(mocks.router as never, 'gold')).toBe(false)
+  } finally {
+    second.unmount()
+  }
+})
+
+test('reloads stocks when missed 409 business change occurred before follow-up failed', async () => {
+  vi.useFakeTimers()
+  mocks.autoRefresh
+    .mockRejectedValueOnce(new ApiError(409, '行情刷新正在进行中'))
+    .mockRejectedValueOnce(new ApiError(500, '股票补查失败'))
+  mocks.quoteStatus
+    .mockResolvedValueOnce({
+      isRunning: true,
+      lastRun: null,
+      businessChangeVersion: 0,
+      statusChangeVersion: 0
+    })
+    .mockResolvedValueOnce({
+      isRunning: false,
+      lastRun: {
+        scope: 'gold',
+        coveredScopes: ['gold'],
+        goldAttempted: 1,
+        goldSucceeded: 1,
+        goldFailed: 0,
+        fundAttempted: 0,
+        fundSucceeded: 0,
+        fundFailed: 0,
+        stockAttempted: 0,
+        stockSucceeded: 0,
+        stockFailed: 0,
+        updated: 0,
+        confirmedBuys: 0,
+        businessChanged: false,
+        statusChanged: false,
+        items: [],
+        errors: []
+      },
+      businessChangeVersion: 1,
+      statusChangeVersion: 0
+    })
+
+  const view = mount(StocksView)
+  try {
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2_000)
+    await flushPromises()
+    expect(mocks.overview).toHaveBeenCalledTimes(2)
+    expect(view.get('.quote-retry').text()).toContain('股票补查失败')
   } finally {
     view.unmount()
   }

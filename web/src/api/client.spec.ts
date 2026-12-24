@@ -277,3 +277,103 @@ test('expiring memory reads keeps the last dated overview available offline', as
   await expect(apiRequest(path)).rejects.toThrow()
   expect(readCachedSnapshot(path)).toEqual(snapshot)
 })
+
+test('an unchanged automatic quote refresh preserves asset and overview read caches', async () => {
+  const overviewPath = '/api/ledger'
+  const fundsPath = '/api/ledger/funds'
+  const overview = { asOfDate: '2026-12-24', totalAssets: 1200 }
+  const funds = { positions: [{ id: 'fund-1', netValue: 12 }] }
+  const fetchMock = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json(overview))
+    .mockResolvedValueOnce(Response.json(funds))
+    .mockResolvedValueOnce(Response.json({ updated: 0, confirmedBuys: 0, businessChanged: false }))
+  await readOnlyRequest(overviewPath)
+  await readOnlyRequest(fundsPath)
+
+  await apiRequest('/api/ledger/quotes/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ scope: 'all', mode: 'automatic' })
+  })
+
+  expect(readCachedSnapshot(overviewPath)).toEqual(overview)
+  expect(readCachedSnapshot(fundsPath)).toEqual(funds)
+  await readOnlyRequest(overviewPath)
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test('an automatic refresh with confirmed buys invalidates reads even when updated is zero', async () => {
+  const overviewPath = '/api/ledger'
+  const fundsPath = '/api/ledger/funds'
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ asOfDate: '2026-12-24' }))
+    .mockResolvedValueOnce(Response.json({ positions: [] }))
+    .mockResolvedValueOnce(Response.json({ updated: 0, confirmedBuys: 1, businessChanged: true }))
+  await readOnlyRequest(overviewPath)
+  await readOnlyRequest(fundsPath)
+
+  await apiRequest('/api/ledger/quotes/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ scope: 'funds', mode: 'automatic' })
+  })
+
+  expect(readCachedSnapshot(overviewPath)).toBeUndefined()
+  expect(readCachedSnapshot(fundsPath)).toBeUndefined()
+})
+
+test('an automatic refresh with statusChanged invalidates only affected asset caches while preserving overview', async () => {
+  const overviewPath = '/api/ledger'
+  const fundsPath = '/api/ledger/funds'
+  const stocksPath = '/api/ledger/stocks'
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ asOfDate: '2026-12-24', totalAssets: 1000 }))
+    .mockResolvedValueOnce(Response.json({ positions: [] }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 's1', lastQuoteError: null }] }))
+    .mockResolvedValueOnce(Response.json({
+      updated: 0,
+      confirmedBuys: 0,
+      businessChanged: false,
+      statusChanged: true,
+      items: [{ assetType: 'stock', positionId: 's1', statusChanged: true }]
+    }))
+  await readOnlyRequest(overviewPath)
+  await readOnlyRequest(fundsPath)
+  await readOnlyRequest(stocksPath)
+
+  await apiRequest('/api/ledger/quotes/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ scope: 'all', mode: 'automatic' })
+  })
+
+  expect(readCachedSnapshot(overviewPath)).toEqual({ asOfDate: '2026-12-24', totalAssets: 1000 })
+  expect(readCachedSnapshot(fundsPath)).toEqual({ positions: [] })
+  expect(readCachedSnapshot(stocksPath)).toBeUndefined()
+})
+
+test('an automatic partial coveredScopes refresh with businessChanged preserves uncovered asset cache', async () => {
+  const overviewPath = '/api/ledger'
+  const fundsPath = '/api/ledger/funds'
+  const stocksPath = '/api/ledger/stocks'
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ asOfDate: '2026-12-24' }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 'f1' }] }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 's1' }] }))
+    .mockResolvedValueOnce(Response.json({
+      scope: 'all',
+      coveredScopes: ['stocks'],
+      updated: 1,
+      confirmedBuys: 0,
+      businessChanged: true
+    }))
+  await readOnlyRequest(overviewPath)
+  await readOnlyRequest(fundsPath)
+  await readOnlyRequest(stocksPath)
+
+  await apiRequest('/api/ledger/quotes/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ scope: 'all', mode: 'automatic' })
+  })
+
+  expect(readCachedSnapshot(overviewPath)).toBeUndefined()
+  expect(readCachedSnapshot(stocksPath)).toBeUndefined()
+  expect(readCachedSnapshot(fundsPath)).toEqual({ positions: [{ id: 'f1' }] })
+})

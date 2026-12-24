@@ -7,7 +7,7 @@ namespace LifeUp.Infrastructure.Quotes;
 
 internal static partial class StockQuoteParsing
 {
-    private static readonly Encoding Gb18030Encoding = CreateGb18030Encoding();
+    private static readonly Encoding s_gb18030Encoding = CreateGb18030Encoding();
 
     public static string ToMarketSymbol(StockMarket market, string code)
     {
@@ -33,7 +33,7 @@ internal static partial class StockQuoteParsing
             return Encoding.UTF8.GetString(bytes);
         }
 
-        return Gb18030Encoding.GetString(bytes);
+        return s_gb18030Encoding.GetString(bytes);
     }
 
     public static string? ExtractQuotedPayload(string responseText)
@@ -67,9 +67,36 @@ internal static partial class StockQuoteParsing
             : null;
     }
 
-    public static DateOnly BeijingToday()
+    public static bool TryParseTencentClock(string? raw, out DateOnly date, out TimeOnly time)
     {
-        return DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+        date = default;
+        time = default;
+        var value = raw?.Trim();
+
+        if (value is null || value.Length != 14)
+        {
+            return false;
+        }
+
+        if (!DateOnly.TryParseExact(value[..8], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date))
+        {
+            return false;
+        }
+
+        if (!TimeOnly.TryParseExact(value.Substring(8, 6), "HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public static bool TryParseSinaClock(string? rawDate, string? rawTime, out DateOnly date, out TimeOnly time)
+    {
+        date = default;
+        time = default;
+        return DateOnly.TryParseExact(rawDate?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
+            && TimeOnly.TryParseExact(rawTime?.Trim(), "HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
     }
 
     public static string NormalizeBaseUrl(string baseUrl)

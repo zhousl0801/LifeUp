@@ -6,9 +6,10 @@ import { RouterLink, useRouter } from 'vue-router'
 import { fetchBadges, type BadgeOverview } from '../api/badges'
 import { fetchCategories } from '../api/categories'
 import { fetchAssetTrend, fetchDayChange, fetchMonthChange } from '../api/ledger'
-import { refreshQuotes } from '../api/quotes'
+import { quoteRefreshHasBusinessChanges, refreshQuotes } from '../api/quotes'
 import { expireMemoryReads, getApiErrorMessage, isReadCacheFresh, readCachedSnapshot } from '../api/client'
 import { toast } from '../composables/useMessage'
+import { QuoteRefreshFollowUpError } from '../composables/quoteRefresh'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import BadgeSeal from '../components/BadgeSeal.vue'
 import HomeBadgeSheet from '../components/HomeBadgeSheet.vue'
@@ -433,7 +434,15 @@ async function syncQuotes(getRefresh?: () => ReturnType<typeof refreshQuotes> | 
     if (!active) return
     const failed = run.fundFailed + run.goldFailed + run.stockFailed
     const succeeded = run.fundSucceeded + run.goldSucceeded + run.stockSucceeded
+    const automatic = pending !== undefined
+    const businessDayChanged = overview.value.asOfDate !== today.value
 
+    if (automatic && !quoteRefreshHasBusinessChanges(run) && !businessDayChanged) {
+      if (failed > 0) toast.info(`刷新完成：成功 ${succeeded}，失败 ${failed}`)
+      return
+    }
+
+    if (businessDayChanged) expireMemoryReads()
     void loadBadges(true)
     const [status] = await Promise.all([
       loadOverview(), loadTrend(pendingTrendRange.value ?? trendRange.value), loadChanges()
@@ -451,6 +460,23 @@ async function syncQuotes(getRefresh?: () => ReturnType<typeof refreshQuotes> | 
     else if (run.updated === 0) toast.info('行情已是最新')
     else toast.success(`已更新 ${run.updated} 项行情`)
   } catch (error) {
+    if (error instanceof QuoteRefreshFollowUpError) {
+      if (!active) return
+      const businessDayChanged = overview.value.asOfDate !== today.value
+      if (quoteRefreshHasBusinessChanges(error.completedRun) || businessDayChanged) {
+        if (businessDayChanged) expireMemoryReads()
+        void loadBadges(true)
+        const [status] = await Promise.all([
+          loadOverview(), loadTrend(pendingTrendRange.value ?? trendRange.value), loadChanges()
+        ])
+        if (!active) return
+        if (status !== 'ready' || trendError.value || dayChangeError.value || monthChangeError.value) {
+          quoteError.value = '部分行情已更新，但页面数据未能完整重新加载。'
+        }
+      }
+      toast.error(getApiErrorMessage(error.cause, error.message))
+      return
+    }
     toast.error(getApiErrorMessage(error, '行情同步失败，请稍后重试。'))
   } finally {
     quoteRefreshing.value = false

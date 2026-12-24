@@ -1,4 +1,3 @@
-using System.Globalization;
 using LifeUp.Application.Quotes;
 using LifeUp.Domain.Assets;
 using Microsoft.Extensions.Options;
@@ -10,7 +9,7 @@ public sealed class SinaStockQuoteProvider : IStockQuoteProvider
 {
     public const string SourceName = "sina";
 
-    private static readonly Uri SinaReferer = new("https://finance.sina.com.cn/");
+    private static readonly Uri s_sinaReferer = new("https://finance.sina.com.cn/");
 
     private readonly HttpClient _httpClient;
     private readonly QuoteProviderOptions _options;
@@ -36,7 +35,7 @@ public sealed class SinaStockQuoteProvider : IStockQuoteProvider
         var baseUrl = StockQuoteParsing.NormalizeBaseUrl(_httpClient.BaseAddress?.ToString() ?? _options.StockSinaBaseUrl);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}list={Uri.EscapeDataString(symbol)}");
-        request.Headers.Referrer = SinaReferer;
+        request.Headers.Referrer = s_sinaReferer;
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
 
@@ -55,7 +54,7 @@ public sealed class SinaStockQuoteProvider : IStockQuoteProvider
 
         var fields = payload.Split(',');
 
-        if (fields.Length < 31)
+        if (fields.Length < 32)
         {
             throw new QuoteUnavailableException("新浪股票行情服务返回的数据格式无法解析。");
         }
@@ -74,14 +73,10 @@ public sealed class SinaStockQuoteProvider : IStockQuoteProvider
             previousClose = null;
         }
 
-        var priceDate = DateOnly.TryParseExact(
-            fields[30].Trim(),
-            "yyyy-MM-dd",
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.None,
-            out var parsedDate)
-            ? parsedDate
-            : StockQuoteParsing.BeijingToday();
+        if (!StockQuoteParsing.TryParseSinaClock(fields[30], fields[31], out var priceDate, out var quoteTime))
+        {
+            throw new QuoteUnavailableException("新浪股票行情服务返回的行情日期或时间无效。");
+        }
 
         return new ExternalStockQuote(
             market,
@@ -92,7 +87,8 @@ public sealed class SinaStockQuoteProvider : IStockQuoteProvider
             previousClose,
             null,
             SourceName,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            quoteTime);
     }
 
     public async Task<IReadOnlyList<ExternalStockSearchResult>> SearchAsync(
@@ -108,7 +104,7 @@ public sealed class SinaStockQuoteProvider : IStockQuoteProvider
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
             $"{searchBaseUrl}suggest/type=11,12,13,14,15,21,22,23,24,25,26,81&key={Uri.EscapeDataString(query.Trim())}");
-        request.Headers.Referrer = SinaReferer;
+        request.Headers.Referrer = s_sinaReferer;
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
 

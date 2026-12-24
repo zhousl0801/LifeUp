@@ -1,4 +1,10 @@
 import { ref } from 'vue'
+import {
+  quoteRefreshCoveredScopes,
+  quoteRefreshHasBusinessChanges,
+  quoteRefreshStatusChangedDomains,
+  type QuoteRefreshChangeShape
+} from '../utils/quoteRefresh'
 
 export type ApiErrorKind = 'http' | 'timeout' | 'network' | 'invalid-response'
 
@@ -143,7 +149,7 @@ const balanceDomains = ['badges', 'monthly-reviews', '', 'trend', 'day-change', 
 const cashDomains = [...balanceDomains, 'cash']
 const entryDomains = [...cashDomains, 'entries']
 
-function invalidateAfterWrite(path: string, body: RequestInit['body']): void {
+function invalidateAfterWrite(path: string, body: RequestInit['body'], data?: unknown): void {
   const resource = domain(path)
   let affected: string[]
   switch (resource) {
@@ -160,12 +166,28 @@ function invalidateAfterWrite(path: string, body: RequestInit['body']): void {
     case 'provident-fund': affected = [...entryDomains, 'provident', 'provident-fund']; break
     case 'quotes': {
       let scope: unknown
+      let mode: unknown
       try {
-        if (typeof body === 'string') scope = JSON.parse(body).scope
+        if (typeof body === 'string') ({ scope, mode } = JSON.parse(body))
       } catch {
         // Unknown scope can affect any asset quote.
       }
-      const assets = scope === 'funds' || scope === 'stocks' || scope === 'gold' ? [scope] : ['funds', 'stocks', 'gold']
+      const result = data && typeof data === 'object'
+        ? data as QuoteRefreshChangeShape
+        : undefined
+      const businessChanged = quoteRefreshHasBusinessChanges(result)
+      if (mode === 'automatic' && result && !businessChanged) {
+        affected = result.statusChanged === true
+          ? ['quotes', ...quoteRefreshStatusChangedDomains(result)]
+          : ['quotes']
+        break
+      }
+      const covered = quoteRefreshCoveredScopes(result)
+      const assets = Array.isArray(result?.coveredScopes)
+        ? covered
+        : scope === 'funds' || scope === 'stocks' || scope === 'gold'
+          ? [scope]
+          : ['funds', 'stocks', 'gold']
       affected = [...balanceDomains, 'quotes', ...assets]
       break
     }
@@ -179,6 +201,10 @@ function invalidateAfterWrite(path: string, body: RequestInit['body']): void {
     default: clearReadCache(); return
   }
   invalidateReads(candidate => affected.includes(domain(candidate) ?? 'unknown'))
+}
+
+export function invalidateAfterBackgroundQuoteRefresh(scope: string | null | undefined, run: unknown): void {
+  invalidateAfterWrite('/api/ledger/quotes/refresh', JSON.stringify({ scope: scope ?? 'all', mode: 'automatic' }), run)
 }
 
 export interface ApiRequestInit extends RequestInit {
@@ -289,7 +315,9 @@ async function performRequest<T>(path: string, init?: ApiRequestInit): Promise<T
     }
 
     const method = init?.method?.toUpperCase() ?? 'GET'
-    if (method !== 'GET' && method !== 'HEAD' && !init?.skipCacheInvalidation) {
+    const shouldInvalidate = method !== 'GET' && method !== 'HEAD' && !init?.skipCacheInvalidation
+    const deferQuoteInvalidation = shouldInvalidate && path.endsWith('/quotes/refresh')
+    if (shouldInvalidate && !deferQuoteInvalidation) {
       invalidateAfterWrite(path, init?.body)
     }
 
@@ -298,8 +326,11 @@ async function performRequest<T>(path: string, init?: ApiRequestInit): Promise<T
     }
 
     try {
-      return (await response.json()) as T
+      const data = (await response.json()) as T
+      if (deferQuoteInvalidation) invalidateAfterWrite(path, init?.body, data)
+      return data
     } catch (error) {
+      if (deferQuoteInvalidation) invalidateAfterWrite(path, init?.body)
       if (controller.signal.aborted) throw error
       throw new ApiError(response.status, '服务暂未就绪，请稍后重试。', 'invalid-response')
     }

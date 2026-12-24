@@ -6,11 +6,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTempl
 import { RouterLink, useRouter } from 'vue-router'
 import { ApiError, getApiErrorMessage, readCachedSnapshot } from '../api/client'
 import { useLedgerStore } from '../stores/ledger'
-import { claimQuoteRefresh } from '../utils/quoteRefresh'
 import { useAmountPrivacy } from '../composables/useAmountPrivacy'
 import { toast } from '../composables/useMessage'
 import { buyStock, fetchStockOverview, fetchStockQuote, refreshStockQuote, refreshStockQuotes, saveStockHolding, searchStocks, sellStock } from '../api/stocks'
 import { fetchLedger, updateAssetCoverage } from '../api/ledger'
+import {
+  quoteRefreshHasBusinessChanges,
+  quoteRefreshHasStatusChanges
+} from '../api/quotes'
+import { QuoteRefreshFollowUpError, refreshAutomaticQuotesWithFollowUp } from '../composables/quoteRefresh'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
@@ -334,6 +338,7 @@ const visibleReferenceQuote = computed(() => {
 
 let unmounted = false
 let searchSequence = 0
+let quoteRefreshSequence = 0
 
 const startup = useStartup()
 onMounted(async () => {
@@ -343,16 +348,19 @@ onMounted(async () => {
   if (!await read || unmounted) return
   const pending = getRefresh?.()
   if (!pending) return refreshOnEnter()
+  const sequence = ++quoteRefreshSequence
   isRefreshing.value = true
   try {
     const run = await pending
-    if (unmounted) return
-    if (run.stockFailed) quoteRefreshError.value = `${run.stockFailed} 项股票行情刷新失败`
-    await loadOverview(true)
+    if (unmounted || sequence !== quoteRefreshSequence) return
+    quoteRefreshError.value = run.stockFailed > 0 ? `${run.stockFailed} 项股票行情刷新失败` : ''
+    if (quoteRefreshHasBusinessChanges(run) || quoteRefreshHasStatusChanges(run, 'stock')) {
+      await loadOverview(true)
+    }
   } catch (error) {
-    quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
+    await handleAutomaticQuoteRefreshError(error, sequence)
   } finally {
-    isRefreshing.value = false
+    if (sequence === quoteRefreshSequence) isRefreshing.value = false
   }
 })
 
@@ -413,22 +421,42 @@ async function loadOverview(silent = false): Promise<StockOverview | null> {
   }
 }
 
+async function handleAutomaticQuoteRefreshError(error: unknown, sequence: number): Promise<void> {
+  if (unmounted || sequence !== quoteRefreshSequence) return
+  if (error instanceof QuoteRefreshFollowUpError) {
+    const completed = error.completedRun
+    if (quoteRefreshHasBusinessChanges(completed) || quoteRefreshHasStatusChanges(completed, 'stock')) {
+      await loadOverview(true)
+      if (unmounted || sequence !== quoteRefreshSequence) return
+    }
+    quoteRefreshError.value = getApiErrorMessage(error.cause, error.message)
+    return
+  }
+  quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
+}
+
 async function refreshOnEnter(): Promise<void> {
-  if (!overview.value || activePositions.value.length === 0 || isRefreshing.value
-    || !claimQuoteRefresh(router, 'stocks')) {
+  // 股票页只保留并发在途保护，时段与窗口切换节流统一交给后端 AutomaticQuoteRefreshPolicy。
+  if (!overview.value || activePositions.value.length === 0 || isRefreshing.value) {
     return
   }
 
+  const sequence = ++quoteRefreshSequence
   isRefreshing.value = true
 
   try {
-    const result = await refreshStockQuotes()
-    if (!unmounted && result?.updated > 0) await loadOverview(true)
-    if (result?.failed > 0) quoteRefreshError.value = `${result.failed} 项股票行情刷新失败`
+    const result = await refreshAutomaticQuotesWithFollowUp('stocks', {
+      shouldContinue: () => !unmounted && sequence === quoteRefreshSequence
+    })
+    if (!result || unmounted || sequence !== quoteRefreshSequence) return
+    quoteRefreshError.value = result.stockFailed > 0 ? `${result.stockFailed} 项股票行情刷新失败` : ''
+    if (quoteRefreshHasBusinessChanges(result) || quoteRefreshHasStatusChanges(result, 'stock')) {
+      await loadOverview(true)
+    }
   } catch (error) {
-    quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
+    await handleAutomaticQuoteRefreshError(error, sequence)
   } finally {
-    isRefreshing.value = false
+    if (sequence === quoteRefreshSequence) isRefreshing.value = false
   }
 }
 
@@ -437,13 +465,16 @@ async function refreshQuotes(): Promise<void> {
     return
   }
 
+  const sequence = ++quoteRefreshSequence
   isRefreshing.value = true
   quoteRefreshError.value = ''
   errorMessage.value = ''
 
   try {
     const result = await refreshStockQuotes()
+    if (unmounted || sequence !== quoteRefreshSequence) return
     if (!await loadOverview()) return
+    if (unmounted || sequence !== quoteRefreshSequence) return
 
     if (result.failed > 0) {
       quoteRefreshError.value = `${result.failed} 项股票行情刷新失败`
@@ -455,9 +486,10 @@ async function refreshQuotes(): Promise<void> {
       toast.success(`已更新 ${result.updated} 只股票行情`)
     }
   } catch (error) {
+    if (unmounted || sequence !== quoteRefreshSequence) return
     quoteRefreshError.value = getApiErrorMessage(error, '行情刷新失败')
   } finally {
-    isRefreshing.value = false
+    if (sequence === quoteRefreshSequence) isRefreshing.value = false
   }
 }
 

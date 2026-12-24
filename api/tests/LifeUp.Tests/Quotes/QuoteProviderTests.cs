@@ -273,6 +273,7 @@ public sealed class QuoteProviderTests
         Assert.Equal(2.292m, quote.PreviousClose);
         Assert.Equal("创业板ETF易方达", quote.Name);
         Assert.Equal(new DateOnly(2026, 11, 25), quote.PriceDate);
+        Assert.Equal(new TimeOnly(16, 14, 18), quote.QuoteTime);
         Assert.Equal("tencent", quote.Source);
     }
 
@@ -302,7 +303,59 @@ public sealed class QuoteProviderTests
         Assert.Equal(2.292m, quote.PreviousClose);
         Assert.Equal("创业板", quote.Name);
         Assert.Equal(new DateOnly(2026, 11, 25), quote.PriceDate);
+        Assert.Equal(new TimeOnly(15, 35, 0), quote.QuoteTime);
         Assert.Equal("sina", quote.Source);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("20261125")]
+    [InlineData("2026112514")]
+    [InlineData("20260230150000")]
+    [InlineData("20261125161418x")]
+    [InlineData("2026112516141800")]
+    public async Task TencentStockQuote_WithMissingOrInvalidClock_ThrowsInsteadOfUsingToday(string timestamp)
+    {
+        var payload =
+            "v_sz159915=\"51~创业板ETF~159915~2.199~2.292~2.247~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261125161418~-0.093~-4.06\";"
+                .Replace("20261125161418", timestamp, StringComparison.Ordinal);
+        var provider = new TencentStockQuoteProvider(
+            CreateClient(_ => TextResponse(payload)),
+            Options.Create(new QuoteProviderOptions()));
+
+        await Assert.ThrowsAsync<QuoteUnavailableException>(() =>
+            provider.GetLatestAsync(StockMarket.Shenzhen, "159915", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("", "15:00:00")]
+    [InlineData("2026-11-25", "")]
+    [InlineData("2026-11-25", "15:00")]
+    [InlineData("2026-02-30", "15:00:00")]
+    public async Task SinaStockQuote_WithMissingOrInvalidClock_ThrowsInsteadOfUsingToday(string date, string time)
+    {
+        var payload =
+            "var hq_str_sz159915=\"创业板,2.247,2.292,2.199,2.291,2.199,2.198,2.199,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2026-11-25,15:35:00,00\";"
+                .Replace("2026-11-25,15:35:00", $"{date},{time}", StringComparison.Ordinal);
+        var provider = new SinaStockQuoteProvider(
+            CreateClient(_ => TextResponse(payload)),
+            Options.Create(new QuoteProviderOptions()));
+
+        await Assert.ThrowsAsync<QuoteUnavailableException>(() =>
+            provider.GetLatestAsync(StockMarket.Shenzhen, "159915", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SinaStockQuote_WithTruncated31Fields_ThrowsUnavailableInsteadOfIndexOutOfRange()
+    {
+        const string payload =
+            "var hq_str_sz159915=\"创业板,2.247,2.292,2.199,2.291,2.199,2.198,2.199,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2026-11-25\";";
+        var provider = new SinaStockQuoteProvider(
+            CreateClient(_ => TextResponse(payload)),
+            Options.Create(new QuoteProviderOptions()));
+
+        await Assert.ThrowsAsync<QuoteUnavailableException>(() =>
+            provider.GetLatestAsync(StockMarket.Shenzhen, "159915", CancellationToken.None));
     }
 
     [Fact]

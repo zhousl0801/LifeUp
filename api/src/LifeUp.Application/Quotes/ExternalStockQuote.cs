@@ -11,4 +11,5 @@ public sealed record ExternalStockQuote(
     decimal? PreviousClose,
     DateOnly? PreviousCloseDate,
     string Source,
-    DateTimeOffset ObtainedAt);
+    DateTimeOffset ObtainedAt,
+    TimeOnly? QuoteTime = null);

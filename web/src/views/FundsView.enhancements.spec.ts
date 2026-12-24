@@ -35,7 +35,11 @@ vi.mock('../api/funds', () => ({
   arriveFundSell: mocks.arriveSell
 }))
 vi.mock('../api/plans', () => ({ fetchPlanOverview: mocks.plans }))
-vi.mock('../api/quotes', () => ({ fetchQuoteStatus: mocks.quoteStatus, refreshQuotes: vi.fn() }))
+vi.mock('../api/quotes', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/quotes')>(),
+  fetchQuoteStatus: mocks.quoteStatus,
+  refreshQuotes: vi.fn()
+}))
 vi.mock('../utils/chartRuntime', () => ({
   loadChartRuntime: async () => ({
     init: () => ({ setOption: mocks.chartOption, dispose: vi.fn(), resize: vi.fn() })

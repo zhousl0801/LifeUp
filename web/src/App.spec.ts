@@ -1,9 +1,15 @@
 import { useStartup } from './composables/useStartup'
+import {
+  QuoteRefreshFollowUpError,
+  refreshAutomaticQuotesWithFollowUp,
+  resetQuoteRefreshVersionTracking
+} from './composables/quoteRefresh'
+import { quoteRefreshHasStatusChanges } from './utils/quoteRefresh'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App.vue'
-import { apiRequest } from './api/client'
+import { apiRequest, clearReadCache, readCachedSnapshot, readOnlyRequest } from './api/client'
 import ServiceStartup from './components/ServiceStartup.vue'
 import { commitRouteMotion, setVisibleSheetCount } from './utils/routeMotion'
 
@@ -36,6 +42,8 @@ afterEach(() => {
   commitRouteMotion({ name: undefined }, { name: undefined })
   setVisibleSheetCount(0)
   localStorage.clear()
+  clearReadCache()
+  resetQuoteRefreshVersionTracking()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -260,8 +268,9 @@ test('waits for the first page read but lets quotes finish after startup', async
   let finishRead!: () => void
   let finishQuotes!: (response: Response) => void
   const read = new Promise<void>(resolve => { finishRead = resolve })
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(healthyResponse())
-    .mockImplementationOnce(() => new Promise<Response>(resolve => { finishQuotes = resolve })))
+  const fetchMock = vi.fn().mockResolvedValueOnce(healthyResponse())
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { finishQuotes = resolve }))
+  vi.stubGlobal('fetch', fetchMock)
   let pending: Promise<unknown> | undefined
   const app = mountApp(undefined, () => {
     void useStartup()!.register(read).then(start => { pending = start() })
@@ -272,9 +281,638 @@ test('waits for the first page read but lets quotes finish after startup', async
     finishRead()
     await vi.advanceTimersByTimeAsync(0)
     expect(app.find('.service-startup').exists()).toBe(false)
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/ledger\/quotes\/refresh$/), expect.objectContaining({
+      body: JSON.stringify({ scope: 'all', mode: 'automatic' })
+    }))
     finishQuotes(Response.json({ updated: 1 }))
     expect(await pending).toEqual({ updated: 1 })
   } finally {
     app.unmount()
   }
+})
+
+test('adopts a completed background refresh without clearing unchanged overview cache', async () => {
+  fakeStartupClock()
+  const path = '/api/ledger'
+  const snapshot = { asOfDate: '2026-12-24', totalAssets: 1200 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(snapshot)))
+  await readOnlyRequest(path)
+
+  const lastRun = { scope: 'all', updated: 0, confirmedBuys: 0, businessChanged: false }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(healthyResponse())
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ isRunning: false, lastRun }))
+  vi.stubGlobal('fetch', fetchMock)
+  let pending: Promise<unknown> | undefined
+  const app = mountApp(undefined, () => {
+    void useStartup()!.register(Promise.resolve()).then(start => { pending = start() })
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await pending).toEqual(lastRun)
+    expect(readCachedSnapshot(path)).toEqual(snapshot)
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/ledger\/quotes\/status$/), expect.anything())
+  } finally {
+    app.unmount()
+  }
+})
+
+test('follows up uncovered scopes after a partial 409 run and preserves businessChanged', async () => {
+  fakeStartupClock()
+  const partialRun = {
+    scope: 'stocks',
+    coveredScopes: ['stocks'],
+    stockAttempted: 1,
+    stockSucceeded: 1,
+    stockFailed: 0,
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    updated: 1,
+    confirmedBuys: 0,
+    businessChanged: true,
+    statusChanged: false,
+    items: [{ assetType: 'stock', positionId: 's1', updated: true, statusChanged: false }],
+    errors: []
+  }
+  const fundsRun = {
+    scope: 'funds',
+    coveredScopes: ['funds'],
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    items: [],
+    errors: []
+  }
+  const goldRun = {
+    scope: 'gold',
+    coveredScopes: ['gold'],
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    items: [],
+    errors: []
+  }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(healthyResponse())
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ isRunning: false, lastRun: partialRun }))
+    .mockResolvedValueOnce(Response.json(fundsRun))
+    .mockResolvedValueOnce(Response.json(goldRun))
+  vi.stubGlobal('fetch', fetchMock)
+
+  let pending: Promise<unknown> | undefined
+  const app = mountApp(undefined, () => {
+    void useStartup()!.register(Promise.resolve()).then(start => { pending = start() })
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(100)
+    const merged = await pending as {
+      scope: string | null
+      coveredScopes: string[]
+      updated: number
+      businessChanged: boolean
+      stockSucceeded: number
+    }
+    expect(merged.scope).toBe('all')
+    expect(merged.coveredScopes).toEqual(['stocks', 'funds', 'gold'])
+    expect(merged.updated).toBe(1)
+    expect(merged.businessChanged).toBe(true)
+    expect(merged.stockSucceeded).toBe(1)
+    const refreshCalls = fetchMock.mock.calls
+      .filter(([url]) => String(url).endsWith('/api/ledger/quotes/refresh'))
+      .map(([, init]) => JSON.parse(String(init.body)))
+    expect(refreshCalls).toEqual([
+      { scope: 'all', mode: 'automatic' },
+      { scope: 'funds', mode: 'automatic' },
+      { scope: 'gold', mode: 'automatic' }
+    ])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('does not trust scope all when coveredScopes omits gold after 409', async () => {
+  fakeStartupClock()
+  const partialTwoScopes = {
+    scope: 'all',
+    coveredScopes: ['funds', 'stocks'],
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    items: [],
+    errors: []
+  }
+  const goldRun = { ...partialTwoScopes, scope: 'gold', coveredScopes: ['gold'] }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(healthyResponse())
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ isRunning: false, lastRun: partialTwoScopes }))
+    .mockResolvedValueOnce(Response.json(goldRun))
+  vi.stubGlobal('fetch', fetchMock)
+
+  let pending: Promise<unknown> | undefined
+  const app = mountApp(undefined, () => {
+    void useStartup()!.register(Promise.resolve()).then(start => { pending = start() })
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(100)
+    await pending
+    const refreshCalls = fetchMock.mock.calls
+      .filter(([url]) => String(url).endsWith('/api/ledger/quotes/refresh'))
+      .map(([, init]) => JSON.parse(String(init.body)))
+    expect(refreshCalls).toEqual([
+      { scope: 'all', mode: 'automatic' },
+      { scope: 'gold', mode: 'automatic' }
+    ])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('preserves completed 409 business changes when follow-up scope request fails', async () => {
+  fakeStartupClock()
+  const overviewPath = '/api/ledger'
+  const snapshot = { asOfDate: '2026-12-24', totalAssets: 1200 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(snapshot)))
+  await readOnlyRequest(overviewPath)
+
+  const partialRun = {
+    scope: null,
+    coveredScopes: ['funds', 'stocks'],
+    fundAttempted: 1,
+    fundSucceeded: 1,
+    fundFailed: 0,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockAttempted: 1,
+    stockSucceeded: 1,
+    stockFailed: 0,
+    updated: 1,
+    confirmedBuys: 0,
+    businessChanged: true,
+    statusChanged: false,
+    items: [{ assetType: 'stock', positionId: 's1', updated: true, statusChanged: false }],
+    errors: []
+  }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(healthyResponse())
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ isRunning: false, lastRun: partialRun }))
+    .mockResolvedValueOnce(Response.json({ detail: '黄金补查失败' }, { status: 500 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  let pending: Promise<unknown> | undefined
+  const app = mountApp(undefined, () => {
+    void useStartup()!.register(Promise.resolve()).then(start => {
+      const task = start()
+      pending = task ? task.catch(error => error) : undefined
+    })
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(100)
+    expect(pending).toBeDefined()
+    const caught = await pending
+    expect(caught).toBeInstanceOf(QuoteRefreshFollowUpError)
+    const followUp = caught as QuoteRefreshFollowUpError
+    expect(followUp.message).toBe('黄金补查失败')
+    expect(followUp.completedRun.businessChanged).toBe(true)
+    expect(followUp.completedRun.coveredScopes).toEqual(['funds', 'stocks'])
+    expect(readCachedSnapshot(overviewPath)).toBeUndefined()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('detects missed business and status changes when two batches complete between 409 polls', async () => {
+  fakeStartupClock()
+  const overviewPath = '/api/ledger'
+  const fundsPath = '/api/ledger/funds'
+  const stocksPath = '/api/ledger/stocks'
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ asOfDate: '2026-12-24', totalAssets: 1200 }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 'f1' }] }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 's1' }] })))
+  await readOnlyRequest(overviewPath)
+  await readOnlyRequest(fundsPath)
+  await readOnlyRequest(stocksPath)
+
+  const unchangedGoldRun = {
+    scope: 'gold',
+    coveredScopes: ['gold'],
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldAttempted: 1,
+    goldSucceeded: 1,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    items: [{ assetType: 'gold', positionId: null, updated: false, statusChanged: false }],
+    errors: []
+  }
+  const fundsFollowUp = { ...unchangedGoldRun, scope: 'funds', coveredScopes: ['funds'], items: [] }
+  const stocksFollowUp = { ...unchangedGoldRun, scope: 'stocks', coveredScopes: ['stocks'], items: [] }
+
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(healthyResponse())
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: true,
+      lastRun: null,
+      businessChangeVersion: 1,
+      statusChangeVersion: 2
+    }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: false,
+      lastRun: unchangedGoldRun,
+      businessChangeVersion: 2,
+      statusChangeVersion: 3
+    }))
+    .mockResolvedValueOnce(Response.json(fundsFollowUp))
+    .mockResolvedValueOnce(Response.json(stocksFollowUp))
+  vi.stubGlobal('fetch', fetchMock)
+
+  let pending: Promise<unknown> | undefined
+  const app = mountApp(undefined, () => {
+    void useStartup()!.register(Promise.resolve()).then(start => { pending = start() })
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(2_100)
+    const merged = await pending as {
+      businessChanged: boolean
+      statusChanged: boolean
+      missedStatusChange?: boolean
+    }
+    expect(merged.businessChanged).toBe(true)
+    expect(merged.statusChanged).toBe(true)
+    expect(quoteRefreshHasStatusChanges(merged, 'stock')).toBe(true)
+    expect(readCachedSnapshot(overviewPath)).toBeUndefined()
+    expect(readCachedSnapshot(fundsPath)).toBeUndefined()
+    expect(readCachedSnapshot(stocksPath)).toBeUndefined()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('preserves changed batch A when first 409 poll has no baseline and running batch B finishes unchanged', async () => {
+  fakeStartupClock()
+  const overviewPath = '/api/ledger'
+  const fundsPath = '/api/ledger/funds'
+  const stocksPath = '/api/ledger/stocks'
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ asOfDate: '2026-12-24', totalAssets: 1200 }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 'f1' }] }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 's1' }] })))
+  await readOnlyRequest(overviewPath)
+  await readOnlyRequest(fundsPath)
+  await readOnlyRequest(stocksPath)
+
+  const changedBatchA = {
+    scope: 'funds',
+    coveredScopes: ['funds'],
+    fundAttempted: 1,
+    fundSucceeded: 1,
+    fundFailed: 0,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 1,
+    confirmedBuys: 0,
+    businessChanged: true,
+    statusChanged: true,
+    items: [{ assetType: 'fund', positionId: 'f1', updated: true, statusChanged: true }],
+    errors: []
+  }
+  const unchangedBatchB = {
+    ...changedBatchA,
+    scope: 'gold',
+    coveredScopes: ['gold'],
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    goldAttempted: 1,
+    goldSucceeded: 1,
+    updated: 0,
+    businessChanged: false,
+    statusChanged: false,
+    items: [{ assetType: 'gold', positionId: null, updated: false, statusChanged: false }]
+  }
+  const fundsFollowUp = { ...unchangedBatchB, scope: 'funds', coveredScopes: ['funds'], items: [] }
+  const stocksFollowUp = { ...unchangedBatchB, scope: 'stocks', coveredScopes: ['stocks'], items: [] }
+
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: true,
+      lastRun: changedBatchA,
+      businessChangeVersion: 1,
+      statusChangeVersion: 1
+    }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: false,
+      lastRun: unchangedBatchB,
+      businessChangeVersion: 1,
+      statusChangeVersion: 1
+    }))
+    .mockResolvedValueOnce(Response.json(fundsFollowUp))
+    .mockResolvedValueOnce(Response.json(stocksFollowUp))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const pending = refreshAutomaticQuotesWithFollowUp('all')
+  await vi.advanceTimersByTimeAsync(2_100)
+  const merged = await pending
+
+  expect(merged).toBeDefined()
+  expect(merged!.businessChanged).toBe(true)
+  expect(merged!.statusChanged).toBe(true)
+  expect(merged!.missedStatusChange).toBe(true)
+  expect(quoteRefreshHasStatusChanges(merged, 'fund')).toBe(true)
+  expect(readCachedSnapshot(overviewPath)).toBeUndefined()
+  expect(readCachedSnapshot(fundsPath)).toBeUndefined()
+  expect(readCachedSnapshot(stocksPath)).toBeUndefined()
+})
+
+test('does not mark missed changes when first 409 poll has no baseline and lastRun is unchanged', async () => {
+  fakeStartupClock()
+  const unchangedRun = {
+    scope: 'gold',
+    coveredScopes: ['gold'],
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldAttempted: 1,
+    goldSucceeded: 1,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    items: [],
+    errors: []
+  }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: true,
+      lastRun: unchangedRun,
+      businessChangeVersion: 1,
+      statusChangeVersion: 1
+    }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: false,
+      lastRun: unchangedRun,
+      businessChangeVersion: 1,
+      statusChangeVersion: 1
+    }))
+    .mockResolvedValueOnce(Response.json({ ...unchangedRun, scope: 'funds', coveredScopes: ['funds'] }))
+    .mockResolvedValueOnce(Response.json({ ...unchangedRun, scope: 'stocks', coveredScopes: ['stocks'] }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const pending = refreshAutomaticQuotesWithFollowUp('all')
+  await vi.advanceTimersByTimeAsync(2_100)
+  const merged = await pending
+
+  expect(merged).toBeDefined()
+  expect(merged!.businessChanged).toBe(false)
+  expect(merged!.statusChanged).toBe(false)
+  expect(merged!.missedStatusChange).toBeUndefined()
+})
+
+test('detects post-restart changes when versions drop during 409 wait', async () => {
+  fakeStartupClock()
+  const overviewPath = '/api/ledger'
+  const fundsPath = '/api/ledger/funds'
+  const stocksPath = '/api/ledger/stocks'
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ asOfDate: '2026-12-24', totalAssets: 1200 }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 'f1' }] }))
+    .mockResolvedValueOnce(Response.json({ positions: [{ id: 's1' }] })))
+  await readOnlyRequest(overviewPath)
+  await readOnlyRequest(fundsPath)
+  await readOnlyRequest(stocksPath)
+
+  const unchangedGold = {
+    scope: 'gold',
+    coveredScopes: ['gold'],
+    fundAttempted: 0,
+    fundSucceeded: 0,
+    fundFailed: 0,
+    goldAttempted: 1,
+    goldSucceeded: 1,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: false,
+    items: [],
+    errors: []
+  }
+
+  // 先建立重启前的较高版本基线（5）。
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({
+    ...unchangedGold,
+    scope: 'stocks',
+    coveredScopes: ['stocks'],
+    businessChangeVersion: 5,
+    statusChangeVersion: 5
+  })))
+  await refreshAutomaticQuotesWithFollowUp('stocks')
+
+  // 场景一：轮询 running 期间服务重启，版本号 5 → 1，随后末批无变化结束。
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: true,
+      lastRun: null,
+      businessChangeVersion: 1,
+      statusChangeVersion: 1
+    }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: false,
+      lastRun: unchangedGold,
+      businessChangeVersion: 1,
+      statusChangeVersion: 1
+    }))
+    .mockResolvedValueOnce(Response.json({ ...unchangedGold, scope: 'funds', coveredScopes: ['funds'] }))
+    .mockResolvedValueOnce(Response.json({ ...unchangedGold, scope: 'stocks', coveredScopes: ['stocks'] })))
+
+  const pendingPolling = refreshAutomaticQuotesWithFollowUp('all')
+  await vi.advanceTimersByTimeAsync(2_100)
+  const polledMerged = await pendingPolling
+  expect(polledMerged!.businessChanged).toBe(true)
+  expect(polledMerged!.statusChanged).toBe(true)
+  expect(polledMerged!.missedStatusChange).toBe(true)
+  expect(readCachedSnapshot(overviewPath)).toBeUndefined()
+  expect(readCachedSnapshot(fundsPath)).toBeUndefined()
+  expect(readCachedSnapshot(stocksPath)).toBeUndefined()
+
+  // 场景二：再次把基线拉回 5，遇 409 后首轮即结束且重启后版本号直接落到 2（末批有变化）。
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({
+    ...unchangedGold,
+    scope: 'stocks',
+    coveredScopes: ['stocks'],
+    businessChangeVersion: 5,
+    statusChangeVersion: 5
+  })))
+  await refreshAutomaticQuotesWithFollowUp('stocks')
+
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: false,
+      lastRun: {
+        ...unchangedGold,
+        updated: 1,
+        businessChanged: true,
+        statusChanged: true
+      },
+      businessChangeVersion: 2,
+      statusChangeVersion: 2
+    }))
+    .mockResolvedValueOnce(Response.json({ ...unchangedGold, scope: 'funds', coveredScopes: ['funds'] }))
+    .mockResolvedValueOnce(Response.json({ ...unchangedGold, scope: 'stocks', coveredScopes: ['stocks'] })))
+
+  const directMerged = await refreshAutomaticQuotesWithFollowUp('all')
+  expect(directMerged!.businessChanged).toBe(true)
+  expect(directMerged!.statusChanged).toBe(true)
+  expect(directMerged!.missedStatusChange).toBe(true)
+})
+
+test('preserves missedStatusChange when consecutive status changes end with a statusChanged batch', async () => {
+  fakeStartupClock()
+  const stocksPath = '/api/ledger/stocks'
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ positions: [{ id: 's1' }] })))
+  await readOnlyRequest(stocksPath)
+
+  const baseRun = {
+    scope: 'funds',
+    coveredScopes: ['funds'],
+    fundAttempted: 1,
+    fundSucceeded: 0,
+    fundFailed: 1,
+    goldAttempted: 0,
+    goldSucceeded: 0,
+    goldFailed: 0,
+    stockAttempted: 0,
+    stockSucceeded: 0,
+    stockFailed: 0,
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    statusChanged: true,
+    items: [{ assetType: 'fund', positionId: 'f1', updated: false, statusChanged: true }],
+    errors: ['基金失败']
+  }
+
+  // 先建立状态版本基线 0。
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({
+    ...baseRun,
+    scope: 'gold',
+    coveredScopes: ['gold'],
+    fundAttempted: 0,
+    fundFailed: 0,
+    goldAttempted: 1,
+    goldSucceeded: 1,
+    statusChanged: false,
+    items: [],
+    errors: [],
+    businessChangeVersion: 0,
+    statusChangeVersion: 0
+  })))
+  await refreshAutomaticQuotesWithFollowUp('gold')
+
+  // 股票状态先变（0→1），随后基金状态也变（1→2），末批为 funds 且 statusChanged: true。
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({
+      isRunning: false,
+      lastRun: baseRun,
+      businessChangeVersion: 0,
+      statusChangeVersion: 2
+    }))
+    .mockResolvedValueOnce(Response.json({
+      ...baseRun,
+      scope: 'gold',
+      coveredScopes: ['gold'],
+      fundAttempted: 0,
+      fundFailed: 0,
+      goldAttempted: 1,
+      goldSucceeded: 1,
+      statusChanged: false,
+      items: [],
+      errors: [],
+      businessChangeVersion: 0,
+      statusChangeVersion: 2
+    }))
+    .mockResolvedValueOnce(Response.json({
+      ...baseRun,
+      scope: 'stocks',
+      coveredScopes: ['stocks'],
+      fundAttempted: 0,
+      fundFailed: 0,
+      stockAttempted: 1,
+      stockSucceeded: 1,
+      statusChanged: false,
+      items: [],
+      errors: [],
+      businessChangeVersion: 0,
+      statusChangeVersion: 2
+    })))
+
+  const merged = await refreshAutomaticQuotesWithFollowUp('all')
+
+  expect(merged).toBeDefined()
+  expect(merged!.statusChanged).toBe(true)
+  expect(merged!.missedStatusChange).toBe(true)
+  expect(quoteRefreshHasStatusChanges(merged, 'stock')).toBe(true)
+  expect(readCachedSnapshot(stocksPath)).toBeUndefined()
 })

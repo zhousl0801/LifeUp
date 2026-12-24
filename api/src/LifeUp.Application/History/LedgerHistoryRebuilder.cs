@@ -55,18 +55,20 @@ public sealed class LedgerHistoryRebuilder
         await RebuildAsync(ledger.Id, transaction.Id, cancellationToken, replayData: stagedData);
     }
 
-    internal async Task StageQuotesAsync(
+    internal async Task<IReadOnlyList<PriceObservation>> StageQuotesAsync(
         LedgerReplayData data, IReadOnlyList<AssetTransaction> quotes, CancellationToken cancellationToken)
     {
         var ledger = data.Ledger;
         var transactions = data.Transactions.ToList();
         var prices = data.Prices.ToList();
+        var addedPrices = new List<PriceObservation>(quotes.Count);
 
         foreach (var quote in quotes)
         {
             if (await StageFactAsync(ledger, quote, quote.BusinessDate, quote.BusinessDate, cancellationToken) is { } price)
             {
                 prices.Add(price);
+                addedPrices.Add(price);
             }
 
             transactions.Add(quote);
@@ -74,6 +76,8 @@ public sealed class LedgerHistoryRebuilder
 
         await RebuildAsync(ledger.Id, quotes[^1].Id, cancellationToken,
             replayData: data with { Transactions = transactions, Prices = prices });
+
+        return addedPrices;
     }
 
     private async Task<PriceObservation?> StageFactAsync(

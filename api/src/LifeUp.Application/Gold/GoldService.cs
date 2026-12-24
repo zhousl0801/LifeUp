@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using LifeUp.Application.Mutations;
 using LifeUp.Application.History;
 using LifeUp.Application.Assets;
@@ -436,13 +437,14 @@ public sealed class GoldService
         CancellationToken cancellationToken,
         ExternalGoldQuote? prefetchedQuote = null)
     {
-        return RefreshQuoteCoreAsync(cancellationToken, prefetchedQuote, batch: null);
+        return RefreshQuoteCoreAsync(prefetchedQuote, batch: null, prefetchError: null, cancellationToken);
     }
 
     internal async Task<AssetOperationResult<GoldQuoteRefreshDto>> RefreshQuoteCoreAsync(
-        CancellationToken cancellationToken,
         ExternalGoldQuote? prefetchedQuote,
-        QuoteRefreshBatch? batch)
+        QuoteRefreshBatch? batch,
+        ExceptionDispatchInfo? prefetchError,
+        CancellationToken cancellationToken)
     {
         var ledger = batch?.Data.Ledger ?? await _ledgerRepository.GetForUpdateAsync(cancellationToken);
 
@@ -451,7 +453,7 @@ public sealed class GoldService
             return AssetOperationResult<GoldQuoteRefreshDto>.NotFound("账本尚未初始化。");
         }
 
-        if (_quoteProvider is null)
+        if (_quoteProvider is null && prefetchedQuote is null && prefetchError is null)
         {
             return AssetOperationResult<GoldQuoteRefreshDto>.Unavailable("未配置黄金参考行情服务。");
         }
@@ -464,7 +466,8 @@ public sealed class GoldService
 
         try
         {
-            var quote = prefetchedQuote ?? await _quoteProvider.GetLatestAsync(cancellationToken);
+            prefetchError?.Throw();
+            var quote = prefetchedQuote ?? await _quoteProvider!.GetLatestAsync(cancellationToken);
             var dateErrors = AssetValidation.ValidateValueDate(quote.EffectiveDate, _businessDateProvider.Today);
 
             if (dateErrors.Count > 0 || quote.Quote <= 0)

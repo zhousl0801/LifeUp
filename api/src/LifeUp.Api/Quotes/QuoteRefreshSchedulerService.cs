@@ -89,13 +89,7 @@ public sealed class QuoteRefreshSchedulerService : BackgroundService
             using var scope = _scopeFactory.CreateScope();
             var service = scope.ServiceProvider.GetRequiredService<QuoteRefreshService>();
             var options = _options.Value;
-            var enabled = new[]
-            {
-                options.IncludeFunds ? QuoteRefreshScope.Funds : (QuoteRefreshScope?)null,
-                options.IncludeGold ? QuoteRefreshScope.Gold : null,
-                options.IncludeStocks ? QuoteRefreshScope.Stocks : null
-            }.Where(scope => scope is not null).Select(scope => scope!.Value).ToList();
-            var refreshScope = enabled.Count == 1 ? enabled[0] : QuoteRefreshScope.All;
+            var refreshScope = ResolveReportedScope(options);
             var result = await service.RefreshAsync(
                 options.IncludeFunds,
                 options.IncludeGold,
@@ -104,6 +98,7 @@ public sealed class QuoteRefreshSchedulerService : BackgroundService
                 "scheduled",
                 service.RetryCount,
                 service.RetryDelay,
+                automatic: true,
                 stoppingToken);
 
             if (result is not null)
@@ -135,5 +130,32 @@ public sealed class QuoteRefreshSchedulerService : BackgroundService
     private void SetNextRun(int intervalSeconds, TimeSpan interval)
     {
         _monitor.SetSchedule(true, intervalSeconds, _dates.UtcNow + interval);
+    }
+
+    public static QuoteRefreshScope? ResolveReportedScope(QuoteRefreshOptions options)
+    {
+        var enabled = new List<QuoteRefreshScope>(3);
+
+        if (options.IncludeFunds)
+        {
+            enabled.Add(QuoteRefreshScope.Funds);
+        }
+
+        if (options.IncludeGold)
+        {
+            enabled.Add(QuoteRefreshScope.Gold);
+        }
+
+        if (options.IncludeStocks)
+        {
+            enabled.Add(QuoteRefreshScope.Stocks);
+        }
+
+        return enabled.Count switch
+        {
+            3 => QuoteRefreshScope.All,
+            1 => enabled[0],
+            _ => null
+        };
     }
 }

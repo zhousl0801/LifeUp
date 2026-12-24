@@ -6,6 +6,8 @@ public sealed class QuoteRefreshMonitor
     private bool _isRunning;
     private string? _runningTrigger;
     private QuoteRefreshRunDto? _lastRun;
+    private long _businessChangeVersion;
+    private long _statusChangeVersion;
     private bool _schedulerEnabled;
     private int _intervalSeconds;
     private DateTimeOffset? _nextRunAt;
@@ -37,13 +39,31 @@ public sealed class QuoteRefreshMonitor
         }
     }
 
-    public void Complete(QuoteRefreshRunDto run)
+    public QuoteRefreshRunDto Complete(QuoteRefreshRunDto run)
     {
         lock (_lock)
         {
-            _lastRun = run;
+            if (run.BusinessChanged || run.Updated > 0 || run.ConfirmedBuys > 0)
+            {
+                _businessChangeVersion++;
+            }
+
+            if (run.StatusChanged)
+            {
+                _statusChangeVersion++;
+            }
+
+            var completedRun = run with
+            {
+                BusinessChangeVersion = _businessChangeVersion,
+                StatusChangeVersion = _statusChangeVersion
+            };
+
+            _lastRun = completedRun;
             _isRunning = false;
             _runningTrigger = null;
+
+            return completedRun;
         }
     }
 
@@ -67,7 +87,9 @@ public sealed class QuoteRefreshMonitor
                 _lastRun,
                 _schedulerEnabled,
                 _intervalSeconds,
-                _nextRunAt);
+                _nextRunAt,
+                _businessChangeVersion,
+                _statusChangeVersion);
         }
     }
 }
@@ -78,4 +100,6 @@ public sealed record QuoteRefreshMonitorSnapshot(
     QuoteRefreshRunDto? LastRun,
     bool SchedulerEnabled,
     int IntervalSeconds,
-    DateTimeOffset? NextRunAt);
+    DateTimeOffset? NextRunAt,
+    long BusinessChangeVersion = 0,
+    long StatusChangeVersion = 0);

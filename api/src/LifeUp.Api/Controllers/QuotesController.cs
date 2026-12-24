@@ -33,11 +33,13 @@ public sealed class QuotesController : AssetOperationsControllerBase
     {
         try
         {
+            var isAutomatic = request?.Mode == QuoteRefreshMode.Automatic;
             var result = await _quoteRefreshService.RefreshAsync(
                 request?.Scope ?? QuoteRefreshScope.All,
-                "manual",
+                isAutomatic ? "automatic" : "manual",
                 _quoteRefreshService.RetryCount,
                 _quoteRefreshService.RetryDelay,
+                isAutomatic,
                 cancellationToken);
 
             return result is null ? LedgerNotFound() : Ok(result);

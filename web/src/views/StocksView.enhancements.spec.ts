@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   sell: vi.fn(),
   holding: vi.fn(),
   refresh: vi.fn(),
+  autoRefresh: vi.fn(),
   refreshOne: vi.fn(),
   quote: vi.fn(),
   ledger: vi.fn(),
@@ -43,6 +44,10 @@ vi.mock('../api/stocks', () => ({
 vi.mock('../api/ledger', () => ({
   fetchLedger: mocks.ledger,
   updateAssetCoverage: vi.fn()
+}))
+vi.mock('../api/quotes', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/quotes')>(),
+  refreshQuotes: mocks.autoRefresh
 }))
 
 const position: StockPosition = {
@@ -126,6 +131,12 @@ beforeEach(() => {
     completedAt: new Date().toISOString(),
     value: 1050,
     cashBalance: 9000
+  })
+  mocks.autoRefresh.mockResolvedValue({
+    updated: 0,
+    confirmedBuys: 0,
+    businessChanged: false,
+    stockFailed: 0
   })
   mocks.refresh.mockResolvedValue({
     attempted: 1,

@@ -1,4 +1,3 @@
-using System.Globalization;
 using LifeUp.Application.Quotes;
 using LifeUp.Domain.Assets;
 using Microsoft.Extensions.Options;
@@ -71,7 +70,10 @@ public sealed class TencentStockQuoteProvider : IStockQuoteProvider
             previousClose = null;
         }
 
-        var priceDate = ParsePriceDate(fields[30]);
+        if (!StockQuoteParsing.TryParseTencentClock(fields[30], out var priceDate, out var quoteTime))
+        {
+            throw new QuoteUnavailableException("腾讯股票行情服务返回的行情日期或时间无效。");
+        }
 
         return new ExternalStockQuote(
             market,
@@ -82,7 +84,8 @@ public sealed class TencentStockQuoteProvider : IStockQuoteProvider
             previousClose,
             null,
             SourceName,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            quoteTime);
     }
 
     public async Task<IReadOnlyList<ExternalStockSearchResult>> SearchAsync(
@@ -157,19 +160,6 @@ public sealed class TencentStockQuoteProvider : IStockQuoteProvider
         }
 
         return results;
-    }
-
-    private static DateOnly ParsePriceDate(string rawTimestamp)
-    {
-        var trimmed = rawTimestamp.Trim();
-
-        if (trimmed.Length >= 8
-            && DateOnly.TryParseExact(trimmed[..8], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
-        {
-            return parsed;
-        }
-
-        return StockQuoteParsing.BeijingToday();
     }
 
     private static bool IsSupportedSecurity(StockMarket market, string code, string category)
