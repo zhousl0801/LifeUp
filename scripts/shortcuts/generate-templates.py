@@ -192,7 +192,6 @@ def action_if_start(
     group_id: str,
     input_attachment: dict,
     condition: int,
-    match_text: str | None = None,
 ) -> dict:
     params: dict = {
         "GroupingIdentifier": group_id,
@@ -200,12 +199,30 @@ def action_if_start(
         "WFControlFlowMode": 0,
         "WFInput": conditional_input(input_attachment),
     }
-    if match_text is not None:
-        params["WFConditionalActionString"] = match_text
     return {
         "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
         "WFWorkflowActionParameters": params,
     }
+
+
+def exact_text_guard(group_id: str, source: dict, literal: str) -> list[dict]:
+    # iOS can import a dictionary value as an untyped If input and drop the
+    # comparison operand. Match explicit text, then test only for a result.
+    text_id = stable_uuid(f"{group_id}.text")
+    match_id = stable_uuid(f"{group_id}.match")
+    return [
+        action_gettext(text_id, token_string([source])),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.text.match",
+            "WFWorkflowActionParameters": {
+                "UUID": match_id,
+                "WFInput": action_output_attachment(text_id, "Text"),
+                "WFMatchTextPattern": rf"\A{re.escape(literal)}\z",
+                "WFMatchTextCaseSensitive": True,
+            },
+        },
+        action_if_start(group_id, action_output_attachment(match_id, "Matches"), 100),
+    ]
 
 
 def action_if_else(group_id: str) -> dict:
@@ -434,7 +451,7 @@ def build_screenshot_shortcut(ocr_param: str = "WFImage") -> dict:
         action_detect_dict(parse_dict_id, parse_resp_att),
         action_get_dict_value(status_id, parse_dict_att, "status"),
         # Only read previewToken / requestId / categories / candidate when status == "ready".
-        action_if_start(is_ready_group, action_output_attachment(status_id, "Dictionary Value"), 4, "ready"),
+        *exact_text_guard(is_ready_group, action_output_attachment(status_id, "Dictionary Value"), "ready"),
         action_get_dict_value(msg_id, parse_dict_att, "message"),
         action_get_dict_value(preview_token_id, parse_dict_att, "previewToken"),
         action_get_dict_value(req_id, parse_dict_att, "requestId"),
@@ -706,7 +723,7 @@ def build_apple_pay_shortcut() -> dict:
             action_if_end(has_status_group, has_status_end),
             action_if_end(has_errors_group, has_errors_end),
             action_if_end(has_detail_group, has_detail_end),
-            action_if_start(need_retry_group, variable_attachment("NeedRetry"), 4, "1"),
+            *exact_text_guard(need_retry_group, variable_attachment("NeedRetry"), "1"),
             action_menu_start(
                 retry_menu_group,
                 ["重试（复用同一请求ID）", "取消"],
@@ -767,6 +784,11 @@ def validate_workflow(name: str, workflow: dict, expected_ocr_param: str) -> Non
     actions = workflow["WFWorkflowActions"]
     seen_uuids: set[str] = set()
     stack: list[tuple[str, str, list[str], list[str]]] = []
+    screenshot = name == "screenshot"
+    guard_id = stable_uuid("screenshot.if_ready" if screenshot else "apple_pay.if_need_retry")
+    guard_source = (action_output_attachment(stable_uuid("screenshot.status"), "Dictionary Value")
+                    if screenshot else variable_attachment("NeedRetry"))
+    guard_checked = False
     ready_depth = 0
     ready_group_id: str | None = None
     pick_guard_depth = 0
@@ -820,7 +842,21 @@ def validate_workflow(name: str, workflow: dict, expected_ocr_param: str) -> Non
             if mode == 0:
                 menu_items = list(params.get("WFMenuItems", [])) if ident == "is.workflow.actions.choosefrommenu" else []
                 stack.append((ident, gid, menu_items, []))
-                if name == "screenshot" and params.get("WFConditionalActionString") == "ready":
+                if ident == "is.workflow.actions.conditional":
+                    assert params["WFCondition"] == 100 and "WFConditionalActionString" not in params
+                if gid == guard_id:
+                    text, match = actions[idx - 2:idx]
+                    assert text["WFWorkflowActionIdentifier"] == "is.workflow.actions.gettext"
+                    text_params = text["WFWorkflowActionParameters"]
+                    assert text_params["WFTextActionText"] == token_string([guard_source])
+                    assert match["WFWorkflowActionIdentifier"] == "is.workflow.actions.text.match"
+                    match_params = match["WFWorkflowActionParameters"]
+                    assert match_params["WFInput"] == action_output_attachment(text_params["UUID"], "Text")
+                    assert match_params["WFMatchTextPattern"] == (r"\Aready\z" if screenshot else r"\A1\z")
+                    assert match_params["WFMatchTextCaseSensitive"] is True
+                    assert params["WFInput"] == conditional_input(action_output_attachment(match_params["UUID"], "Matches"))
+                    guard_checked = True
+                if screenshot and gid == guard_id:
                     ready_group_id = gid
                     ready_depth = 1
                 if name == "screenshot" and ident == "is.workflow.actions.conditional":
@@ -848,6 +884,7 @@ def validate_workflow(name: str, workflow: dict, expected_ocr_param: str) -> Non
                     pick_guard_id = None
                     pick_guard_depth = 0
 
+    assert guard_checked, f"{name} missing exact text guard"
     assert not stack, f"{name} has unclosed control-flow groups: {stack}"
 
     for question in workflow["WFWorkflowImportQuestions"]:
