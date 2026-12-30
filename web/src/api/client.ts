@@ -26,7 +26,64 @@ interface ProblemDetails {
   errors?: Record<string, string[]>
 }
 
-const baseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
+const baseUrl = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL ?? '')
+
+function normalizeApiBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '')
+
+  if (!trimmed) {
+    return ''
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const parsed = new URL(trimmed)
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
+  }
+
+  if (trimmed.startsWith('//')) {
+    if (typeof window === 'undefined') {
+      return trimmed
+    }
+
+    const parsed = new URL(trimmed, window.location.origin)
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
+  }
+
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+}
+
+export function getApiServiceUrl(): string {
+  const origin = typeof window === 'undefined' ? '' : window.location.origin.replace(/\/+$/, '')
+
+  if (!baseUrl) {
+    return origin
+  }
+
+  if (/^https?:\/\//i.test(baseUrl)) {
+    return baseUrl
+  }
+
+  if (baseUrl.startsWith('//')) {
+    return origin ? new URL(baseUrl, origin).toString().replace(/\/+$/, '') : baseUrl
+  }
+
+  return origin ? `${origin}${baseUrl}` : baseUrl
+}
+
+export function resolveApiUrl(path: string): string {
+  const trimmed = path.trim()
+
+  if (!trimmed || trimmed.startsWith('//')) {
+    return ''
+  }
+
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return /^https?:\/\//i.test(trimmed) ? trimmed : ''
+  }
+
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+  return `${baseUrl}${normalizedPath}`
+}
 
 const ledgerPath = '/api/ledger'
 const storagePrefix = 'lifeup.api.cache.v1:'

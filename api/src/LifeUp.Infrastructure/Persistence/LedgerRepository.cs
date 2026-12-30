@@ -212,6 +212,26 @@ public sealed class LedgerRepository : ILedgerRepository
         return _dbContext.MutationReceipts.AsNoTracking().SingleOrDefaultAsync(receipt => receipt.LedgerId == ledgerId && receipt.RequestId == requestId, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<MutationReceipt>> GetMutationReceiptsAsync(
+        Guid ledgerId,
+        string operation,
+        IReadOnlyCollection<Guid> requestIds,
+        CancellationToken cancellationToken)
+    {
+        if (requestIds.Count == 0)
+        {
+            return [];
+        }
+
+        return await _dbContext.MutationReceipts
+            .AsNoTracking()
+            .Where(receipt =>
+                receipt.LedgerId == ledgerId
+                && receipt.Operation == operation
+                && requestIds.Contains(receipt.RequestId))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task AddMutationReceiptAsync(MutationReceipt receipt, CancellationToken cancellationToken)
     {
         await _dbContext.MutationReceipts.AddAsync(receipt, cancellationToken);

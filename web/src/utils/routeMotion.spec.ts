@@ -17,6 +17,8 @@ describe('routeMotion', () => {
     expect(classifyRouteMotion({ name: 'funds' }, { name: 'assets' })).toBe('push')
     expect(classifyRouteMotion({ name: 'home' }, { name: 'cash' })).toBe('pop')
     expect(classifyRouteMotion({ name: 'mine' }, { name: 'backup' })).toBe('pop')
+    expect(classifyRouteMotion({ name: 'shortcuts' }, { name: 'mine' })).toBe('push')
+    expect(classifyRouteMotion({ name: 'mine' }, { name: 'shortcuts' })).toBe('pop')
     expect(classifyRouteMotion({ name: 'entry' }, { name: 'home' })).toBe('modal-in')
     expect(classifyRouteMotion({ name: 'home' }, { name: 'entry' })).toBe('modal-out')
     expect(classifyRouteMotion({ name: 'home' }, { name: 'setup' }, true)).toBe('pop')

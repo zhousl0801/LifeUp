@@ -129,6 +129,7 @@ function saveProfileChanges(): void {
 
     <h2 class="settings-title data-title">数据管理</h2>
     <div class="list-box">
+      <RouterLink to="/shortcuts" class="list-row"><span>快捷指令自动记账</span><b aria-hidden="true">›</b></RouterLink>
       <RouterLink to="/backup" class="list-row"><span>数据导出与备份</span><b aria-hidden="true">›</b></RouterLink>
     </div>
 

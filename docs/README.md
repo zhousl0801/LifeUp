@@ -29,6 +29,7 @@
 | 文档 | 用途 |
 | --- | --- |
 | [定时任务配置清单](operations/2026-11-02-定时任务配置清单.md) | GitHub Actions 外部唤醒与 `/api/cron/plans/run` 令牌配置清单 |
+| [iPhone 快捷指令自动记账配置指南](operations/iPhone快捷指令自动记账配置指南.md) | 敲背面截屏与 Apple Pay 自动记账的服务端环境变量、Mac 本地签名与 iPhone 绑定指南 |
 | [交易日历维护](operations/交易日历维护.md) | 三地官方日历来源、JSON 格式、补充与修订流程 |
 
 ## 开发记录（按时间倒序）

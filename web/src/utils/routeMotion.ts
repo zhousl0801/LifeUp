@@ -16,6 +16,7 @@ const parentMap: Record<string, Set<string>> = {
   provident: new Set(['home', 'assets', 'cash']),
   categories: new Set(['ledger', 'entry']),
   backup: new Set(['mine']),
+  shortcuts: new Set(['mine']),
   salary: new Set(['mine', 'capital'])
 }
 

@@ -181,7 +181,7 @@ public sealed class LedgerEntryService
     {
         return new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteWithLedgerAsync(
             "entry.create", request.RequestId, request,
-            ledger => CreateCoreAsync(ledger, request, source, cancellationToken),
+            ledger => CreateCoreAsync(ledger, request, source, checkRejectionAsync: null, cancellationToken),
             result => result.Status is EntryOperationStatus.Success or EntryOperationStatus.Created,
             result => result with { Status = EntryOperationStatus.Success },
             EntryOperationResult.Conflict,
@@ -189,10 +189,69 @@ public sealed class LedgerEntryService
             cancellationToken);
     }
 
+    /// <summary>
+    /// 在 MutationExecutor 的每次写入尝试（含并发冲突重试）内执行前置校验。
+    /// 允许调用方指定专属操作名（如快捷指令 <c>quick-entry.create</c>），保持响应快照结构与 <c>entry.create</c> 一致，
+    /// 仅用于需要事务内重查防重或区分来源收据的入口。
+    /// </summary>
+    internal async Task<(EntryOperationResult OperationResult, TRejection? Rejection)> CreateWithGuardAsync<TRejection>(
+        CreateLedgerEntryRequest request,
+        LedgerEntrySource source,
+        string operation,
+        Func<Ledger, CancellationToken, Task<TRejection?>> checkRejectionAsync,
+        CancellationToken cancellationToken,
+        object? fingerprintRequest = null)
+        where TRejection : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        ArgumentNullException.ThrowIfNull(checkRejectionAsync);
+
+        TRejection? rejection = null;
+        var identityRequest = fingerprintRequest ?? request;
+        var operationResult = await new MutationExecutor(_ledgerRepository, _businessDateProvider).ExecuteWithLedgerAsync(
+            operation,
+            request.RequestId,
+            identityRequest,
+            async ledger =>
+            {
+                rejection = null;
+
+                return await CreateCoreAsync(
+                    ledger,
+                    request,
+                    source,
+                    async (targetLedger, token) =>
+                    {
+                        var rejected = await checkRejectionAsync(targetLedger, token);
+                        rejection = rejected;
+                        return rejected is null
+                            ? null
+                            : EntryOperationResult.Conflict("前置校验未通过。");
+                    },
+                    cancellationToken);
+            },
+            result => result.Status is EntryOperationStatus.Success or EntryOperationStatus.Created,
+            result => result with { Status = EntryOperationStatus.Success },
+            message =>
+            {
+                rejection = null;
+                return EntryOperationResult.Conflict(message);
+            },
+            message =>
+            {
+                rejection = null;
+                return EntryOperationResult.Invalid([message]);
+            },
+            cancellationToken);
+
+        return (operationResult, rejection);
+    }
+
     private async Task<EntryOperationResult> CreateCoreAsync(
         Ledger? ledger,
         CreateLedgerEntryRequest request,
         LedgerEntrySource source,
+        Func<Ledger, CancellationToken, Task<EntryOperationResult?>>? checkRejectionAsync,
         CancellationToken cancellationToken)
     {
         if (ledger is null)
@@ -234,6 +293,16 @@ public sealed class LedgerEntryService
         if (categoryError is not null)
         {
             return EntryOperationResult.Invalid([categoryError]);
+        }
+
+        if (checkRejectionAsync is not null)
+        {
+            var rejected = await checkRejectionAsync(ledger, cancellationToken);
+
+            if (rejected is not null)
+            {
+                return rejected;
+            }
         }
 
         var openingDate = ledger.CashAccount.OpeningDate;

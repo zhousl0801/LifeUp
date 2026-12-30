@@ -38,6 +38,18 @@ test('salary profile entry opens the detail page', () => {
   view.unmount()
 })
 
+test('shortcuts auto-entry link appears above backup in data management', () => {
+  const view = mount(MineView, mountOptions)
+
+  const links = view.findAll('.list-box a.list-row')
+  const shortcutsIndex = links.findIndex(item => item.text().includes('快捷指令自动记账'))
+  const backupIndex = links.findIndex(item => item.text().includes('数据导出与备份'))
+  expect(shortcutsIndex).toBeGreaterThanOrEqual(0)
+  expect(backupIndex).toBeGreaterThan(shortcutsIndex)
+  expect(links[shortcutsIndex]!.attributes('href')).toBe('/shortcuts')
+  view.unmount()
+})
+
 test('theme setting provides independent native radio groups and updates the row', async () => {
   const view = mount(MineView, mountOptions)
   try {

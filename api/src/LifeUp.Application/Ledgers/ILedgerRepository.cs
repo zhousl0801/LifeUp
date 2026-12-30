@@ -39,6 +39,13 @@ public interface ILedgerRepository
 
     Task<MutationReceipt?> FindMutationReceiptAsync(Guid ledgerId, Guid requestId, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<MutationReceipt>> GetMutationReceiptsAsync(
+        Guid ledgerId,
+        string operation,
+        IReadOnlyCollection<Guid> requestIds,
+        CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<MutationReceipt>>([]);
+
     Task AddMutationReceiptAsync(MutationReceipt receipt, CancellationToken cancellationToken);
 
     Task<EntryTotals> GetEntryTotalsAsync(Guid ledgerId, DateOnly from, DateOnly to, CancellationToken cancellationToken);

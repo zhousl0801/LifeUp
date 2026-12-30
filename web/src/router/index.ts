@@ -52,6 +52,11 @@ const router = createRouter({
       component: () => import('../views/BackupView.vue')
     },
     {
+      path: '/shortcuts',
+      name: 'shortcuts',
+      component: () => import('../views/ShortcutsView.vue')
+    },
+    {
       path: '/salary',
       name: 'salary',
       component: () => import('../views/SalaryView.vue')

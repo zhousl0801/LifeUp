@@ -43,11 +43,15 @@ export default defineConfig({
         ]
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [
+          /^\/api\//,
+          /^\/(?:[^/?#]+\/)*shortcuts\/[^/?#]+\.shortcut(?:\?|$)/
+        ],
         globIgnores: [
           '**/node_modules/**/*',
           'assets/emoji_u*.svg',
-          'assets/chartEcharts-*.js'
+          'assets/chartEcharts-*.js',
+          'shortcuts/**'
         ],
         runtimeCaching: [{
           urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.destination === 'image'

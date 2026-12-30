@@ -33,3 +33,7 @@ playwright-report/
 test-results/
 output/
 *.log
+
+# Python bytecode cache
+__pycache__/
+*.py[cod]

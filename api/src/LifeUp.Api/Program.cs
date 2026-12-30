@@ -6,6 +6,7 @@ using LifeUp.Application.Cash;
 using LifeUp.Application.History;
 using LifeUp.Application.Funds;
 using LifeUp.Application.Gold;
+using LifeUp.Application.Ingest;
 using LifeUp.Api.Plans;
 using LifeUp.Api.Quotes;
 using LifeUp.Application.Ledgers;
@@ -16,9 +17,11 @@ using LifeUp.Application.Quotes;
 using LifeUp.Application.Salary;
 using LifeUp.Application.Stocks;
 using LifeUp.Infrastructure.Backup;
+using LifeUp.Infrastructure.Ingest;
 using LifeUp.Infrastructure.Persistence;
 using LifeUp.Infrastructure.Quotes;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -118,6 +121,16 @@ builder.Services.AddScoped<PlanExecutionService>();
 builder.Services.AddScoped<SalaryProfileService>();
 builder.Services.Configure<PlanSchedulerOptions>(builder.Configuration.GetSection("PlanScheduler"));
 builder.Services.AddHostedService<PlanSchedulerService>();
+builder.Services.Configure<QuickEntryOptions>(builder.Configuration.GetSection(QuickEntryOptions.SectionName));
+builder.Services.AddSingleton<QuickEntryRateLimiter>();
+builder.Services.AddScoped<QuickEntryService>();
+builder.Services.AddHttpClient<IQuickEntryModelClient, OpenAiCompatibleQuickEntryModelClient>((services, client) =>
+{
+    var options = services.GetRequiredService<IOptions<QuickEntryOptions>>().Value;
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(options.TimeoutSeconds, 3, 60));
+    client.MaxResponseContentBufferSize = 256 * 1024;
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("LifeUp/1.0");
+});
 builder.Services.Configure<QuoteProviderOptions>(builder.Configuration.GetSection("QuoteProviders"));
 
 static void ConfigureQuoteHttpClient(IServiceProvider services, HttpClient client, Func<QuoteProviderOptions, string> selectBaseUrl)
@@ -172,15 +185,29 @@ if (allowedOrigins.Length > 0)
 }
 
 app.UseDefaultFiles();
+var contentTypeProvider = new FileExtensionContentTypeProvider();
+contentTypeProvider.Mappings[".shortcut"] = "application/octet-stream";
+
 var staticFileOptions = new StaticFileOptions
 {
+    ContentTypeProvider = contentTypeProvider,
     OnPrepareResponse = context =>
     {
         var fileName = context.File.Name;
+        var path = context.Context.Request.Path;
+
+        if (path.StartsWithSegments("/shortcuts"))
+        {
+            context.Context.Response.Headers.CacheControl = "no-cache";
+            context.Context.Response.Headers.ContentDisposition = $"attachment; filename=\"{fileName}\"";
+            context.Context.Response.Headers.XContentTypeOptions = "nosniff";
+            return;
+        }
+
         context.Context.Response.Headers.CacheControl = fileName switch
         {
             "index.html" or "sw.js" or "registerSW.js" or "manifest.webmanifest" => "no-cache",
-            _ when context.Context.Request.Path.StartsWithSegments("/assets") => "public, max-age=31536000, immutable",
+            _ when path.StartsWithSegments("/assets") => "public, max-age=31536000, immutable",
             _ => "public, max-age=86400"
         };
     }

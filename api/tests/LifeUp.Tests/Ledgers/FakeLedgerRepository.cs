@@ -37,6 +37,8 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
 
     public int SaveCount { get; private set; }
 
+    public int BatchReceiptLookupCount { get; private set; }
+
     public IReadOnlyList<LedgerEntry> Entries => _entries;
 
     public IReadOnlyList<EntryCategory> Categories => _categories;
@@ -131,6 +133,29 @@ internal sealed class FakeLedgerRepository : ILedgerRepository
     public Task<MutationReceipt?> FindMutationReceiptAsync(Guid ledgerId, Guid requestId, CancellationToken cancellationToken)
     {
         return Task.FromResult(_receipts.SingleOrDefault(receipt => receipt.LedgerId == ledgerId && receipt.RequestId == requestId));
+    }
+
+    public Task<IReadOnlyList<MutationReceipt>> GetMutationReceiptsAsync(
+        Guid ledgerId,
+        string operation,
+        IReadOnlyCollection<Guid> requestIds,
+        CancellationToken cancellationToken)
+    {
+        BatchReceiptLookupCount++;
+
+        if (requestIds.Count == 0)
+        {
+            return Task.FromResult<IReadOnlyList<MutationReceipt>>([]);
+        }
+
+        IReadOnlyList<MutationReceipt> matches = _receipts
+            .Where(receipt =>
+                receipt.LedgerId == ledgerId
+                && string.Equals(receipt.Operation, operation, StringComparison.Ordinal)
+                && requestIds.Contains(receipt.RequestId))
+            .ToList();
+
+        return Task.FromResult(matches);
     }
 
     public Task AddMutationReceiptAsync(MutationReceipt receipt, CancellationToken cancellationToken)
