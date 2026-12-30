@@ -1,0 +1,729 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-30T07:41:55.876Z",
+  "title": "Design System: LifeUp",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "明黄",
+        "tonalRamp": [
+          "oklch(15% 0.0420 94.24)",
+          "oklch(26% 0.0772 94.24)",
+          "oklch(38% 0.1175 94.24)",
+          "oklch(49% 0.1510 94.24)",
+          "oklch(61% 0.1678 94.24)",
+          "oklch(72% 0.1427 94.24)",
+          "oklch(84% 0.0906 94.24)",
+          "oklch(95% 0.0336 94.24)"
+        ]
+      },
+      "brand": {
+        "role": "primary",
+        "displayName": "赭金",
+        "tonalRamp": [
+          "oklch(15% 0.0334 81.92)",
+          "oklch(26% 0.0615 81.92)",
+          "oklch(38% 0.0936 81.92)",
+          "oklch(49% 0.1203 81.92)",
+          "oklch(61% 0.1337 81.92)",
+          "oklch(72% 0.1136 81.92)",
+          "oklch(84% 0.0722 81.92)",
+          "oklch(95% 0.0267 81.92)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "炭黑",
+        "tonalRamp": [
+          "oklch(15% 0.0030 270.81)",
+          "oklch(26% 0.0056 270.81)",
+          "oklch(38% 0.0085 270.81)",
+          "oklch(49% 0.0109 270.81)",
+          "oklch(61% 0.0121 270.81)",
+          "oklch(72% 0.0103 270.81)",
+          "oklch(84% 0.0066 270.81)",
+          "oklch(95% 0.0024 270.81)"
+        ]
+      },
+      "gain": {
+        "role": "secondary",
+        "displayName": "玫红",
+        "tonalRamp": [
+          "oklch(15% 0.0507 17.01)",
+          "oklch(26% 0.0934 17.01)",
+          "oklch(38% 0.1421 17.01)",
+          "oklch(49% 0.1827 17.01)",
+          "oklch(61% 0.2030 17.01)",
+          "oklch(72% 0.1725 17.01)",
+          "oklch(84% 0.1096 17.01)",
+          "oklch(95% 0.0406 17.01)"
+        ]
+      },
+      "loss": {
+        "role": "secondary",
+        "displayName": "翡翠绿",
+        "tonalRamp": [
+          "oklch(15% 0.0351 158.76)",
+          "oklch(26% 0.0647 158.76)",
+          "oklch(38% 0.0984 158.76)",
+          "oklch(49% 0.1265 158.76)",
+          "oklch(61% 0.1405 158.76)",
+          "oklch(72% 0.1195 158.76)",
+          "oklch(84% 0.0759 158.76)",
+          "oklch(95% 0.0281 158.76)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "瓷白",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(26% 0.0000 0.00)",
+          "oklch(38% 0.0000 0.00)",
+          "oklch(49% 0.0000 0.00)",
+          "oklch(61% 0.0000 0.00)",
+          "oklch(72% 0.0000 0.00)",
+          "oklch(84% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      },
+      "page": {
+        "role": "neutral",
+        "displayName": "雾白",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(26% 0.0000 0.00)",
+          "oklch(38% 0.0000 0.00)",
+          "oklch(49% 0.0000 0.00)",
+          "oklch(61% 0.0000 0.00)",
+          "oklch(72% 0.0000 0.00)",
+          "oklch(84% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      },
+      "secondary": {
+        "role": "neutral",
+        "displayName": "石板灰",
+        "tonalRamp": [
+          "oklch(15% 0.0061 255.03)",
+          "oklch(26% 0.0113 255.03)",
+          "oklch(38% 0.0171 255.03)",
+          "oklch(49% 0.0220 255.03)",
+          "oklch(61% 0.0245 255.03)",
+          "oklch(72% 0.0208 255.03)",
+          "oklch(84% 0.0132 255.03)",
+          "oklch(95% 0.0049 255.03)"
+        ]
+      },
+      "divider": {
+        "role": "neutral",
+        "displayName": "银灰",
+        "tonalRamp": [
+          "oklch(15% 0.0011 258.33)",
+          "oklch(26% 0.0021 258.33)",
+          "oklch(38% 0.0032 258.33)",
+          "oklch(49% 0.0041 258.33)",
+          "oklch(61% 0.0046 258.33)",
+          "oklch(72% 0.0039 258.33)",
+          "oklch(84% 0.0025 258.33)",
+          "oklch(95% 0.0009 258.33)"
+        ]
+      },
+      "soft": {
+        "role": "primary",
+        "displayName": "浅黄",
+        "tonalRamp": [
+          "oklch(15% 0.0103 96.58)",
+          "oklch(26% 0.0189 96.58)",
+          "oklch(38% 0.0287 96.58)",
+          "oklch(49% 0.0369 96.58)",
+          "oklch(61% 0.0410 96.58)",
+          "oklch(72% 0.0349 96.58)",
+          "oklch(84% 0.0222 96.58)",
+          "oklch(95% 0.0082 96.58)"
+        ]
+      },
+      "link": {
+        "role": "primary",
+        "displayName": "深赭金",
+        "tonalRamp": [
+          "oklch(15% 0.0294 81.63)",
+          "oklch(26% 0.0541 81.63)",
+          "oklch(38% 0.0823 81.63)",
+          "oklch(49% 0.1059 81.63)",
+          "oklch(61% 0.1176 81.63)",
+          "oklch(72% 0.1000 81.63)",
+          "oklch(84% 0.0635 81.63)",
+          "oklch(95% 0.0235 81.63)"
+        ]
+      },
+      "danger": {
+        "role": "secondary",
+        "displayName": "警示红",
+        "tonalRamp": [
+          "oklch(15% 0.0447 17.43)",
+          "oklch(26% 0.0823 17.43)",
+          "oklch(38% 0.1253 17.43)",
+          "oklch(49% 0.1610 17.43)",
+          "oklch(61% 0.1789 17.43)",
+          "oklch(72% 0.1521 17.43)",
+          "oklch(84% 0.0966 17.43)",
+          "oklch(95% 0.0358 17.43)"
+        ]
+      },
+      "on-danger": {
+        "role": "secondary",
+        "displayName": "纯白",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(26% 0.0000 0.00)",
+          "oklch(38% 0.0000 0.00)",
+          "oklch(49% 0.0000 0.00)",
+          "oklch(61% 0.0000 0.00)",
+          "oklch(72% 0.0000 0.00)",
+          "oklch(84% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      },
+      "hover": {
+        "role": "primary",
+        "displayName": "金黄",
+        "tonalRamp": [
+          "oklch(15% 0.0412 86.69)",
+          "oklch(26% 0.0759 86.69)",
+          "oklch(38% 0.1154 86.69)",
+          "oklch(49% 0.1484 86.69)",
+          "oklch(61% 0.1649 86.69)",
+          "oklch(72% 0.1402 86.69)",
+          "oklch(84% 0.0890 86.69)",
+          "oklch(95% 0.0330 86.69)"
+        ]
+      },
+      "pressed": {
+        "role": "primary",
+        "displayName": "暗金",
+        "tonalRamp": [
+          "oklch(15% 0.0381 85.59)",
+          "oklch(26% 0.0701 85.59)",
+          "oklch(38% 0.1067 85.59)",
+          "oklch(49% 0.1372 85.59)",
+          "oklch(61% 0.1525 85.59)",
+          "oklch(72% 0.1296 85.59)",
+          "oklch(84% 0.0823 85.59)",
+          "oklch(95% 0.0305 85.59)"
+        ]
+      },
+      "dark-page": {
+        "role": "neutral",
+        "displayName": "暗色页面",
+        "tonalRamp": [
+          "oklch(15% 0.0020 248.32)",
+          "oklch(26% 0.0037 248.32)",
+          "oklch(38% 0.0056 248.32)",
+          "oklch(49% 0.0072 248.32)",
+          "oklch(61% 0.0080 248.32)",
+          "oklch(72% 0.0068 248.32)",
+          "oklch(84% 0.0043 248.32)",
+          "oklch(95% 0.0016 248.32)"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "暗色卡面",
+        "tonalRamp": [
+          "oklch(15% 0.0034 253.07)",
+          "oklch(26% 0.0062 253.07)",
+          "oklch(38% 0.0095 253.07)",
+          "oklch(49% 0.0122 253.07)",
+          "oklch(61% 0.0135 253.07)",
+          "oklch(72% 0.0115 253.07)",
+          "oklch(84% 0.0073 253.07)",
+          "oklch(95% 0.0027 253.07)"
+        ]
+      },
+      "dark-text": {
+        "role": "neutral",
+        "displayName": "暗色主文",
+        "tonalRamp": [
+          "oklch(15% 0.0011 258.33)",
+          "oklch(26% 0.0021 258.33)",
+          "oklch(38% 0.0032 258.33)",
+          "oklch(49% 0.0041 258.33)",
+          "oklch(61% 0.0046 258.33)",
+          "oklch(72% 0.0039 258.33)",
+          "oklch(84% 0.0025 258.33)",
+          "oklch(95% 0.0009 258.33)"
+        ]
+      },
+      "dark-secondary": {
+        "role": "neutral",
+        "displayName": "暗色次文",
+        "tonalRamp": [
+          "oklch(15% 0.0047 256.31)",
+          "oklch(26% 0.0086 256.31)",
+          "oklch(38% 0.0130 256.31)",
+          "oklch(49% 0.0168 256.31)",
+          "oklch(61% 0.0186 256.31)",
+          "oklch(72% 0.0158 256.31)",
+          "oklch(84% 0.0101 256.31)",
+          "oklch(95% 0.0037 256.31)"
+        ]
+      },
+      "dark-divider": {
+        "role": "neutral",
+        "displayName": "暗色分隔线",
+        "tonalRamp": [
+          "oklch(15% 0.0042 255.64)",
+          "oklch(26% 0.0077 255.64)",
+          "oklch(38% 0.0117 255.64)",
+          "oklch(49% 0.0150 255.64)",
+          "oklch(61% 0.0166 255.64)",
+          "oklch(72% 0.0142 255.64)",
+          "oklch(84% 0.0090 255.64)",
+          "oklch(95% 0.0033 255.64)"
+        ]
+      },
+      "dark-gain": {
+        "role": "secondary",
+        "displayName": "暗色盈利",
+        "tonalRamp": [
+          "oklch(15% 0.0528 18.17)",
+          "oklch(26% 0.0971 18.17)",
+          "oklch(38% 0.1477 18.17)",
+          "oklch(49% 0.1899 18.17)",
+          "oklch(61% 0.2110 18.17)",
+          "oklch(72% 0.1794 18.17)",
+          "oklch(84% 0.1139 18.17)",
+          "oklch(95% 0.0422 18.17)"
+        ]
+      },
+      "dark-loss": {
+        "role": "secondary",
+        "displayName": "暗色亏损",
+        "tonalRamp": [
+          "oklch(15% 0.0428 158.15)",
+          "oklch(26% 0.0788 158.15)",
+          "oklch(38% 0.1199 158.15)",
+          "oklch(49% 0.1542 158.15)",
+          "oklch(61% 0.1713 158.15)",
+          "oklch(72% 0.1456 158.15)",
+          "oklch(84% 0.0925 158.15)",
+          "oklch(95% 0.0343 158.15)"
+        ]
+      },
+      "claude-primary": {
+        "role": "primary",
+        "displayName": "暖纸陶土主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0311 37.95)",
+          "oklch(26% 0.0573 37.95)",
+          "oklch(38% 0.0872 37.95)",
+          "oklch(49% 0.1121 37.95)",
+          "oklch(61% 0.1245 37.95)",
+          "oklch(72% 0.1059 37.95)",
+          "oklch(84% 0.0673 37.95)",
+          "oklch(95% 0.0249 37.95)"
+        ]
+      },
+      "claude-dark-primary": {
+        "role": "primary",
+        "displayName": "暖纸陶土暗色主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0282 38.97)",
+          "oklch(26% 0.0518 38.97)",
+          "oklch(38% 0.0789 38.97)",
+          "oklch(49% 0.1014 38.97)",
+          "oklch(61% 0.1127 38.97)",
+          "oklch(72% 0.0958 38.97)",
+          "oklch(84% 0.0608 38.97)",
+          "oklch(95% 0.0225 38.97)"
+        ]
+      },
+      "apple-primary": {
+        "role": "primary",
+        "displayName": "苹果极简主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0483 256.16)",
+          "oklch(26% 0.0889 256.16)",
+          "oklch(38% 0.1353 256.16)",
+          "oklch(49% 0.1740 256.16)",
+          "oklch(61% 0.1933 256.16)",
+          "oklch(72% 0.1643 256.16)",
+          "oklch(84% 0.1044 256.16)",
+          "oklch(95% 0.0387 256.16)"
+        ]
+      },
+      "ysl-primary": {
+        "role": "primary",
+        "displayName": "高定方角主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(26% 0.0000 0.00)",
+          "oklch(38% 0.0000 0.00)",
+          "oklch(49% 0.0000 0.00)",
+          "oklch(61% 0.0000 0.00)",
+          "oklch(72% 0.0000 0.00)",
+          "oklch(84% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      },
+      "ysl-dark-primary": {
+        "role": "primary",
+        "displayName": "高定方角暗色主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(26% 0.0000 0.00)",
+          "oklch(38% 0.0000 0.00)",
+          "oklch(49% 0.0000 0.00)",
+          "oklch(61% 0.0000 0.00)",
+          "oklch(72% 0.0000 0.00)",
+          "oklch(84% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      },
+      "wise-primary": {
+        "role": "primary",
+        "displayName": "北欧青柠主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0424 134.56)",
+          "oklch(26% 0.0781 134.56)",
+          "oklch(38% 0.1189 134.56)",
+          "oklch(49% 0.1528 134.56)",
+          "oklch(61% 0.1698 134.56)",
+          "oklch(72% 0.1443 134.56)",
+          "oklch(84% 0.0917 134.56)",
+          "oklch(95% 0.0340 134.56)"
+        ]
+      },
+      "linear-primary": {
+        "role": "primary",
+        "displayName": "线性曜石主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0408 274.53)",
+          "oklch(26% 0.0751 274.53)",
+          "oklch(38% 0.1143 274.53)",
+          "oklch(49% 0.1470 274.53)",
+          "oklch(61% 0.1633 274.53)",
+          "oklch(72% 0.1388 274.53)",
+          "oklch(84% 0.0882 274.53)",
+          "oklch(95% 0.0327 274.53)"
+        ]
+      },
+      "linear-dark-primary": {
+        "role": "primary",
+        "displayName": "线性曜石暗色主操作",
+        "tonalRamp": [
+          "oklch(15% 0.0396 275.21)",
+          "oklch(26% 0.0729 275.21)",
+          "oklch(38% 0.1110 275.21)",
+          "oklch(49% 0.1427 275.21)",
+          "oklch(61% 0.1585 275.21)",
+          "oklch(72% 0.1347 275.21)",
+          "oklch(84% 0.0856 275.21)",
+          "oklch(95% 0.0317 275.21)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "展示数字",
+        "purpose": "重点金额"
+      },
+      "headline": {
+        "displayName": "页面标题",
+        "purpose": "页面层级"
+      },
+      "title": {
+        "displayName": "区块标题",
+        "purpose": "数据分组"
+      },
+      "body": {
+        "displayName": "正文",
+        "purpose": "日常阅读"
+      },
+      "label": {
+        "displayName": "标签",
+        "purpose": "状态与说明"
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-card",
+        "value": "0 0 0 1px var(--color-surface-border)",
+        "purpose": "card"
+      },
+      {
+        "name": "shadow-header-button",
+        "value": "inset 0 0 0 1px var(--color-surface-border)",
+        "purpose": "header-button"
+      },
+      {
+        "name": "shadow-float",
+        "value": "0 0 0 1px var(--color-border-subtle), 0 8px 24px var(--color-shadow-strong)",
+        "purpose": "float"
+      },
+      {
+        "name": "shadow-hero",
+        "value": "none",
+        "purpose": "hero"
+      }
+    ],
+    "motion": [
+      {
+        "name": "motion-none",
+        "value": "0ms",
+        "purpose": "none"
+      },
+      {
+        "name": "motion-press-in",
+        "value": "70ms",
+        "purpose": "press-in"
+      },
+      {
+        "name": "motion-press-out",
+        "value": "110ms",
+        "purpose": "press-out"
+      },
+      {
+        "name": "motion-feedback",
+        "value": "120ms",
+        "purpose": "feedback"
+      },
+      {
+        "name": "motion-segment",
+        "value": "180ms",
+        "purpose": "segment"
+      },
+      {
+        "name": "motion-content-in",
+        "value": "160ms",
+        "purpose": "content-in"
+      },
+      {
+        "name": "motion-content-out",
+        "value": "100ms",
+        "purpose": "content-out"
+      },
+      {
+        "name": "motion-collapse-in",
+        "value": "200ms",
+        "purpose": "collapse-in"
+      },
+      {
+        "name": "motion-collapse-out",
+        "value": "150ms",
+        "purpose": "collapse-out"
+      },
+      {
+        "name": "motion-route",
+        "value": "220ms",
+        "purpose": "route"
+      },
+      {
+        "name": "motion-sheet-in",
+        "value": "280ms",
+        "purpose": "sheet-in"
+      },
+      {
+        "name": "motion-sheet-out",
+        "value": "200ms",
+        "purpose": "sheet-out"
+      },
+      {
+        "name": "motion-dialog-in",
+        "value": "200ms",
+        "purpose": "dialog-in"
+      },
+      {
+        "name": "motion-dialog-out",
+        "value": "150ms",
+        "purpose": "dialog-out"
+      },
+      {
+        "name": "motion-data",
+        "value": "220ms",
+        "purpose": "data"
+      },
+      {
+        "name": "motion-highlight",
+        "value": "650ms",
+        "purpose": "highlight"
+      },
+      {
+        "name": "motion-busy-delay",
+        "value": "150ms",
+        "purpose": "busy-delay"
+      },
+      {
+        "name": "motion-busy-cycle",
+        "value": "900ms",
+        "purpose": "busy-cycle"
+      },
+      {
+        "name": "motion-shimmer-cycle",
+        "value": "1400ms",
+        "purpose": "shimmer-cycle"
+      },
+      {
+        "name": "motion-sweep-cycle",
+        "value": "1800ms",
+        "purpose": "sweep-cycle"
+      },
+      {
+        "name": "motion-reduced-fade",
+        "value": "70ms",
+        "purpose": "reduced-fade"
+      },
+      {
+        "name": "ease-enter",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "enter"
+      },
+      {
+        "name": "ease-exit",
+        "value": "cubic-bezier(0.4, 0, 1, 1)",
+        "purpose": "exit"
+      },
+      {
+        "name": "ease-move",
+        "value": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "purpose": "move"
+      },
+      {
+        "name": "ease-settle",
+        "value": "cubic-bezier(0.22, 0.8, 0.24, 1)",
+        "purpose": "settle"
+      },
+      {
+        "name": "ease-linear",
+        "value": "linear",
+        "purpose": "linear"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "desktop",
+        "value": "600px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "主操作",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "主操作，最小高度 52px。",
+      "html": "<button class=\"ds-primary\" aria-label=\"保存\">保存</button>",
+      "css": ".ds-primary{letter-spacing:-.013em;min-height:52px;padding:0 20px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-btn-primary-bg);color:var(--color-btn-primary-fg);font:700 16px \"Inter\", -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"HarmonyOS Sans\", \"Noto Sans SC\", sans-serif;transition:transform var(--motion-press-out) var(--ease-settle),background-color var(--motion-feedback) var(--ease-move)}.ds-primary:hover{background:var(--color-btn-primary-bg-hover);}.ds-primary:focus-visible{outline:2px solid var(--color-focus-ring);outline-offset:2px;box-shadow:0 0 0 2px var(--color-focus-gap)}.ds-primary:active{background:var(--color-btn-primary-bg-active);transform:scale(.97);transition-duration:var(--motion-press-in)}@media(prefers-reduced-motion:reduce){.ds-primary:active{transform:none}}"
+    },
+    {
+      "name": "次操作",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "次操作，最小高度 44px。",
+      "html": "<button class=\"ds-secondary\" aria-label=\"取消\">取消</button>",
+      "css": ".ds-secondary{min-height:44px;padding:0 18px;border:1px solid var(--color-border-subtle);border-radius:var(--radius-control);background:var(--color-btn-secondary-bg);color:var(--color-btn-secondary-fg);font:600 14px \"Inter\", -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"HarmonyOS Sans\", \"Noto Sans SC\", sans-serif;transition:transform var(--motion-press-out) var(--ease-settle),background-color var(--motion-feedback) var(--ease-move)}.ds-secondary:hover{background:var(--color-btn-secondary-bg-hover);color:var(--color-brand)}.ds-secondary:focus-visible{outline:2px solid var(--color-focus-ring);outline-offset:2px;box-shadow:0 0 0 2px var(--color-focus-gap)}.ds-secondary:active{transform:scale(.97);transition-duration:var(--motion-press-in)}@media(prefers-reduced-motion:reduce){.ds-secondary:active{transform:none}}"
+    },
+    {
+      "name": "危险操作",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "危险操作，最小高度 48px。",
+      "html": "<button class=\"ds-danger\" aria-label=\"删除\">删除</button>",
+      "css": ".ds-danger{min-height:48px;padding:0 20px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-btn-danger-bg);color:var(--color-btn-danger-fg);font:700 15px \"Inter\", -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"HarmonyOS Sans\", \"Noto Sans SC\", sans-serif;transition:transform var(--motion-press-out) var(--ease-settle),background-color var(--motion-feedback) var(--ease-move)}.ds-danger:hover{background:var(--color-btn-danger-bg-hover);}.ds-danger:focus-visible{outline:2px solid var(--color-focus-ring);outline-offset:2px;box-shadow:0 0 0 2px var(--color-focus-gap)}.ds-danger:active{background:var(--color-btn-danger-bg-active);transform:scale(.97);transition-duration:var(--motion-press-in)}@media(prefers-reduced-motion:reduce){.ds-danger:active{transform:none}}"
+    },
+    {
+      "name": "辅助操作",
+      "kind": "button",
+      "refersTo": "button-soft",
+      "description": "辅助操作，最小高度 44px。",
+      "html": "<button class=\"ds-soft\" aria-label=\"录入持仓\">录入持仓</button>",
+      "css": ".ds-soft{min-height:44px;padding:0 14px;border:1px solid var(--color-border-subtle);border-radius:var(--radius-control);background:var(--color-btn-soft-bg);color:var(--color-btn-soft-fg);font:600 14px \"Inter\", -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"HarmonyOS Sans\", \"Noto Sans SC\", sans-serif;transition:transform var(--motion-press-out) var(--ease-settle),background-color var(--motion-feedback) var(--ease-move)}.ds-soft:hover{background:var(--color-btn-soft-bg-hover);}.ds-soft:focus-visible{outline:2px solid var(--color-focus-ring);outline-offset:2px;box-shadow:0 0 0 2px var(--color-focus-gap)}.ds-soft:active{transform:scale(.97);transition-duration:var(--motion-press-in)}@media(prefers-reduced-motion:reduce){.ds-soft:active{transform:none}}"
+    },
+    {
+      "name": "确认操作",
+      "kind": "button",
+      "refersTo": "button-confirm",
+      "description": "确认操作，最小高度 48px。",
+      "html": "<button class=\"ds-confirm\" aria-label=\"确认\">确认</button>",
+      "css": ".ds-confirm{letter-spacing:-.013em;min-height:48px;padding:0 18px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-btn-primary-bg);color:var(--color-btn-primary-fg);font:600 16px \"Inter\", -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"HarmonyOS Sans\", \"Noto Sans SC\", sans-serif;transition:transform var(--motion-press-out) var(--ease-settle),background-color var(--motion-feedback) var(--ease-move)}.ds-confirm:hover{background:var(--color-btn-primary-bg-hover);}.ds-confirm:focus-visible{outline:2px solid var(--color-focus-ring);outline-offset:2px;box-shadow:0 0 0 2px var(--color-focus-gap)}.ds-confirm:active{background:var(--color-btn-primary-bg-active);transform:scale(.97);transition-duration:var(--motion-press-in)}@media(prefers-reduced-motion:reduce){.ds-confirm:active{transform:none}}"
+    },
+    {
+      "name": "图标操作",
+      "kind": "button",
+      "refersTo": "button-icon",
+      "description": "图标操作，最小高度 44px。",
+      "html": "<button class=\"ds-icon\" aria-label=\"添加\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M12 5v14M5 12h14\"/></svg></button>",
+      "css": ".ds-icon{width:44px;display:grid;place-items:center;min-height:44px;padding:0;border:1px solid var(--color-border-subtle);border-radius:var(--radius-control);background:var(--color-btn-secondary-bg);color:var(--color-btn-secondary-fg);font:600 14px \"Inter\", -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"HarmonyOS Sans\", \"Noto Sans SC\", sans-serif;transition:transform var(--motion-press-out) var(--ease-settle),background-color var(--motion-feedback) var(--ease-move)}.ds-icon:hover{background:var(--color-btn-soft-bg);color:var(--color-brand)}.ds-icon:focus-visible{outline:2px solid var(--color-focus-ring);outline-offset:2px;box-shadow:0 0 0 2px var(--color-focus-gap)}.ds-icon:active{transform:scale(.97);transition-duration:var(--motion-press-in)}@media(prefers-reduced-motion:reduce){.ds-icon:active{transform:none}}"
+    },
+    {
+      "name": "金额输入",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "右侧录入，整行显示焦点。",
+      "html": "<label class=\"ds-field\">金额<input inputmode=\"decimal\" value=\"120.00\"></label>",
+      "css": ".ds-field{box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px;min-height:50px;padding:11px var(--space-4);background:var(--color-bg-surface);color:var(--color-text-primary);border-bottom:1px solid var(--color-border-subtle);font-size:14px}.ds-field input{min-width:0;min-height:30px;padding:2px 0;border:0;background:transparent;color:inherit;text-align:right;font:500 1rem \"Inter\", -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"HarmonyOS Sans\", \"Noto Sans SC\", sans-serif;font-variant-numeric:tabular-nums}.ds-field:focus-within{background:color-mix(in srgb,var(--color-brand) 4%,var(--color-bg-surface))}.ds-field input:focus-visible{outline:none;box-shadow:none}"
+    },
+    {
+      "name": "状态标签",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "FIRE 分析中的状态标签示例。",
+      "html": "<span class=\"ds-badge\">本月</span>",
+      "css": " .ds-badge{\n  display: inline-block;\n  padding: 3px 8px;\n  border-radius: var(--radius-tag);\n  background: var(--badge-bg, var(--color-brand-soft));\n  color: var(--badge-fg, var(--color-brand));\n  font-size: var(--text-caption);\n  font-weight: 600;\n  white-space: nowrap;\n}"
+    },
+    {
+      "name": "FIRE 分析卡",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "FIRE 分析中的FIRE 分析卡示例。",
+      "html": "<section class=\"ds-card\">每月储蓄<strong>3,000.00</strong></section>",
+      "css": " .ds-card{\n  margin-top: 14px;\n  padding: var(--card-padding);\n  border-radius: var(--radius-card);\n  background: var(--color-bg-surface);\n  box-shadow: var(--shadow-card);\n  font-variant-numeric: tabular-nums;\n}.ds-card{color:var(--color-text-primary)}.ds-card strong{display:block;font-family:var(--font-numeric);font-size:var(--text-title3)}"
+    },
+    {
+      "name": "底部导航",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "五等分，中央为记一笔。示例在面板内静态定位。",
+      "html": "<nav class=\"ds-app-nav\" aria-label=\"主导航\">\n    <button class=\"ds-nav-item ds-active\" aria-current=\"page\">\n      <span class=\"ds-nav-icon-slot\" aria-hidden=\"true\">\n        <svg class=\"ds-nav-icon ds-nav-icon-outline\" viewBox=\"0 0 24 24\"><rect x=\"5\" y=\"3\" width=\"15\" height=\"18\" rx=\"2\" /><path d=\"M3 7h5M3 12h5M3 17h5M11 8h6M11 12h6\" /></svg>\n        <svg class=\"ds-nav-icon ds-nav-icon-filled\" viewBox=\"0 0 24 24\"><path d=\"M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z\" fill=\"currentColor\" /><path class=\"ds-knockout-line\" d=\"M7.5 8h9M7.5 12h9M7.5 16h5.5\" /></svg>\n      </span>\n      <span>账单</span>\n    </button>\n    <button class=\"ds-nav-item\">\n      <span class=\"ds-nav-icon-slot\" aria-hidden=\"true\">\n        <svg class=\"ds-nav-icon ds-nav-icon-outline\" viewBox=\"0 0 24 24\"><path d=\"m3 10 9-7 9 7v10H3Z\" /><path d=\"M9 20v-7h6v7\" /></svg>\n        <svg class=\"ds-nav-icon ds-nav-icon-filled\" viewBox=\"0 0 24 24\"><path d=\"M12 3 2.5 10.5V21h7v-6h5v6h7V10.5Z\" fill=\"currentColor\" /><path class=\"ds-knockout\" d=\"M10 15h4v6h-4z\" /></svg>\n      </span>\n      <span>总览</span>\n    </button>\n    <button class=\"ds-nav-add\" aria-label=\"记一笔\">\n      <svg width=\"26\" height=\"26\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M12 5v14M5 12h14\"/></svg>\n    </button>\n    <button class=\"ds-nav-item\">\n      <span class=\"ds-nav-icon-slot\" aria-hidden=\"true\">\n        <svg class=\"ds-nav-icon ds-nav-icon-outline\" viewBox=\"0 0 24 24\"><path d=\"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5Z\" /></svg>\n        <svg class=\"ds-nav-icon ds-nav-icon-filled\" viewBox=\"0 0 24 24\"><path d=\"M12 2.6c.45 2.4 1.9 4.7 3.85 6.3C17.8 10.45 19 12.45 19 15a7 7 0 1 1-14 0c0-1.25.45-2.45 1.15-3.2.55 1.55 1.55 2.45 2.65 2.45 1.25 0 2.15-1 2.15-2.3 0-1.35-.45-2-.95-3-.95-1.95-.2-3.9 2-6.35Z\" fill=\"currentColor\" /><path class=\"ds-knockout\" d=\"M12.2 12.4c1.3 1.2 2 2.4 2 3.8a2.2 2.2 0 1 1-4.4 0c0-.9.4-1.7 1.1-2.4.25.65.65.95 1.05.95.45 0 .65-.55.25-2.35Z\" /></svg>\n      </span>\n      <span>FIRE</span>\n    </button>\n    <button class=\"ds-nav-item\">\n      <span class=\"ds-nav-icon-slot\" aria-hidden=\"true\">\n        <svg class=\"ds-nav-icon ds-nav-icon-outline\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"8\" r=\"4\" /><path d=\"M4 21v-2a8 8 0 0 1 16 0v2\" /></svg>\n        <svg class=\"ds-nav-icon ds-nav-icon-filled\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"8\" r=\"4.25\" fill=\"currentColor\" /><path d=\"M4 21v-1.6a8 8 0 0 1 16 0V21Z\" fill=\"currentColor\" /></svg>\n      </span>\n      <span>我的</span>\n    </button>\n  </nav>",
+      "css": ".ds-app-nav button{border:0;background:transparent;padding:0}.ds-app-nav .ds-nav-add{background:var(--color-btn-primary-bg)}.ds-app-nav button:focus-visible{outline:2px solid var(--color-focus-ring);outline-offset:2px;box-shadow:0 0 0 2px var(--color-focus-gap)}\n.ds-app-nav {\n  position: relative;\n  bottom: 0;\n  left: 50%;\n  z-index: 20;\n  display: grid;\n  grid-template-columns: repeat(5, minmax(0, 1fr));\n  align-items: center;\n  box-sizing: border-box;\n  width: min(100%, 430px);\n  min-height: calc(var(--nav-height) + env(safe-area-inset-bottom));\n  padding-bottom: env(safe-area-inset-bottom);\n  transform: translateX(-50%);\n  border-top: 1px solid var(--color-border-subtle);\n  background: var(--color-bg-surface);\n}\n\n.ds-nav-item:focus-visible,\n.ds-nav-add:focus-visible {\n  outline-offset: -2px;\n}\n\n.ds-nav-item {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n  min-height: 48px;\n  padding: 0;\n  border-radius: var(--radius-control);\n  color: var(--color-text-secondary);\n  font-size: 0.6875rem;\n  font-weight: 500;\n  text-decoration: none;\n  transition:\n    color var(--motion-feedback) var(--ease-move),\n    transform var(--motion-press-out) var(--ease-settle);\n}\n\n.ds-nav-item:active {\n  transform: scale(0.96);\n  transition-duration: var(--motion-press-in);\n}\n\n.ds-nav-icon-slot {\n  position: relative;\n  display: grid;\n  place-items: center;\n  width: 23px;\n  height: 23px;\n}\n\n.ds-nav-icon {\n  grid-area: 1 / 1;\n  width: 23px;\n  height: 23px;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 1.7;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n  transition: opacity var(--motion-feedback) var(--ease-move);\n}\n\n.ds-nav-icon-filled {\n  opacity: 0;\n  stroke: none;\n}\n\n.ds-nav-icon-filled .ds-knockout {\n  fill: var(--color-bg-surface);\n}\n\n.ds-nav-icon-filled .ds-knockout-line {\n  fill: none;\n  stroke: var(--color-bg-surface);\n  stroke-width: 2;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n\n@media (hover: hover) and (pointer: fine) {\n  .ds-nav-item:hover {\n    color: var(--color-brand);\n  }\n}\n\n.ds-nav-item.ds-active {\n  color: var(--color-brand);\n  font-weight: 600;\n}\n\n.ds-nav-item.ds-active .ds-nav-icon-outline {\n  opacity: 0;\n}\n\n.ds-nav-item.ds-active .ds-nav-icon-filled {\n  opacity: 1;\n}\n\n.ds-nav-add {\n  display: grid;\n  place-items: center;\n  justify-self: center;\n  width: 44px;\n  height: 44px;\n  border-radius: var(--radius-control);\n  background: var(--color-btn-primary-bg);\n  color: var(--color-btn-primary-fg);\n  transition: background-color var(--motion-feedback) var(--ease-move);\n}\n\n.ds-nav-add svg {\n  width: 26px;\n  height: 26px;\n}\n\n@media (hover: hover) and (pointer: fine) {\n  .ds-nav-add:hover {\n    background: var(--color-btn-primary-bg-hover);\n  }\n}\n\n.ds-nav-add:active {\n  background: var(--color-btn-primary-bg-active);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .ds-nav-item {\n    transition: color var(--motion-reduced-fade) var(--ease-linear);\n  }\n\n  .ds-nav-item:active {\n    transform: none;\n  }\n\n  .ds-nav-icon {\n    transition-duration: var(--motion-reduced-fade);\n  }\n}\n"
+    }
+  ],
+  "narrative": {
+    "northStar": "个人财务仪表盘",
+    "overview": "LifeUp 的界面专业、精确、直接。用户沿着对齐的数列比较金额，通过相邻的日期、单位和正负号判断变化。紧凑的行距让同类数据留在同一视野内，避免过多留白。\n\n按钮、卡片和输入框精细克制，弱化容器，突出数字。页面、卡片和浮层以明度差引导视线。主要操作的位置保持稳定，按下、保存和失败都在动作发生处给出反馈。",
+    "keyCharacteristics": [
+      "金额对齐，方向明确",
+      "相邻数据便于比较，常用操作便于触达",
+      "六套主题共享信息层级和交互语义"
+    ],
+    "rules": [
+      {
+        "name": "盈亏方向",
+        "body": "盈利用玫红并带正号，亏损用翡翠绿并带负号。日常收支与操作结果各用自己的语义色。",
+        "section": "colors"
+      },
+      {
+        "name": "数字对齐",
+        "body": "金额和百分比启用等宽数字，列表中同列数值靠右对齐。窄屏先缩放主金额，保留符号与单位。",
+        "section": "typography"
+      },
+      {
+        "name": "明度分层",
+        "body": "先用明度区分页面、卡片和浮层。只有需要表达悬浮关系时才增加柔和投影。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** 用主题变量设置主操作、图表和选中态，分别核对亮暗外观。",
+      "**Do** 隐藏金额时同步处理图表提示、读屏文本和可推断资产范围的勋章等级。",
+      "**Do** 让用户比较数字时能同时看到所属周期和单位。"
+    ],
+    "donts": [
+      "**Don't** 用盈亏色铺满卡片，或借用它表达确认与取消。",
+      "**Don't** 给普通卡片叠加光晕、毛玻璃或重投影。",
+      "**Don't** 为增加留白拆散相互比较的数据，或把核心金额字重降到 400。"
+    ]
+  }
+}
