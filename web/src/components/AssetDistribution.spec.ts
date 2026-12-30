@@ -169,3 +169,93 @@ test('long card balances use an explicit unit with full precision in the accessi
   expect(card.html()).not.toContain('万')
   view.unmount()
 })
+
+test('home cards prefix period on the same line, avoid duplicate 新增 labels, and fix provident labels to monthly', async () => {
+  const view = mount(AssetDistribution, {
+    props: {
+      cards: true,
+      changeScope: 'day',
+      comparable: true,
+      overview: {
+        ...overview,
+        fund: { isConfigured: true, amount: 1000, note: '持有 1 只', notHeld: false },
+        month: {
+          income: 5000,
+          expense: 1000,
+          surplus: 4000,
+          hasRecords: true,
+          providentDeposit: 1600,
+          providentWithdrawal: 500
+        }
+      },
+      changes: [
+        { assetType: 'cash', change: 300, baselineAmount: 1700, isNew: false },
+        { assetType: 'fund', change: null, isNew: true },
+        { assetType: 'gold', change: -20, baselineAmount: 520, isNew: false }
+      ]
+    },
+    global: { stubs }
+  })
+
+  const notes = (key: string) => view.get(`.card-${key}`).findAll('.card-note > span').map((node) => node.text())
+  expect(notes('cash')).toEqual(['当日 +300.00', '+17.65%'])
+  expect(notes('fund')).toEqual(['当日新增', '—'])
+  expect(notes('gold')).toEqual(['当日 −20.00', '−3.85%'])
+  expect(notes('providentFund')).toEqual(['本月缴存 1,600', '本月提取 500'])
+
+  await view.setProps({ changeScope: 'month' })
+  expect(notes('cash')).toEqual(['本月 +300.00', '+17.65%'])
+  expect(notes('fund')).toEqual(['本月新增', '—'])
+  expect(notes('providentFund')).toEqual(['本月缴存 1,600', '本月提取 500'])
+
+  await view.setProps({ amountsMasked: true })
+  expect(notes('cash')).toEqual(['本月 ••••', '••••'])
+  expect(notes('providentFund')).toEqual(['本月缴存 ••••', '本月提取 ••••'])
+  view.unmount()
+})
+
+test('home cards split period labels from extreme numeric values so amounts can wrap without clipping', () => {
+  const view = mount(AssetDistribution, {
+    props: {
+      cards: true,
+      changeScope: 'day',
+      comparable: true,
+      overview: {
+        ...overview,
+        fund: { isConfigured: true, amount: 12520100, note: '持有 5 只', notHeld: false },
+        stock: { isConfigured: false, amount: null, note: '尚未录入', notHeld: false },
+        month: {
+          income: 120000,
+          expense: 36000,
+          surplus: 84000,
+          hasRecords: true,
+          providentDeposit: 1234567,
+          providentWithdrawal: 987654
+        }
+      },
+      changes: [
+        { assetType: 'fund', change: -9876543.21, baselineAmount: 0.01, isNew: false },
+        { assetType: 'gold', change: null, isNew: true }
+      ]
+    },
+    global: { stubs }
+  })
+
+  const fundPair = view.get('.card-fund .card-note-pair')
+  expect(fundPair.get('.card-note-label').text()).toBe('当日')
+  expect(fundPair.get('.card-note-value').text()).toBe('−9,876,543.21')
+  expect(view.get('.card-fund .card-note-percent').text()).toBe('−98765432100.00%')
+
+  const providentPairs = view.findAll('.card-providentFund .card-note-pair')
+  expect(providentPairs.map(pair => [pair.get('.card-note-label').text(), pair.get('.card-note-value').text()]))
+    .toEqual([['本月缴存', '1,234,567'], ['本月提取', '987,654']])
+
+  expect(view.get('.card-gold .card-note-line').text()).toBe('当日新增')
+  expect(view.find('.card-gold .card-note-pair').exists()).toBe(false)
+
+  expect(view.get('.card-fund .card-footer').classes()).toContain('card-footer--configured')
+  expect(view.get('.card-fund .card-link').classes()).toContain('card-link--configured')
+  expect(view.get('.card-stock .card-footer').classes()).not.toContain('card-footer--configured')
+  expect(view.get('.card-stock .card-link').classes()).not.toContain('card-link--configured')
+  view.unmount()
+})

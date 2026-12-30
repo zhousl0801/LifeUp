@@ -115,6 +115,7 @@ const barSegments = computed(() => rows.value
   .filter((row) => row.configured && !row.notHeld && row.amount !== null && row.amount > 0)
   .map((row) => ({ key: row.key, width: row.percent ?? 0 })))
 
+const changePeriodLabel = computed(() => props.changeScope === 'day' ? '当日' : '本月')
 const changePrefix = computed(() => props.changeScope === 'day' ? '较昨日' : '较上月')
 const wholeYuan = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 
@@ -149,6 +150,11 @@ function cardAmountLabel(row: DistributionRow): string {
   const useYi = Math.abs(row.amount) >= 100_000_000
   const value = new Decimal(row.amount).div(useYi ? 100_000_000 : 10_000).toDecimalPlaces(2)
   return `约¥${value}${useYi ? '亿' : '万'}`
+}
+
+function cardChangeValue(row: DistributionRow): string {
+  const amount = props.comparable === false ? null : row.change?.change
+  return maskedValue(amount, formatSignedMoney)
 }
 
 function changeLabel(row: DistributionRow, showPeriod = true): string {
@@ -211,25 +217,33 @@ function changeTone(row: DistributionRow): string {
             </div>
           </div>
           <strong class="card-balance">{{ cardAmountLabel(row) }}</strong>
-          <div class="card-footer">
+          <div class="card-footer" :class="{ 'card-footer--configured': row.configured && !row.notHeld }">
             <div
               v-if="row.configured && !row.notHeld"
               class="card-note"
               role="group"
-              :aria-label="row.key === 'providentFund' ? '本月公积金缴存和提取' : changePrefix"
+              :aria-label="row.key === 'providentFund' ? '本月公积金缴存和提取' : `${changePeriodLabel}变化`"
             >
               <template v-if="row.key === 'providentFund'">
-                <span>缴存 {{ maskedValue(overview.month.providentDeposit, wholeYuan.format) }}</span>
-                <span>提取 {{ maskedValue(overview.month.providentWithdrawal, wholeYuan.format) }}</span>
+                <span class="card-note-pair">
+                  <span class="card-note-label">本月缴存</span>{{ ' ' }}<span class="card-note-value">{{ maskedValue(overview.month.providentDeposit, wholeYuan.format) }}</span>
+                </span>
+                <span class="card-note-pair">
+                  <span class="card-note-label">本月提取</span>{{ ' ' }}<span class="card-note-value">{{ maskedValue(overview.month.providentWithdrawal, wholeYuan.format) }}</span>
+                </span>
               </template>
               <template v-else>
-                <span>{{ changeLabel(row, false) }}</span>
-                <span>{{ changePercentLabel(row) }}</span>
+                <span v-if="row.change?.isNew" class="card-note-line">{{ changePeriodLabel }}新增</span>
+                <span v-else class="card-note-pair">
+                  <span class="card-note-label">{{ changePeriodLabel }}</span>{{ ' ' }}<span class="card-note-value">{{ cardChangeValue(row) }}</span>
+                </span>
+                <span class="card-note-percent">{{ changePercentLabel(row) }}</span>
               </template>
             </div>
             <RouterLink
               :to="row.to"
               class="card-link"
+              :class="{ 'card-link--configured': row.configured && !row.notHeld }"
               :aria-label="row.configured ? `查看${row.label}详情，${amountLabel(row, amountsMasked)}` : `录入${row.label}`"
             >
               <span :class="{ 'sr-only': row.configured }">{{ row.configured ? '详情' : '录入' }}</span> <AppIcon name="chevron" />
@@ -372,6 +386,8 @@ function changeTone(row: DistributionRow): string {
 .card-gold { --card-accent: var(--color-asset-accent-gold); }
 
 .card-content {
+  --card-pad-x: 13px;
+  --card-pad-bottom: 10px;
   position: relative;
   container-type: inline-size;
   display: grid;
@@ -379,11 +395,12 @@ function changeTone(row: DistributionRow): string {
   gap: 5px;
   box-sizing: border-box;
   height: 100%;
-  padding: 13px 13px 10px;
+  padding: 13px var(--card-pad-x) var(--card-pad-bottom);
 }
 
 .distribution-card:first-child .card-content {
-  padding: 14px 16px 10px;
+  --card-pad-x: 16px;
+  padding: 14px var(--card-pad-x) var(--card-pad-bottom);
 }
 
 .card-heading,
@@ -446,23 +463,52 @@ function changeTone(row: DistributionRow): string {
 }
 
 .card-footer {
+  display: flex;
   align-items: flex-end;
   min-height: 32px;
+}
+
+.card-footer--configured {
+  gap: 0;
 }
 
 .card-note {
   display: grid;
   gap: 2px;
+  flex: 1;
   min-width: 0;
   color: var(--color-asset-card-note);
   font-size: .75rem;
+  font-variant-numeric: tabular-nums;
   line-height: 1.3;
 }
 
-.card-note > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.card-note-line,
+.card-note-percent {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card-note-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.25em;
+  min-width: 0;
+}
+
+.card-note-label {
+  flex-shrink: 0;
   white-space: nowrap;
+}
+
+.card-note-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card-note > :last-child {
+  padding-inline-end: 13px;
 }
 
 .card-link {
@@ -479,6 +525,25 @@ function changeTone(row: DistributionRow): string {
   transition: opacity var(--motion-fast) ease;
 }
 
+.card-link .app-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.card-link--configured {
+  position: static;
+  min-height: 0;
+  margin-inline-start: 0;
+}
+
+.card-link--configured .app-icon {
+  position: absolute;
+  inset-inline-end: calc(var(--card-pad-x) - 2px);
+  inset-block-end: calc(var(--card-pad-bottom) + 2px);
+  width: 12px;
+  height: 12px;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .card-link:hover {
     text-decoration: underline;
@@ -490,15 +555,24 @@ function changeTone(row: DistributionRow): string {
   opacity: .7;
 }
 
-.card-link .app-icon {
-  width: 14px;
-  height: 14px;
-}
-
 .card-link::after {
   position: absolute;
   inset: 0;
   content: '';
+}
+
+@media (max-width: 360px) {
+  .distribution-card:not(:first-child) .card-content {
+    --card-pad-x: 9px;
+    padding: 12px var(--card-pad-x) var(--card-pad-bottom);
+  }
+}
+
+@supports selector(:has(*)) {
+  .card-link:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
 }
 
 .distribution-card:has(.card-link:focus-visible) {

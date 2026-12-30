@@ -16,6 +16,7 @@ import BadgeSeal from '../components/BadgeSeal.vue'
 import HomeBadgeSheet from '../components/HomeBadgeSheet.vue'
 import MonthlyReviewSheet from '../components/MonthlyReviewSheet.vue'
 import QuoteRefreshButton from '../components/QuoteRefreshButton.vue'
+import AppIcon from '../components/AppIcon.vue'
 import AppNav from '../components/AppNav.vue'
 import AmountVisibilityButton from '../components/AmountVisibilityButton.vue'
 import MoneyAmount from '../components/MoneyAmount.vue'
@@ -36,9 +37,9 @@ import type { AssetTrend, AssetTrendPoint, TrendRange } from '../types/trend'
 defineOptions({ name: 'HomeView' })
 
 const rangeOptions: { value: TrendRange; label: string }[] = [
-  { value: 'week', label: '7日' },
-  { value: 'month', label: '1月' },
-  { value: 'quarter', label: '3月' },
+  { value: 'week', label: '近7天' },
+  { value: 'month', label: '近1个月' },
+  { value: 'quarter', label: '近3个月' },
   { value: 'all', label: '全部' }
 ]
 
@@ -167,7 +168,10 @@ const activeChangeError = computed(() =>
   changeScope.value === 'day' ? dayChangeError.value : monthChangeError.value)
 const activeChangeLoading = computed(() =>
   changeScope.value === 'day' ? dayChangeLoading.value : monthChangeLoading.value)
-const changeSheetTitle = computed(() => changeScope.value === 'day' ? '当日变化构成' : '本月变化构成')
+const changeScopeLabel = computed(() => changeScope.value === 'day' ? '当日' : '本月')
+const changeSheetTitle = computed(() => `${changeScopeLabel.value}变化构成`)
+const unavailableChangeLabel = computed(() =>
+  activeChangeError.value && !activeChangeCompatible.value ? '暂时无法读取' : '暂时算不出来')
 const priorFundDisclosure = computed(() => {
   if (!activeChangeCompatible.value || changeScope.value !== 'day') return null
 
@@ -213,6 +217,19 @@ const changePercent = computed(() => {
   }
 
   return calculatePercent(displayedChange.value, change.comparableBase)
+})
+const heroChangeAriaLabel = computed(() => {
+  const scopeLabel = changeScopeLabel.value
+  if (displayedChange.value === null) {
+    return `${scopeLabel}变化${unavailableChangeLabel.value}，点击查看原因`
+  }
+
+  if (amountsMasked.value) {
+    return `查看${scopeLabel}变化明细`
+  }
+
+  const percentText = changePercent.value !== null ? `，${percentLabel(changePercent.value)}` : ''
+  return `${scopeLabel}变化 ${formatSignedMoney(displayedChange.value)}${percentText}，点击查看明细`
 })
 
 function daysBetween(from: string, to: string): number {
@@ -567,17 +584,20 @@ onBeforeUnmount(() => {
               v-if="displayedChange !== null"
               type="button"
               class="hero-change"
+              :aria-label="heroChangeAriaLabel"
               :aria-expanded="changeSheetOpen"
               @click="openChangeSheet"
             >
-              <span v-if="!amountsMasked" class="change-arrow" aria-hidden="true" :class="amountTone(displayedChange)">{{ displayedChange > 0 ? '▲' : displayedChange < 0 ? '▼' : '—' }}</span>
-              <b :class="amountsMasked ? '' : amountTone(displayedChange)">
-                {{ amountsMasked ? '••••' : formatSignedMoney(displayedChange) }}
-              </b>
-              <span v-if="changePercent !== null && !amountsMasked" class="change-percent" :class="amountTone(changePercent)">
-                {{ percentLabel(changePercent) }}
+              <span v-if="amountsMasked" class="change-masked-label">变化明细</span>
+              <span v-else class="change-figures">
+                <b class="change-amount" :class="amountTone(displayedChange)">
+                  {{ formatSignedMoney(displayedChange) }}
+                </b>
+                <span v-if="changePercent !== null" class="change-percent">
+                  {{ percentLabel(changePercent) }}
+                </span>
               </span>
-              <span class="info-mark">ⓘ</span>
+              <AppIcon class="change-chevron" name="chevron" />
             </button>
             <span
               v-else-if="activeChangeLoading && !activeChangeCompatible"
@@ -588,12 +608,15 @@ onBeforeUnmount(() => {
               v-else
               type="button"
               class="hero-change muted"
+              :aria-label="heroChangeAriaLabel"
               :aria-expanded="changeSheetOpen"
               @click="openChangeSheet"
             >
-              <span>{{ changeScope === 'day' ? '当日变化' : '本月变化' }}</span>
-              <b>暂时算不出来</b>
-              <span class="info-mark">ⓘ</span>
+              <span class="change-figures">
+                <span>{{ changeScopeLabel }}变化</span>
+                <b>{{ unavailableChangeLabel }}</b>
+              </span>
+              <AppIcon class="change-chevron" name="chevron" />
             </button>
             <div ref="scopeTrack" class="change-scope" :class="{ 'has-pill': scopePillReady }" role="group" aria-label="资产变化范围">
               <span
@@ -686,26 +709,34 @@ onBeforeUnmount(() => {
     <HomeSkeleton v-if="showSkeleton" section="cards" :paused="skeletonPaused" />
     <template v-else-if="overview">
       <section class="month-flow" aria-label="本月收支">
-        <RouterLink to="/ledger" class="month-flow-values" aria-label="查看账单">
-          <div>
-            <span class="metric-label"><i class="metric-dot income" />本月收入</span>
-            <b class="metric-value"><MoneyAmount :value="overview.month.income" :masked="amountsMasked" /></b>
+        <RouterLink to="/ledger" class="month-flow-link">
+          <div class="month-flow-values">
+            <div>
+              <span class="metric-label"><i class="metric-dot income" />本月收入</span>
+              <b class="metric-value"><MoneyAmount :value="overview.month.income" :masked="amountsMasked" /></b>
+            </div>
+            <div>
+              <span class="metric-label"><i class="metric-dot expense" />本月支出</span>
+              <b class="metric-value"><MoneyAmount :value="overview.month.expense" :masked="amountsMasked" /></b>
+            </div>
           </div>
-          <div>
-            <span class="metric-label"><i class="metric-dot expense" />本月支出</span>
-            <b class="metric-value"><MoneyAmount :value="overview.month.expense" :masked="amountsMasked" /></b>
+          <div class="month-flow-track" :data-dominant="amountsMasked ? undefined : monthFlow.dominant" aria-hidden="true">
+            <template v-if="!amountsMasked">
+              <span class="month-flow-segment income" :style="{ width: monthFlow.incomeWidth }" />
+              <span class="month-flow-segment expense" :style="{ width: monthFlow.expenseWidth }" />
+            </template>
+          </div>
+          <div class="month-surplus">
+            <span class="month-surplus-main">
+              <span>本月结余</span>
+              <b><MoneyAmount :value="overview.month.surplus" :masked="amountsMasked" signed /></b>
+            </span>
+            <span class="month-bill-entry">
+              <span>账单</span>
+              <AppIcon class="month-bill-chevron" name="chevron" />
+            </span>
           </div>
         </RouterLink>
-        <div class="month-flow-track" :data-dominant="amountsMasked ? undefined : monthFlow.dominant" aria-hidden="true">
-          <template v-if="!amountsMasked">
-            <span class="month-flow-segment income" :style="{ width: monthFlow.incomeWidth }" />
-            <span class="month-flow-segment expense" :style="{ width: monthFlow.expenseWidth }" />
-          </template>
-        </div>
-        <p class="month-surplus">
-          <span>本月结余</span>
-          <b><MoneyAmount :value="overview.month.surplus" :masked="amountsMasked" signed /></b>
-        </p>
         <p v-if="!overview.month.hasRecords" class="month-empty">
           本月还没有收支记录。<RouterLink class="text-btn" :to="{ name: 'entry' }">去记一笔 ›</RouterLink>
         </p>
@@ -1037,24 +1068,28 @@ onBeforeUnmount(() => {
 .hero-change-row {
   display: flex;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .hero-change {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
   min-height: var(--touch-target);
-  padding: 0;
+  margin-inline-start: -4px;
+  padding: 2px 4px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-hero-text-secondary);
   font-size: var(--text-footnote);
   line-height: 1.4;
+  text-align: left;
   transition:
     background-color var(--motion-feedback) var(--ease-move),
     transform var(--motion-press-out) var(--ease-settle);
@@ -1071,10 +1106,32 @@ onBeforeUnmount(() => {
   transition-duration: var(--motion-press-in);
 }
 
+.change-figures {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 5px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.change-masked-label {
+  color: var(--color-hero-text-secondary);
+  font-size: var(--text-footnote);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .hero-change b {
   color: var(--color-hero-text);
+  font-family: var(--font-numeric);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.change-amount {
+  font-size: var(--text-footnote);
+  white-space: nowrap;
 }
 
 .hero-change.muted b {
@@ -1082,20 +1139,28 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-.change-arrow {
-  font-size: 0.625rem;
+.change-percent {
+  color: var(--color-hero-text-secondary);
+  font-family: var(--font-numeric);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.change-percent {
-  font-variant-numeric: tabular-nums;
+.change-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--color-hero-text-muted);
 }
 
 .change-scope {
   position: relative;
   display: inline-grid;
+  flex-shrink: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
-  padding: 3px;
+  padding: 3px 0;
   border-radius: var(--radius-control);
   background: transparent;
 }
@@ -1264,13 +1329,14 @@ onBeforeUnmount(() => {
   position: relative;
   z-index: 1;
   min-height: var(--touch-target);
-  padding: 0 6px;
+  padding: 0 4px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-hero-text-secondary);
   font-size: var(--text-caption);
   font-weight: 600;
+  white-space: nowrap;
   transition: color var(--motion-feedback) var(--ease-move);
 }
 
@@ -1298,10 +1364,21 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border-subtle);
 }
 
+.month-flow-link {
+  display: block;
+  border-radius: var(--radius-control);
+  color: inherit;
+  text-decoration: none;
+  transition: opacity var(--motion-press-out) var(--ease-settle);
+}
+
+.month-flow-link:active {
+  opacity: 0.78;
+  transition-duration: var(--motion-press-in);
+}
+
 .month-flow-values {
   display: grid;
-  text-decoration: none;
-  color: inherit;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
@@ -1393,23 +1470,53 @@ onBeforeUnmount(() => {
   .hero-change:active {
     transform: none;
   }
+
+  .month-flow-link {
+    transition: none;
+  }
 }
 
 .month-surplus {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-footnote);
 }
 
+.month-surplus-main {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
 .month-surplus b {
   color: var(--color-text-primary);
+  font-family: var(--font-numeric);
   font-size: 1rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.month-bill-entry {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 1px;
+  color: var(--color-text-link);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.month-bill-chevron {
+  width: 14px;
+  height: 14px;
 }
 
 .month-empty {
@@ -1422,7 +1529,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--color-brand);
+  color: var(--color-text-link);
   font-size: var(--text-footnote);
   font-weight: 600;
   text-decoration: none;

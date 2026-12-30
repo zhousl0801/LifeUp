@@ -236,7 +236,7 @@ test('draws the daily asset totals once seven days are recorded', async () => {
   await flushPromises()
 
   expect(mocks.trend).toHaveBeenCalledWith('week')
-  expect(view.find('.range-button.active').text()).toBe('7日')
+  expect(view.find('.range-button.active').text()).toBe('近7天')
   expect(view.find('.chart-stub').exists()).toBe(true)
   expect(view.get('.chart-readout').text()).toContain('¥••••')
   expect(view.get('.hero-value').text()).toBe('¥••••')
@@ -308,9 +308,13 @@ test('defaults to today change and switches to month change', async () => {
   await flushPromises()
 
   expect(view.find('.change-scope button.active').text()).toBe('当日')
-  expect(view.get('.hero-change').text()).toContain('••••')
+  expect(view.get('.hero-change').text()).toBe('变化明细')
+  expect(view.get('.hero-change').attributes('aria-label')).toBe('查看当日变化明细')
+  expect(view.get('.hero-change').text()).not.toContain('••••')
   expect(view.get('.hero-change').text()).not.toContain('+1,000.00')
   expect(view.get('.hero-change').text()).not.toContain('+5.00%')
+  expect(view.find('.change-arrow').exists()).toBe(false)
+  expect(view.find('.info-mark').exists()).toBe(false)
   await view.get('.hero-change').trigger('click')
   document.body.querySelector<HTMLButtonElement>('.all-entry')!.click()
   await flushPromises()
@@ -320,12 +324,14 @@ test('defaults to today change and switches to month change', async () => {
   await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
   expect(view.find('.hero-change').text()).toContain('+1,000.00')
   expect(view.find('.hero-change').text()).toContain('+5.00%')
+  expect(view.get('.hero-change').attributes('aria-label')).toBe('当日变化 +1,000.00，+5.00%，点击查看明细')
 
   await view.findAll('.change-scope button').find((button) => button.text() === '本月')!.trigger('click')
 
   expect(view.find('.change-scope button.active').text()).toBe('本月')
   expect(view.find('.hero-change').text()).toContain('+2,000.00')
   expect(view.find('.hero-change').text()).toContain('+5.00%')
+  expect(view.get('.hero-change').attributes('aria-label')).toBe('本月变化 +2,000.00，+5.00%，点击查看明细')
   view.unmount()
 })
 
@@ -516,7 +522,7 @@ test('startup follow-up error still reloads home for completed business changes 
   }
 })
 
-test('negative comparable changes show a downward arrow', async () => {
+test('negative comparable changes omit directional arrows and keep the dynamic aria label', async () => {
   const start = shift(today, -30)
   mocks.ledger.mockResolvedValue(overview(start))
   mocks.trend.mockResolvedValue(trend(start))
@@ -524,8 +530,13 @@ test('negative comparable changes show a downward arrow', async () => {
   const view = mount(HomeView, { global: { plugins: [createPinia()] } })
   await flushPromises()
   expect(view.find('.change-arrow').exists()).toBe(false)
+  expect(view.find('.info-mark').exists()).toBe(false)
+  expect(view.get('.hero-change').attributes('aria-label')).toBe('查看当日变化明细')
   await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
-  expect(view.get('.change-arrow').text()).toBe('▼')
+  expect(view.find('.change-arrow').exists()).toBe(false)
+  expect(view.find('.info-mark').exists()).toBe(false)
+  expect(view.get('.hero-change .change-amount').text()).toBe('−100.00')
+  expect(view.get('.hero-change').attributes('aria-label')).toBe('当日变化 −100.00，-10.00%，点击查看明细')
   view.unmount()
 })
 
@@ -651,7 +662,7 @@ test('does not add the fund profit twice when the NAV date matches the daily cha
     await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
     expect(view.get('.hero-change b').text()).toBe('−20.00')
     expect(view.find('.hero-change-context').exists()).toBe(false)
-    expect(view.get('.card-fund').findAll('.card-note > span').map(note => note.text())).toEqual(['−20.00', '−1.96%'])
+    expect(view.get('.card-fund').findAll('.card-note > span').map(note => note.text())).toEqual(['当日 −20.00', '−1.96%'])
   } finally {
     view.unmount()
   }
@@ -697,14 +708,14 @@ test('carries over the latest disclosed fund profit and rate to the fund card be
     const fundNotes = () => view.get('.card-fund').findAll('.card-note > span').map(note => note.text())
 
     // Masked by default
-    expect(fundNotes()).toEqual(['••••', '••••'])
+    expect(fundNotes()).toEqual(['当日 ••••', '••••'])
 
     await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
-    expect(fundNotes()).toEqual(['−9,198.06', '−3.26%'])
+    expect(fundNotes()).toEqual(['当日 −9,198.06', '−3.26%'])
 
     // Switching to monthly scope uses monthly asset change without adding prior daily disclosure
     await view.findAll('.change-scope button').find(button => button.text() === '本月')!.trigger('click')
-    expect(fundNotes()).toEqual(['+12,000.00', '+4.59%'])
+    expect(fundNotes()).toEqual(['本月 +12,000.00', '+4.59%'])
   } finally {
     view.unmount()
   }
@@ -743,24 +754,25 @@ test('shows asset changes by selected period and masks all card figures with the
     view.get(`.card-${key}`).findAll('.card-note > span').map(note => note.text())
   const hiddenValues = /9,800\.00|3,268\.50|6,531\.50|1,800\.00|319\.54|3\.20%|5,441|1,200/
   expect(view.text()).not.toMatch(hiddenValues)
-  expect(cardNotes('cash')).toEqual(['••••', '••••'])
-  expect(cardNotes('providentFund')).toEqual(['缴存 ••••', '提取 ••••'])
+  expect(cardNotes('cash')).toEqual(['当日 ••••', '••••'])
+  expect(cardNotes('providentFund')).toEqual(['本月缴存 ••••', '本月提取 ••••'])
   expect(view.find('.month-flow-segment').exists()).toBe(false)
   await view.get('.hero-amount button[aria-label="显示所有页面金额"]').trigger('click')
   expect(view.get('.month-flow').text()).toContain('¥9,800.00')
   expect(view.get('.month-flow').text()).toContain('¥3,268.50')
   expect(view.get('.month-surplus').text()).toContain('+6,531.50')
-  expect(cardNotes('cash')).toEqual(['+319.54', '+3.20%'])
-  expect(cardNotes('fund')).toEqual(['−400.00', '−4.00%'])
-  expect(cardNotes('stock')).toEqual(['+1,500.00', '—'])
-  expect(cardNotes('gold')).toEqual(['0.00', '0.00%'])
-  expect(cardNotes('providentFund')).toEqual(['缴存 5,441', '提取 1,200'])
+  expect(view.get('.month-bill-entry').text()).toContain('账单')
+  expect(cardNotes('cash')).toEqual(['当日 +319.54', '+3.20%'])
+  expect(cardNotes('fund')).toEqual(['当日 −400.00', '−4.00%'])
+  expect(cardNotes('stock')).toEqual(['当日 +1,500.00', '—'])
+  expect(cardNotes('gold')).toEqual(['当日 0.00', '0.00%'])
+  expect(cardNotes('providentFund')).toEqual(['本月缴存 5,441', '本月提取 1,200'])
   expect(view.get('.card-fund').text()).not.toContain('1,800.00')
 
   await view.findAll('.change-scope button').find(button => button.text() === '本月')!.trigger('click')
-  expect(cardNotes('cash')).toEqual(['−1,000.00', '−5.00%'])
-  expect(cardNotes('fund')).toEqual(['—', '—'])
-  expect(cardNotes('providentFund')).toEqual(['缴存 5,441', '提取 1,200'])
+  expect(cardNotes('cash')).toEqual(['本月 −1,000.00', '−5.00%'])
+  expect(cardNotes('fund')).toEqual(['本月 —', '—'])
+  expect(cardNotes('providentFund')).toEqual(['本月缴存 5,441', '本月提取 1,200'])
   view.unmount()
 })
 
@@ -778,7 +790,7 @@ test('keeps the rendered trend period selected until the latest request finishes
 
   const [, month, quarter] = view.findAll('.range-button')
   await month!.trigger('click')
-  expect(view.get('.range-button.active').text()).toBe('7日')
+  expect(view.get('.range-button.active').text()).toBe('近7天')
   expect(view.get('.trend-panel').attributes('aria-busy')).toBe('true')
   expect(quarter!.attributes('disabled')).toBeUndefined()
   await quarter!.trigger('click')
@@ -786,12 +798,12 @@ test('keeps the rendered trend period selected until the latest request finishes
   finishQuarter({ ...trend(start), range: 'quarter', points: [point(today, { totalAssets: 420000 })] })
   await flushPromises()
   await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
-  expect(view.get('.range-button.active').text()).toBe('3月')
+  expect(view.get('.range-button.active').text()).toBe('近3个月')
   expect(view.get('.chart-readout').text()).toContain('¥420,000.00')
 
   finishMonth({ ...trend(start), range: 'month', points: [point(today, { totalAssets: 390000 })] })
   await flushPromises()
-  expect(view.get('.range-button.active').text()).toBe('3月')
+  expect(view.get('.range-button.active').text()).toBe('近3个月')
   expect(view.get('.chart-readout').text()).toContain('¥420,000.00')
   view.unmount()
 })
@@ -808,7 +820,7 @@ test('mounts the baseline chart while trend is loading and reuses cached trend o
 
   expect(first.find('.chart-stub').exists()).toBe(true)
   expect(first.find('.loading-state.is-chart').exists()).toBe(false)
-  expect(first.get('.chart-readout').text()).toContain('正在读取7日趋势')
+  expect(first.get('.chart-readout').text()).toContain('正在读取近7天趋势')
 
   finishInitialTrend({ ...trend(start), range: 'week', points: [point(today, { totalAssets: 360000 })] })
   await flushPromises()
@@ -1005,7 +1017,7 @@ test('uses inline skeletons instead of partial loading messages while day change
     expect(view.find('.change-skeleton').exists()).toBe(true)
     expect(view.find('.hero-change.muted').exists()).toBe(false)
     expect(view.find('.chart-readout .readout-skeleton').exists()).toBe(true)
-    expect(view.find('.chart-readout .sr-only').text()).toContain('正在读取7日趋势')
+    expect(view.find('.chart-readout .sr-only').text()).toContain('正在读取近7天趋势')
 
     resolveDayChange({ ...monthChange, hasComparableData: true, comparableChange: 250, comparableBase: 10000 })
     resolveTrend(trend(start))
@@ -1541,6 +1553,82 @@ test('shows the last stock session alongside an earlier NAV without changing mon
     await view.findAll('.change-scope button').find(button => button.text() === '本月')!.trigger('click')
     expect(view.find('.hero-change-context').exists()).toBe(false)
     expect(view.get('.card-stock').text()).toContain('+100.00')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('links the entire income, expense and surplus block to ledger without nesting independent actions', async () => {
+  const start = shift(today, -60)
+  mocks.ledger.mockResolvedValue(overview(start, {
+    month: { income: 0, expense: 0, surplus: 0, hasRecords: false }
+  }))
+  mocks.trend.mockResolvedValue(trend(start))
+  const view = mount(HomeView, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const flowLink = view.get('.month-flow-link')
+    expect(flowLink.find('.month-flow-values').exists()).toBe(true)
+    expect(flowLink.find('.month-flow-track').exists()).toBe(true)
+    expect(flowLink.find('.month-surplus').exists()).toBe(true)
+    expect(flowLink.get('.month-bill-entry').text()).toBe('账单')
+    expect(flowLink.findAll('a, button')).toHaveLength(0)
+
+    expect(view.get('.month-empty a').text()).toContain('去记一笔')
+    expect(view.find('.home-review').exists()).toBe(true)
+    expect(flowLink.element.contains(view.get('.month-empty a').element)).toBe(false)
+    expect(flowLink.element.contains(view.get('.home-review').element)).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('monthly change drawer shows living-surplus gap and stays masked by default while keeping the trend chart', async () => {
+  const start = shift(today, -60)
+  mocks.ledger.mockResolvedValue(overview(start))
+  mocks.trend.mockResolvedValue(trend(start))
+  mocks.change.mockResolvedValue({
+    ...structuredClone(monthChange),
+    hasComparableData: true,
+    comparableChange: 9600,
+    comparableBase: 100000,
+    totalChange: 9600,
+    livingSurplus: 8400,
+    providentDeposit: 1600,
+    marketValueChange: -400,
+    netDeposit: 10000,
+    reconciliationDifference: 0,
+    addedRecords: 0,
+    assetChanges: [
+      { assetType: 'cash', change: 8400, isNew: false },
+      { assetType: 'providentFund', change: 1600, isNew: false },
+      { assetType: 'fund', change: -400, isNew: false }
+    ]
+  })
+  const view = mount(HomeView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await view.findAll('.change-scope button').find(button => button.text() === '本月')!.trigger('click')
+    expect(view.find('.chart-stub').exists()).toBe(true)
+    expect(view.get('.hero-change').text()).toBe('变化明细')
+    expect(view.get('.hero-change').attributes('aria-label')).toBe('查看本月变化明细')
+
+    await view.get('.hero-change').trigger('click')
+    await flushPromises()
+    let dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).not.toMatch(/比本月生活结余|8,400|1,600|400|9,600|1,200/)
+    dialog.querySelector<HTMLButtonElement>('.sheet-close')!.click()
+    await flushPromises()
+
+    await view.get('button[aria-label="显示所有页面金额"]').trigger('click')
+    await view.get('.hero-change').trigger('click')
+    await flushPromises()
+    dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('比本月生活结余多 1,200.00 元')
+    expect(dialog.textContent).toContain('生活结余+8,400.00')
+    expect(dialog.textContent).toContain('公积金缴存+1,600.00')
+    expect(dialog.textContent).toContain('市值变动−400.00')
+    expect(dialog.textContent).toContain('合计+9,600.00')
   } finally {
     view.unmount()
   }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { amountTone, formatBusinessDate, formatMoney, formatSignedMoney } from '../utils/format'
+import { buildMonthChangeSplit } from '../utils/monthChangeBreakdown'
 import type { DayInvestmentChange, MonthChange, PriorFundDisclosure } from '../types/ledger'
 
 interface DetailRow {
@@ -73,8 +74,27 @@ const disclosureRows = computed<DetailRow[]>(() => [
     ? [{ id: 'prior-stock', label: '最近交易日股票盈亏', amount: props.priorStockProfit.profit }]
     : [])
 ])
-const summaryRows = computed(() => [...baseRows.value, ...disclosureRows.value]
-  .filter(row => row.amount !== null && row.amount !== 0))
+const summaryRows = computed(() => {
+  if (props.scope === 'month' && props.amountsMasked) {
+    return baseRows.value
+  }
+  return [...baseRows.value, ...disclosureRows.value]
+    .filter(row => row.amount !== null && row.amount !== 0)
+})
+const monthSplit = computed(() =>
+  buildMonthChangeSplit(props.scope, props.change, props.displayedChange))
+const visibleMonthSplitRows = computed(() => {
+  if (!monthSplit.value) return []
+  if (props.amountsMasked) {
+    return [
+      { id: 'living-surplus' as const, label: '生活结余', amount: null },
+      { id: 'market-value' as const, label: '市值变动', amount: null }
+    ]
+  }
+  return monthSplit.value.rows
+})
+const showAddedRecords = computed(() =>
+  addedRecords.value > 0 && !(props.scope === 'month' && props.amountsMasked))
 const selectedRow = computed(() => [...baseRows.value, ...disclosureRows.value]
   .find(row => row.id === selectedRowId.value))
 const hasChangeContext = computed(() => props.displayedChange !== null
@@ -162,10 +182,24 @@ async function goBack(): Promise<void> {
               {{ percentLabel(changePercent) }}
             </span>
           </div>
+          <p v-if="monthSplit && !amountsMasked" class="summary-comparison">
+            {{ monthSplit.surplusComparisonText }}
+          </p>
         </div>
 
         <template v-if="change.hasComparableData">
-          <div class="summary-list">
+          <div v-if="monthSplit" class="summary-list">
+            <h3>变化拆解</h3>
+            <div v-for="row in visibleMonthSplitRows" :key="row.id" class="change-row breakdown-row">
+              <span>{{ row.label }}</span>
+              <b :class="amountsMasked ? '' : amountTone(row.amount)">{{ signed(row.amount) }}</b>
+            </div>
+            <div class="breakdown-total summary-subtotal">
+              <span>合计</span>
+              <b :class="amountsMasked ? '' : amountTone(monthSplit.total)">{{ signed(monthSplit.total) }}</b>
+            </div>
+          </div>
+          <div v-else class="summary-list">
             <h3>重点变动</h3>
             <component
               :is="canOpenDetail(row) ? 'button' : 'div'"
@@ -188,7 +222,7 @@ async function goBack(): Promise<void> {
         </template>
         <p v-else class="hint">{{ emptyComparableNote }}</p>
 
-        <div v-if="addedRecords > 0" class="change-row breakdown-row new-record">
+        <div v-if="showAddedRecords" class="change-row breakdown-row new-record">
           <span>新增记录（不计入变化）</span>
           <b>{{ signed(addedRecords) }}</b>
         </div>
@@ -259,7 +293,7 @@ async function goBack(): Promise<void> {
         </template>
         <p v-else class="hint">{{ emptyComparableNote }}</p>
 
-        <div v-if="addedRecords > 0" class="change-row breakdown-row new-record">
+        <div v-if="showAddedRecords" class="change-row breakdown-row new-record">
           <span>新增记录（不计入变化）</span>
           <b>{{ signed(addedRecords) }}</b>
         </div>
@@ -341,6 +375,19 @@ async function goBack(): Promise<void> {
 .summary-total-value span {
   font-size: var(--text-footnote);
   font-variant-numeric: tabular-nums;
+}
+
+.summary-comparison {
+  margin: 8px 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.breakdown-total.summary-subtotal {
+  margin-top: 2px;
+  border-top: 0;
 }
 
 .summary-list h3,

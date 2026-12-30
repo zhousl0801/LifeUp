@@ -148,3 +148,21 @@ test.each(modes)('binance %s small financial text and links retain contrast', sc
     expect((Math.max(...values) + .05) / (Math.min(...values) + .05)).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+test.each(presets.flatMap(({ id }) => modes.map((scheme) => ({ id, scheme }))))(
+  '$id $scheme active navigation label token meets AA small-text contrast on surface',
+  ({ id, scheme }) => {
+    const palette = tokens(id, scheme)
+    const resolveToken = (key: string): string => {
+      let value = palette.get(key)!
+      while (value.startsWith('var(')) {
+        value = palette.get(value.slice(4, -1))!
+      }
+      return value
+    }
+    const fg = resolveToken('--color-text-link')
+    const bg = resolveToken('--color-bg-surface')
+    const luminances = [relativeLuminance(fg), relativeLuminance(bg)]
+    expect((Math.max(...luminances) + 0.05) / (Math.min(...luminances) + 0.05)).toBeGreaterThanOrEqual(4.5)
+  }
+)
